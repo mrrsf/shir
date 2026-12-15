@@ -1,0 +1,58 @@
+name: Build Shir (iOS)
+
+# Builds an UNSIGNED Shir.ipa in the cloud. Sign/install it yourself with Sideloadly (your own Apple ID),
+# so no Apple certificates or passwords are ever stored in this repository.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write # only to publish the IPA on the "latest" release
+
+concurrency:
+  group: shir-ios
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 120
+    env:
+      # GitHub's free Mac runners have 7 GB of RAM; Kotlin/Native needs a big heap to link the app.
+      GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC -Dfile.encoding=UTF-8"
+      ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install build tools (Java 25 + Android SDK)
+        run: bash scripts/deps.sh
+
+      - name: Build unsigned IPA
+        run: |
+          if [ -f "$HOME/.sdkman/bin/sdkman-init.sh" ]; then set +u; source "$HOME/.sdkman/bin/sdkman-init.sh"; fi
+          [ -d "$HOME/.sdkman/candidates/java/current" ] && export JAVA_HOME="$HOME/.sdkman/candidates/java/current"
+          export PATH="${JAVA_HOME:+$JAVA_HOME/bin:}$PATH"
+          java -version
+          bash scripts/build_ios.sh --ipa
+          cp dist/Metrolist.ipa Shir.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shir-ipa
+          path: Shir.ipa
+          retention-days: 14
+
+      - name: Publish to the "latest" release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --title "Shir (latest build)" --notes "Unsigned IPA. Install with Sideloadly." --latest
+          gh release upload latest Shir.ipa --clobber
