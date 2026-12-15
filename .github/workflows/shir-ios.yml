@@ -22,9 +22,6 @@ jobs:
     if: github.repository_owner == github.actor || github.event_name == 'push'
     runs-on: macos-26
     timeout-minutes: 120
-    env:
-      GRADLE_OPTS: -Dorg.gradle.jvmargs="-Xmx6g -XX:MaxMetaspaceSize=1g -XX:+UseParallelGC -Dfile.encoding=UTF-8"
-      ORG_GRADLE_PROJECT_org.gradle.workers.max: "2"
     steps:
       - uses: actions/checkout@v4
         with:
@@ -46,12 +43,46 @@ jobs:
           cache-read-only: false
           cache-cleanup: on-success
 
-      - name: Cache Kotlin/Native toolchain
-        uses: actions/cache@v4
+      # Restore here, save right after the Kotlin compile (below), so a later failure or timeout
+      # still keeps the ~1 GB Kotlin/Native toolchain for the next run.
+      - name: Restore Kotlin/Native toolchain
+        id: konan
+        uses: actions/cache/restore@v4
         with:
           path: ~/.konan
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
           restore-keys: konan-${{ runner.os }}-${{ runner.arch }}-
+
+      # The free runner has 3 cores and 7 GB. Run Kotlin/Native in its own JVM so the Gradle daemon
+      # and the compiler never hold two big heaps at once (that pushed the runner into swap).
+      # User-level gradle.properties overrides the repo's Mac-sized defaults for this runner only.
+      - name: Size Gradle and Kotlin/Native for the runner
+        run: |
+          mkdir -p ~/.gradle
+          cat >> ~/.gradle/gradle.properties <<'GP'
+          org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -XX:+UseG1GC -XX:G1PeriodicGCInterval=15000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -Dfile.encoding=UTF-8
+          org.gradle.workers.max=2
+          kotlin.native.disableCompilerDaemon=true
+          kotlin.native.jvmArgs=-Xmx4608m -XX:+UseParallelGC --enable-native-access=ALL-UNNAMED
+          GP
+          sysctl -n hw.ncpu hw.memsize
+          # Sample total memory and swap every 10 s; summarised at the end of the job.
+          nohup bash -c 'while :; do echo "$(date +%s) $(ps -A -o rss= | awk "{s+=\$1} END {print int(s/1024)}") $(sysctl -n vm.swapusage | awk "{print \$6}")"; sleep 10; done' > "$RUNNER_TEMP/mem.log" 2>&1 &
+
+      # Same task Xcode's "Compile Kotlin Multiplatform Framework" phase runs; doing it here first
+      # gives separate timings (compile vs link) and leaves Xcode's call up to date.
+      - name: Kotlin compile (iOS)
+        run: ./gradlew :shared:compileKotlinIosArm64 --profile --stacktrace
+
+      - name: Save Kotlin/Native toolchain
+        if: always() && steps.konan.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.konan
+          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+
+      - name: Kotlin link (iOS release framework)
+        run: ./gradlew :shared:linkReleaseFrameworkIosArm64 --profile --stacktrace
 
       - name: Load signing certificate and App Store Connect key
         env:
@@ -111,6 +142,26 @@ jobs:
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/fsa.json"
           cd install && npx --yes firebase-tools@latest deploy --only hosting --non-interactive
           echo "Install link: https://shirmusic.web.app (Shir 1.${{ github.run_number }})" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build report (time and memory)
+        if: always()
+        run: |
+          {
+            echo "### Memory (sampled every 10 s)"
+            awk 'NR==1{t0=$1} {if($2>m)m=$2; sw=$3} END {printf "Peak RAM in use: %d MB; swap at end: %s; samples: %d min\n", m, sw, ($1-t0)/60}' "$RUNNER_TEMP/mem.log" || true
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$GITHUB_STEP_SUMMARY" | tail -3
+
+      - name: Upload Gradle profiles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-profile
+          path: |
+            build/reports/profile
+            ${{ runner.temp }}/mem.log
+          retention-days: 14
+          if-no-files-found: ignore
 
       - name: Clean up signing material
         if: always()

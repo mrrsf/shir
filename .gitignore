@@ -96,3 +96,4 @@ HANDOFF.md
 .mcp.json
 /*.flatpak
 install/public/
+/ci-report/
