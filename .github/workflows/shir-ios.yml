@@ -71,7 +71,11 @@ jobs:
 
       # Same task Xcode's "Compile Kotlin Multiplatform Framework" phase runs; doing it here first
       # gives separate timings (compile vs link) and leaves Xcode's call up to date.
+      # BuildConfig.DEBUG comes from Xcode's CONFIGURATION (or "Release" in the task name). Set it here
+      # exactly as Xcode does, so compile, link and Xcode's own call all see the same BuildConfig.
       - name: Kotlin compile (iOS)
+        env:
+          CONFIGURATION: Release
         run: ./gradlew :shared:compileKotlinIosArm64 --profile --stacktrace
 
       - name: Save Kotlin/Native toolchain
@@ -82,6 +86,8 @@ jobs:
           key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
 
       - name: Kotlin link (iOS release framework)
+        env:
+          CONFIGURATION: Release
         run: ./gradlew :shared:linkReleaseFrameworkIosArm64 --profile --stacktrace
 
       - name: Load signing certificate and App Store Connect key
