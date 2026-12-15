@@ -2,6 +2,7 @@ package com.metrolist.shared.utils
 
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
+import platform.Foundation.NSBundle
 import platform.Foundation.NSDate
 import platform.Foundation.NSDateFormatter
 import platform.Foundation.NSLocale
@@ -110,3 +111,8 @@ actual fun getSystemLanguage(): String =
         ?: NSLocale.systemLocale.localeIdentifier
             .substringBefore('_')
             .substringBefore('-')
+
+actual fun getShirVersion(): String? =
+    (NSBundle.mainBundle.objectForInfoDictionaryKey("ShirVersion") as? String)
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() && !it.startsWith("$") }

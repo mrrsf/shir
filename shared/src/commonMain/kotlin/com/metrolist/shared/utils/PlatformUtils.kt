@@ -23,3 +23,6 @@ expect fun tryOpenUrl(
 expect fun getSystemLanguage(): String
 
 expect fun getAppArchitecture(): String
+
+/** Shir's own version label (e.g. "1.8"), or null when the build didn't set one. */
+expect fun getShirVersion(): String?

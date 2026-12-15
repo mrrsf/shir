@@ -88,3 +88,5 @@ actual val pacesLyricsFrames: Boolean = !OsUtil.isWindows
 val desktopSystemLocale: Locale = Locale.getDefault()
 
 actual fun getSystemLanguage(): String = desktopSystemLocale.language
+
+actual fun getShirVersion(): String? = null

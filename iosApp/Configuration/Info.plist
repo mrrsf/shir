@@ -20,6 +20,8 @@
     <string>METROLIST_VERSION</string>
     <key>MetrolistWidgetAppGroupIdentifier</key>
     <string>$(METROLIST_APP_GROUP_ID)</string>
+    <key>ShirVersion</key>
+    <string>$(SHIR_VERSION)</string>
     <key>CFBundleVersion</key>
     <string>METROLIST_VERSION</string>
     <key>CFBundleURLTypes</key>

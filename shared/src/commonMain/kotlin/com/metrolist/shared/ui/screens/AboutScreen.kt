@@ -102,7 +102,7 @@ fun AboutScreen(
     logo: Painter,
     modifier: Modifier = Modifier,
     appName: String = "",
-    version: String = BuildConfig.APP_VERSION,
+    version: String = com.metrolist.shared.utils.getShirVersion() ?: BuildConfig.APP_VERSION,
     architecture: String = remember { getAppArchitecture().uppercase() },
     isDebug: Boolean = BuildConfig.DEBUG,
     colorScheme: ColorScheme = MaterialTheme.colorScheme,

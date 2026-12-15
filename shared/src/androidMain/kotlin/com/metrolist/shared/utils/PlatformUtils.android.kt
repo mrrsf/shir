@@ -95,3 +95,5 @@ actual fun getSystemLanguage(): String {
         }
     return (systemLocales?.takeUnless { it.isEmpty } ?: Resources.getSystem().configuration.locales)[0].language
 }
+
+actual fun getShirVersion(): String? = null
