@@ -404,6 +404,8 @@ class Settings(
     var kosherWhitelistUpdatedAt by preference(0L)
     var kosherRemoteRulesCache by blobPreference("kosherRemoteRulesCache")
     var kosherRemoteRulesUpdatedAt by preference(0L)
+    var kosherHomeFeedCache by blobPreference("kosherHomeFeedCache")
+    var kosherHomeFeedUpdatedAt by preference(0L)
     var hidePlaylistRecommendations by preference(HidePlaylistRecommendationsKey, false)
     var hideShortSongs by preference(HideShortSongsKey, false)
     var minimumSongDurationSeconds by preference(MinimumSongDurationSecondsKey, 30)

@@ -125,6 +125,7 @@ object KosherWhitelist {
         ensureLoaded()
         ensureRules()
         KosherRemoteRules.refreshIfDue()
+        KosherHomeFeed.content() // start (or load the saved) kosher home feed as early as possible
         if (!refreshStarted) {
             refreshStarted = true
             scope.launch { refresh(force = false) }

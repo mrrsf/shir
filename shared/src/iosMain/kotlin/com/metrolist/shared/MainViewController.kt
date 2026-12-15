@@ -731,6 +731,7 @@ private fun iosContentLocaleChoices(): Pair<List<SettingsChoice>, List<SettingsC
     return languages to countries
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 fun MainViewController(): UIViewController {
     if (IosCrashRecovery.hasPendingReport) {
         return ComposeUIViewController {
@@ -752,7 +753,9 @@ fun MainViewController(): UIViewController {
         }
     }
     configureIosImageLoader()
-    return ComposeUIViewController { MetrolistIOSApp() }
+    // Render on a background thread so scrolling stays smooth when the main thread is busy
+    // (most noticeable in Low Power Mode, where the CPU is throttled).
+    return ComposeUIViewController(configure = { parallelRendering = true }) { MetrolistIOSApp() }
 }
 
 private const val IOS_MIN_IMAGE_MEMORY_CACHE_BYTES = 16L * 1024L * 1024L

@@ -2,6 +2,11 @@
 
 package com.metrolist.shared.ui.onboarding
 
+import org.jetbrains.compose.resources.painterResource
+import com.metrolist.shared.generated.resources.shir_badge
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.Image
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -229,6 +234,14 @@ private fun OnboardingPageLayout(
                                     .padding(horizontal = gutter, vertical = if (availableHeight < 500.dp) 16.dp else 32.dp),
                                 verticalArrangement = if (pageWelcome) Arrangement.Bottom else Arrangement.Top,
                             ) {
+                                if (pageWelcome) {
+                                    Image(
+                                        painterResource(Res.drawable.shir_badge),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(88.dp).clip(RoundedCornerShape(22.dp)),
+                                    )
+                                    Spacer(Modifier.height(28.dp))
+                                }
                                 if (!pageWelcome) {
                                     Icon(
                                         pageContent.icon,

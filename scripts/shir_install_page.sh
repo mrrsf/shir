@@ -1,0 +1,39 @@
+#!/bin/bash
+# Usage: shir_install_page.sh <signed.ipa> <version> <build>   -> fills install/public/
+set -euo pipefail
+cd "$(dirname "$0")/.."
+IPA="$1"; VER="$2"; BUILD="$3"
+U="https://shirmusic.web.app"
+D="install/public"; mkdir -p "$D"
+cp "$IPA" "$D/Shir.ipa"
+cp iosApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png "$D/icon.png"
+if command -v sips >/dev/null; then sips -z 57 57 "$D/icon.png" --out "$D/icon57.png" >/dev/null; else cp "$D/icon.png" "$D/icon57.png"; fi
+cat > "$D/manifest.plist" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>items</key><array><dict>
+<key>assets</key><array>
+<dict><key>kind</key><string>software-package</string><key>url</key><string>$U/Shir.ipa?v=$BUILD</string></dict>
+<dict><key>kind</key><string>display-image</string><key>url</key><string>$U/icon57.png</string></dict>
+<dict><key>kind</key><string>full-size-image</string><key>url</key><string>$U/icon.png</string></dict>
+</array>
+<key>metadata</key><dict>
+<key>bundle-identifier</key><string>com.shirmusic.app</string>
+<key>bundle-version</key><string>$VER</string>
+<key>kind</key><string>software</string>
+<key>title</key><string>Shir</string>
+</dict></dict></array></dict></plist>
+PL
+cat > "$D/index.html" <<HT
+<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="format-detection" content="telephone=no"><title>Install Shir</title>
+<link rel="apple-touch-icon" href="icon.png">
+<style>body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
+font-family:-apple-system,system-ui;background:linear-gradient(135deg,#140f46,#6e3ceb 60%,#ff698c);color:#fff;text-align:center}
+img{width:120px;border-radius:27px;box-shadow:0 10px 30px #0006}a{display:inline-block;margin-top:28px;padding:16px 40px;
+border-radius:30px;background:#fff;color:#4b2bb8;font-weight:700;font-size:19px;text-decoration:none}p{opacity:.85;max-width:300px}</style></head>
+<body><img src="icon.png"><h1>Shir</h1><p>Version $VER &middot; build $BUILD</p>
+<a href="itms-services://?action=download-manifest&amp;url=https%3A%2F%2Fshirmusic.web.app%2Fmanifest.plist">Install</a>
+<p style="font-size:13px;margin-top:30px">Open in Safari on your iPhone. Only works on phones registered with the developer.</p>
+</body></html>
+HT
+echo "Install page ready in $D"

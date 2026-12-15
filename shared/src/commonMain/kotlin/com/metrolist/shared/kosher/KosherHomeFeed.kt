@@ -1,34 +1,47 @@
 package com.metrolist.shared.kosher
 
+import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.ArtistItem
 import com.metrolist.shared.model.HomeSection
 import com.metrolist.shared.model.SearchFilter
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.YTItem
 import com.metrolist.shared.settings.BlockedContent
+import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTube
 import com.metrolist.shared.utils.Logger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 
 /**
  * Fills the home page with kosher music. YouTube's own home feed is built for a general audience, so once the
- * kosher filter removes everything else it is left almost empty. This feed searches a rotating set of popular
- * kosher artists and tops up speed dial, quick picks and a few "Popular from ..." shelves with what it finds.
+ * kosher filter removes everything else it is left almost empty. This feed searches popular kosher artists and
+ * themes in parallel and builds speed dial, quick picks, themed mixes, albums, artists and "Popular from" shelves.
+ * Everything is checked against the kosher list. The last feed is saved so the home page is full straight away
+ * on the next launch, and a fresh one is fetched in the background every few hours.
  */
 @OptIn(ExperimentalTime::class)
 object KosherHomeFeed {
     private const val TAG = "KosherHomeFeed"
     private const val REFRESH_INTERVAL_MS = 6L * 60L * 60L * 1_000L
-    private const val ARTISTS_PER_LOAD = 9
-    private const val SONGS_PER_ARTIST = 8
+    private const val RETRY_MS = 60_000L
+    private const val ARTISTS_PER_LOAD = 10
+    private const val SONGS_PER_ARTIST = 10
+    private const val ALBUM_ARTISTS = 6
+    private const val PARALLEL = 4
     const val SPEED_DIAL_TARGET = 18
     const val QUICK_PICKS_TARGET = 20
 
@@ -44,23 +57,49 @@ object KosherHomeFeed {
             "Akiva Turgeman", "Hanan Ben Ari", "Itzik Dadya", "Abie Rotenberg", "Yossi Green",
         )
 
+    /** Themed mixes: a title and the search used to fill it. Only songs by kosher-listed artists get in. */
+    private val themes =
+        listOf(
+            "Shabbos Table" to "shabbos zemiros",
+            "Chassidic Classics" to "chassidic songs",
+            "Kumzitz" to "kumzitz",
+            "Simcha & Wedding Dance" to "jewish wedding dance",
+            "Acapella" to "jewish acapella",
+            "Slow & Soulful" to "jewish slow songs",
+            "Classic Hits" to "classic jewish music",
+            "Upbeat Jewish Pop" to "upbeat jewish music",
+            "Niggunim" to "niggun",
+        )
+
+    @Serializable
     data class Content(
         val speedDial: List<YTItem>,
         val quickPicks: List<SongItem>,
         val sections: List<HomeSection>,
     )
 
+    private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val state = MutableStateFlow<Content?>(null)
     private var loadedAt = 0L
     private var loading = false
     private var lastAttemptAt = 0L
+    private var cacheRead = false
 
-    /** Current kosher content, starting a background load the first time (and every few hours). */
+    /** Current kosher content (from the saved copy at first), starting a background refresh when due. */
     fun content(): Content? {
+        if (!cacheRead) {
+            cacheRead = true
+            runCatching {
+                Settings.shared.kosherHomeFeedCache.takeIf { it.isNotBlank() }?.let {
+                    state.value = json.decodeFromString(Content.serializer(), it)
+                    loadedAt = Settings.shared.kosherHomeFeedUpdatedAt
+                }
+            }
+        }
         val now = Clock.System.now().toEpochMilliseconds()
         val due = state.value == null || now - loadedAt > REFRESH_INTERVAL_MS
-        if (!loading && due && now - lastAttemptAt > 120_000L) {
+        if (!loading && due && now - lastAttemptAt > RETRY_MS) {
             loading = true
             lastAttemptAt = now
             scope.launch { load(now) }
@@ -68,48 +107,107 @@ object KosherHomeFeed {
         return state.value
     }
 
+    private suspend fun searchAll(
+        gate: Semaphore,
+        query: String,
+        filter: SearchFilter,
+    ): List<YTItem> =
+        gate.withPermit {
+            runCatching { GlobalYouTube.repository.searchFiltered(query, filter).items }.getOrDefault(emptyList())
+        }
+
     private suspend fun load(startedAt: Long) {
         try {
-            val repository = GlobalYouTube.repository
+            val gate = Semaphore(PARALLEL)
             val names = featuredArtists.shuffled().take(ARTISTS_PER_LOAD)
-            val artists = ArrayList<ArtistItem>()
-            val songsByArtist = ArrayList<Pair<String, List<SongItem>>>()
-            for (name in names) {
-                val artist =
-                    runCatching { repository.searchFiltered(name, SearchFilter.ARTIST).items }
-                        .getOrDefault(emptyList())
-                        .filterIsInstance<ArtistItem>()
-                        .firstOrNull { KosherWhitelist.allows(it) && KosherWhitelist.normalize(it.title) == KosherWhitelist.normalize(name) }
-                artist?.let(artists::add)
-                val songs =
-                    runCatching { repository.searchFiltered(name, SearchFilter.SONG).items }
-                        .getOrDefault(emptyList())
-                        .filterIsInstance<SongItem>()
-                        .filter(KosherWhitelist::allowsSong)
-                        .distinctBy { it.id }
-                        .take(SONGS_PER_ARTIST)
-                if (songs.isNotEmpty()) songsByArtist += (artist?.title ?: name) to songs
-                delay(300)
-            }
-            if (artists.isEmpty() && songsByArtist.isEmpty()) return
-            // Speed dial alternates artists with each artist's top song, like YouTube's own mix of tiles.
-            val speedDial = ArrayList<YTItem>()
-            val maxRows = maxOf(artists.size, songsByArtist.size)
-            for (i in 0 until maxRows) {
-                artists.getOrNull(i)?.let(speedDial::add)
-                songsByArtist.getOrNull(i)?.second?.firstOrNull()?.let(speedDial::add)
-            }
-            val quickPicks =
-                songsByArtist.flatMap { it.second.drop(1).take(3) }.shuffled().take(QUICK_PICKS_TARGET)
-            val sections =
-                songsByArtist.take(4).map { (artistName, songs) ->
-                    HomeSection(title = "Popular from $artistName", items = songs)
+            val albumNames = featuredArtists.shuffled().take(ALBUM_ARTISTS)
+            coroutineScope {
+                val artistJobs =
+                    names.map { name ->
+                        async {
+                            val artist =
+                                searchAll(gate, name, SearchFilter.ARTIST)
+                                    .filterIsInstance<ArtistItem>()
+                                    .firstOrNull {
+                                        KosherWhitelist.allows(it) &&
+                                            KosherWhitelist.normalize(it.title) == KosherWhitelist.normalize(name)
+                                    }
+                            val songs =
+                                searchAll(gate, name, SearchFilter.SONG)
+                                    .filterIsInstance<SongItem>()
+                                    .filter(KosherWhitelist::allowsSong)
+                                    .distinctBy { it.id }
+                                    .take(SONGS_PER_ARTIST)
+                            Triple(name, artist, songs)
+                        }
+                    }
+                val themeJobs =
+                    themes.map { (title, query) ->
+                        async {
+                            title to
+                                searchAll(gate, query, SearchFilter.SONG)
+                                    .filterIsInstance<SongItem>()
+                                    .filter(KosherWhitelist::allowsSong)
+                                    .distinctBy { it.id }
+                        }
+                    }
+                val albumJobs =
+                    albumNames.map { name ->
+                        async {
+                            searchAll(gate, name, SearchFilter.ALBUM)
+                                .filterIsInstance<AlbumItem>()
+                                .filter { KosherWhitelist.allows(it) }
+                                .take(3)
+                        }
+                    }
+                val artistResults = artistJobs.awaitAll()
+                val themeResults = themeJobs.awaitAll()
+                val albums = albumJobs.awaitAll().flatten().distinctBy { it.id }.shuffled()
+
+                val artists = artistResults.mapNotNull { it.second }
+                val songsByArtist =
+                    artistResults.filter { it.third.isNotEmpty() }.map { (name, artist, songs) -> (artist?.title ?: name) to songs }
+                if (artists.isEmpty() && songsByArtist.isEmpty()) return@coroutineScope
+
+                // Speed dial alternates artists with each artist's top song, like YouTube's own mix of tiles.
+                val speedDial = ArrayList<YTItem>()
+                for (i in 0 until maxOf(artists.size, songsByArtist.size)) {
+                    artists.getOrNull(i)?.let(speedDial::add)
+                    songsByArtist.getOrNull(i)?.second?.firstOrNull()?.let(speedDial::add)
                 }
-            state.value = Content(speedDial.distinctBy { it.id }.take(SPEED_DIAL_TARGET), quickPicks, sections)
-            loadedAt = startedAt
-            Logger.i(TAG, "loaded ${artists.size} artists, ${songsByArtist.sumOf { it.second.size }} songs")
-            // Re-run the home page's content filter, which merges this feed in.
-            BlockedContent.contentFiltersChanged()
+                val quickPicks = songsByArtist.flatMap { it.second.drop(1).take(3) }.shuffled().take(QUICK_PICKS_TARGET)
+
+                val sections = ArrayList<HomeSection>()
+                val themeSections =
+                    themeResults
+                        .filter { it.second.size >= 5 }
+                        .map { (title, songs) -> HomeSection(title = title, items = songs.take(20), subtitle = "Mix") }
+                // Themed mixes first, with artists, albums and artist shelves woven in between.
+                val popular =
+                    songsByArtist.take(4).map { (artistName, songs) -> HomeSection(title = "Popular from $artistName", items = songs) }
+                themeSections.getOrNull(0)?.let(sections::add)
+                themeSections.getOrNull(1)?.let(sections::add)
+                if (artists.size >= 4) sections += HomeSection(title = "Artists you'll love", items = artists)
+                themeSections.getOrNull(2)?.let(sections::add)
+                if (albums.size >= 4) sections += HomeSection(title = "Albums", items = albums.take(16))
+                popular.getOrNull(0)?.let(sections::add)
+                themeSections.drop(3).forEachIndexed { i, section ->
+                    sections += section
+                    popular.getOrNull(i + 1)?.let(sections::add)
+                }
+                popular.drop(themeSections.drop(3).size + 1).forEach(sections::add)
+
+                val content = Content(speedDial.distinctBy { it.id }.take(SPEED_DIAL_TARGET), quickPicks, sections)
+                state.value = content
+                loadedAt = startedAt
+                runCatching {
+                    Settings.shared.kosherHomeFeedCache = json.encodeToString(Content.serializer(), content)
+                    Settings.shared.kosherHomeFeedUpdatedAt = startedAt
+                }
+                Logger.i(TAG, "loaded ${artists.size} artists, ${sections.size} sections")
+                // Re-run the home page's content filter, which merges this feed in.
+                BlockedContent.contentFiltersChanged()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
