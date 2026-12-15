@@ -134,12 +134,22 @@ jobs:
           export SHIR_NOTES="$(git log -1 --pretty=%s)"
           bash scripts/shir_install_page.sh "$(ls "$RUNNER_TEMP"/out/*.ipa | head -1)" "$VER" "$BUILD"
 
+      - uses: google-github-actions/setup-gcloud@v2
+
       - name: Publish install page
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
           echo "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/fsa.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/fsa.json"
+          # The app file goes to Firebase Storage (US bucket, 100 GB/month of downloads free);
+          # Hosting only serves the small install page.
+          gcloud auth activate-service-account --key-file="$RUNNER_TEMP/fsa.json" --quiet
+          IPA_FILE="$(ls "$RUNNER_TEMP"/out/*.ipa | head -1)"
+          export IPA_URL="$(bash scripts/shir_upload_ipa.sh "$IPA_FILE" "$BUILD")"
+          export SHIR_VERSION="1.${{ github.run_number }}"
+          export SHIR_NOTES="$(git log -1 --pretty=%s)"
+          bash scripts/shir_install_page.sh "$IPA_FILE" "$VER" "$BUILD"
           cd install && npx --yes firebase-tools@latest deploy --only hosting --non-interactive
           echo "Install link: https://shirmusic.web.app (Shir 1.${{ github.run_number }})" >> "$GITHUB_STEP_SUMMARY"
 

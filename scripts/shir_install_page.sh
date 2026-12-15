@@ -9,7 +9,14 @@ WHEN="$(TZ=Europe/London date "+%-d %b %Y, %H:%M")"
 esc(){ printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
 U="https://shirmusic.web.app"
 D="install/public"; mkdir -p "$D"
-cp "$IPA" "$D/Shir.ipa"
+if [ -n "${IPA_URL:-}" ]; then
+  # The app file lives in Firebase Storage (free downloads); the page only links to it.
+  rm -f "$D/Shir.ipa"
+  IPA_HREF="$(printf '%s' "$IPA_URL" | sed 's/&/\&amp;/g')"
+else
+  cp "$IPA" "$D/Shir.ipa"
+  IPA_HREF="$U/Shir.ipa?v=$BUILD"
+fi
 cp iosApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png "$D/icon.png"
 if command -v sips >/dev/null; then sips -z 57 57 "$D/icon.png" --out "$D/icon57.png" >/dev/null; else cp "$D/icon.png" "$D/icon57.png"; fi
 cat > "$D/manifest.plist" <<PL
@@ -17,7 +24,7 @@ cat > "$D/manifest.plist" <<PL
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict><key>items</key><array><dict>
 <key>assets</key><array>
-<dict><key>kind</key><string>software-package</string><key>url</key><string>$U/Shir.ipa?v=$BUILD</string></dict>
+<dict><key>kind</key><string>software-package</string><key>url</key><string>$IPA_HREF</string></dict>
 <dict><key>kind</key><string>display-image</string><key>url</key><string>$U/icon57.png</string></dict>
 <dict><key>kind</key><string>full-size-image</string><key>url</key><string>$U/icon.png</string></dict>
 </array>
