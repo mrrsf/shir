@@ -63,7 +63,10 @@ jobs:
           org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -XX:+UseG1GC -XX:G1PeriodicGCInterval=15000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -Dfile.encoding=UTF-8
           org.gradle.workers.max=2
           kotlin.native.disableCompilerDaemon=true
-          kotlin.native.jvmArgs=-Xmx4608m -XX:+UseParallelGC --enable-native-access=ALL-UNNAMED
+          kotlin.native.jvmArgs=-Xmx5g -XX:+UseParallelGC --enable-native-access=ALL-UNNAMED
+          # Run 11 ran out of heap in DevirtualizationAnalysis (see shared/build.gradle.kts).
+          shir.ios.disablePhases=DevirtualizationAnalysis
+          shir.ios.profilePhases=true
           GP
           sysctl -n hw.ncpu hw.memsize
           # Sample total memory and swap every 10 s; summarised at the end of the job.

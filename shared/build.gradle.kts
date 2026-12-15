@@ -345,6 +345,15 @@ kotlin {
             baseName = "Shared"
             isStatic = true
             freeCompilerArgs += "-Xadd-light-debug=enable"
+            // Low-memory machines (the free CI runner): skip named whole-program optimisation phases.
+            // DevirtualizationAnalysis alone needs more than 4.5 GB of heap on Shir; later phases treat
+            // its missing result as "not devirtualized", so the app stays a fully optimised Release build.
+            providers.gradleProperty("shir.ios.disablePhases").orNull?.takeIf { it.isNotBlank() }?.let {
+                freeCompilerArgs += "-Xdisable-phases=$it"
+            }
+            if (providers.gradleProperty("shir.ios.profilePhases").orNull == "true") {
+                freeCompilerArgs += "-Xprofile-phases"
+            }
         }
     }
 
