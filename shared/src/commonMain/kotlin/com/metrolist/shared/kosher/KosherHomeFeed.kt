@@ -17,6 +17,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -38,11 +39,15 @@ object KosherHomeFeed {
     private const val TAG = "KosherHomeFeed"
     private const val REFRESH_INTERVAL_MS = 6L * 60L * 60L * 1_000L
     private const val RETRY_MS = 60_000L
-    private const val ARTISTS_PER_LOAD = 10
+    private const val ARTISTS_PER_LOAD = 8
     private const val SONGS_PER_ARTIST = 10
-    private const val ALBUM_ARTISTS = 10
-    private const val VIDEO_ARTISTS = 5
-    private const val PARALLEL = 4
+    private const val ALBUM_ARTISTS = 5
+    private const val VIDEO_ARTISTS = 3
+    private const val PARALLEL = 1
+    // Wait before the first fetch and space requests out, so the home feed never competes with playback
+    // (a burst of ~40 searches at launch made songs take ~25 s to start).
+    private const val START_DELAY_MS = 8_000L
+    private const val GAP_MS = 700L
     const val SPEED_DIAL_TARGET = 18
     const val QUICK_PICKS_TARGET = 20
 
@@ -66,9 +71,7 @@ object KosherHomeFeed {
             "Kumzitz" to "kumzitz",
             "Simcha & Wedding Dance" to "jewish wedding dance",
             "Acapella" to "jewish acapella",
-            "Slow & Soulful" to "jewish slow songs",
             "Classic Hits" to "classic jewish music",
-            "Upbeat Jewish Pop" to "upbeat jewish music",
             "Niggunim" to "niggun",
         )
 
@@ -106,7 +109,11 @@ object KosherHomeFeed {
         if (!loading && due && now - lastAttemptAt > RETRY_MS) {
             loading = true
             lastAttemptAt = now
-            scope.launch { load(now) }
+            val hasContent = state.value != null
+            scope.launch {
+                if (!hasContent) delay(START_DELAY_MS) else delay(START_DELAY_MS * 3)
+                load(now)
+            }
         }
         return state.value
     }
@@ -117,6 +124,7 @@ object KosherHomeFeed {
         filter: SearchFilter,
     ): List<YTItem> =
         gate.withPermit {
+            delay(GAP_MS)
             runCatching { GlobalYouTube.repository.searchFiltered(query, filter).items }.getOrDefault(emptyList())
         }
 
