@@ -40,7 +40,8 @@ object KosherHomeFeed {
     private const val RETRY_MS = 60_000L
     private const val ARTISTS_PER_LOAD = 10
     private const val SONGS_PER_ARTIST = 10
-    private const val ALBUM_ARTISTS = 6
+    private const val ALBUM_ARTISTS = 10
+    private const val VIDEO_ARTISTS = 5
     private const val PARALLEL = 4
     const val SPEED_DIAL_TARGET = 18
     const val QUICK_PICKS_TARGET = 20
@@ -76,6 +77,9 @@ object KosherHomeFeed {
         val speedDial: List<YTItem>,
         val quickPicks: List<SongItem>,
         val sections: List<HomeSection>,
+        val latestReleases: List<AlbumItem> = emptyList(),
+        val featuredAlbums: List<AlbumItem> = emptyList(),
+        val topSongs: List<SongItem> = emptyList(),
     )
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -157,12 +161,26 @@ object KosherHomeFeed {
                             searchAll(gate, name, SearchFilter.ALBUM)
                                 .filterIsInstance<AlbumItem>()
                                 .filter { KosherWhitelist.allows(it) }
-                                .take(3)
+                                .take(5)
+                        }
+                    }
+                val videoJobs =
+                    featuredArtists.shuffled().take(VIDEO_ARTISTS).map { name ->
+                        async {
+                            searchAll(gate, name, SearchFilter.VIDEO)
+                                .filterIsInstance<SongItem>()
+                                .filter(KosherWhitelist::allowsSong)
+                                .take(4)
                         }
                     }
                 val artistResults = artistJobs.awaitAll()
                 val themeResults = themeJobs.awaitAll()
-                val albums = albumJobs.awaitAll().flatten().distinctBy { it.id }.shuffled()
+                val albums = albumJobs.awaitAll().flatten().distinctBy { it.id }
+                val videos = videoJobs.awaitAll().flatten().distinctBy { it.id }.shuffled()
+                // Zemer-style "Latest releases": newest albums/singles first.
+                val latestReleases = albums.sortedByDescending { it.year?.toIntOrNull() ?: 0 }.take(16)
+                val latestIds = latestReleases.take(8).mapTo(hashSetOf()) { it.id }
+                val featuredAlbums = albums.filterNot { it.id in latestIds }.shuffled().take(16)
 
                 val artists = artistResults.mapNotNull { it.second }
                 val songsByArtist =
@@ -181,23 +199,31 @@ object KosherHomeFeed {
                 val themeSections =
                     themeResults
                         .filter { it.second.size >= 5 }
-                        .map { (title, songs) -> HomeSection(title = title, items = songs.take(20), subtitle = "Mix") }
-                // Themed mixes first, with artists, albums and artist shelves woven in between.
+                        .map { (title, songs) -> HomeSection(title = title, items = songs.take(20), subtitle = "Shir mix") }
                 val popular =
                     songsByArtist.take(4).map { (artistName, songs) -> HomeSection(title = "Popular from $artistName", items = songs) }
-                themeSections.getOrNull(0)?.let(sections::add)
-                themeSections.getOrNull(1)?.let(sections::add)
-                if (artists.size >= 4) sections += HomeSection(title = "Artists you'll love", items = artists)
+                // Order modelled on Zemer's home: mixes, featured artists, videos, then more mixes and artist shelves.
+                themeSections.take(2).forEach(sections::add)
+                if (artists.size >= 4) sections += HomeSection(title = "Featured artists", items = artists)
                 themeSections.getOrNull(2)?.let(sections::add)
-                if (albums.size >= 4) sections += HomeSection(title = "Albums", items = albums.take(16))
-                popular.getOrNull(0)?.let(sections::add)
-                themeSections.drop(3).forEachIndexed { i, section ->
-                    sections += section
-                    popular.getOrNull(i + 1)?.let(sections::add)
+                if (videos.size >= 4) sections += HomeSection(title = "Featured videos", items = videos.take(16))
+                val rest = themeSections.drop(3)
+                for (i in 0 until maxOf(rest.size, popular.size)) {
+                    rest.getOrNull(i)?.let(sections::add)
+                    popular.getOrNull(i)?.let(sections::add)
                 }
-                popular.drop(themeSections.drop(3).size + 1).forEach(sections::add)
+                val topSongs =
+                    songsByArtist.flatMap { it.second.take(2) }.distinctBy { it.id }.shuffled().take(20)
 
-                val content = Content(speedDial.distinctBy { it.id }.take(SPEED_DIAL_TARGET), quickPicks, sections)
+                val content =
+                    Content(
+                        speedDial.distinctBy { it.id }.take(SPEED_DIAL_TARGET),
+                        quickPicks,
+                        sections,
+                        latestReleases = latestReleases,
+                        featuredAlbums = featuredAlbums,
+                        topSongs = topSongs,
+                    )
                 state.value = content
                 loadedAt = startedAt
                 runCatching {
