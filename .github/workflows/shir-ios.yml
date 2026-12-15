@@ -85,6 +85,8 @@ jobs:
           PL
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Shir.xcarchive" -exportPath "$RUNNER_TEMP/out" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" "${AUTH[@]}"
+          export SHIR_VERSION="1.${{ github.run_number }}"
+          export SHIR_NOTES="$(git log -1 --pretty=%s)"
           bash scripts/shir_install_page.sh "$(ls "$RUNNER_TEMP"/out/*.ipa | head -1)" "$VER" "$BUILD"
 
       - name: Publish install page
@@ -94,7 +96,7 @@ jobs:
           echo "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/fsa.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/fsa.json"
           cd install && npx --yes firebase-tools@latest deploy --only hosting --non-interactive
-          echo "Install link: https://shirmusic.web.app ($VER / $BUILD)" >> "$GITHUB_STEP_SUMMARY"
+          echo "Install link: https://shirmusic.web.app (Shir 1.${{ github.run_number }})" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up signing material
         if: always()

@@ -3,6 +3,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 IPA="$1"; VER="$2"; BUILD="$3"
+SHIR_VERSION="${SHIR_VERSION:-local build}"
+NOTES="${SHIR_NOTES:-}"
+WHEN="$(TZ=Europe/London date "+%-d %b %Y, %H:%M")"
+esc(){ printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g'; }
 U="https://shirmusic.web.app"
 D="install/public"; mkdir -p "$D"
 cp "$IPA" "$D/Shir.ipa"
@@ -30,8 +34,8 @@ cat > "$D/index.html" <<HT
 <style>body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
 font-family:-apple-system,system-ui;background:linear-gradient(135deg,#140f46,#6e3ceb 60%,#ff698c);color:#fff;text-align:center}
 img{width:120px;border-radius:27px;box-shadow:0 10px 30px #0006}a{display:inline-block;margin-top:28px;padding:16px 40px;
-border-radius:30px;background:#fff;color:#4b2bb8;font-weight:700;font-size:19px;text-decoration:none}p{opacity:.85;max-width:300px}</style></head>
-<body><img src="icon.png"><h1>Shir</h1><p>Version $VER &middot; build $BUILD</p>
+border-radius:30px;background:#fff;color:#4b2bb8;font-weight:700;font-size:19px;text-decoration:none}p{opacity:.85;max-width:300px}.v{font-size:22px;font-weight:700;margin-top:4px}.d{margin:6px 0 0;font-size:14px}.n{margin-top:18px;max-width:300px;padding:12px 16px;border-radius:16px;background:#ffffff22;font-size:14px;line-height:1.4}</style></head>
+<body><img src="icon.png"><h1>Shir</h1><div class="v">Version $(esc "$SHIR_VERSION")</div><p class="d">Updated $WHEN (UK time)</p>$( [ -n "$NOTES" ] && printf '<div class="n"><b>What\x27s new</b><br>%s</div>' "$(esc "$NOTES")" )
 <a href="itms-services://?action=download-manifest&amp;url=https%3A%2F%2Fshirmusic.web.app%2Fmanifest.plist">Install</a>
 <p style="font-size:13px;margin-top:30px">Open in Safari on your iPhone. Only works on phones registered with the developer.</p>
 </body></html>

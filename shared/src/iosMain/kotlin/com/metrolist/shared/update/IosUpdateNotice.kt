@@ -41,7 +41,7 @@ internal fun IosUpdateNotice() {
         val settings = Settings.shared
         val now = Clock.System.now().toEpochMilliseconds()
         val lastAttempt = settings.lastUpdateCheckAttemptTimestamp
-        if (!settings.checkForUpdates || !settings.updateNotifications) return@LaunchedEffect
+        if (SHIR_BUILD || !settings.checkForUpdates || !settings.updateNotifications) return@LaunchedEffect
         if (lastAttempt in 1..now && now - lastAttempt < CHECK_INTERVAL_MS) return@LaunchedEffect
         settings.lastUpdateCheckAttemptTimestamp = now
         val client = HttpClient(Darwin)
@@ -86,3 +86,7 @@ internal fun IosUpdateNotice() {
         )
     }
 }
+
+
+// Shir is updated from its own install page, so never prompt to install Metrolist releases.
+private const val SHIR_BUILD = true
