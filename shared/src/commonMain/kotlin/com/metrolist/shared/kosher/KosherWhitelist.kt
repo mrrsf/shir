@@ -63,9 +63,33 @@ object KosherWhitelist {
         return s
     }
 
-    private fun normSet(names: Collection<String>): Set<String> {
+    // Mostly Music's catalog also lists label/SKU codes ("NATIONAL", "GOLD", "APPLE", "CITY"...) and generic words
+    // ("Artists", "Case", "Tours") as "artists". Those would let in secular acts with the same name (e.g.
+    // "The National"), so they are never treated as kosher artists.
+    private val junkNames =
+        setOf(
+            "artists", "case", "route", "tours", "heidi", "mona", "acapella", "harmonica", "nostalgia", "deejays",
+            "shabbos", "nondrm", "expires and nondrm", "na", "sefer", "skullcandy", "circle", "loop", "y2k", "az",
+            "jam", "zing", "olturix", "tellur", "fulminare", "zealot", "chassidic", "breslov", "carlebach",
+            "for kids in yiddish", "new kids titles", "chol hamoed special", "concord music", "kosher vids",
+        )
+    private val keepUpperCase = setOf("MBD", "HASC")
+
+    private fun isCatalogJunk(raw: String): Boolean {
+        val t = raw.trim()
+        if (t in keepUpperCase) return false
+        // All-caps single words are label/SKU codes, not artist names.
+        if (t.none { it.isLowerCase() } && t.none { it == ' ' } && t.any { it.isLetter() }) return true
+        return normalize(t) in junkNames
+    }
+
+    private fun normSet(
+        names: Collection<String>,
+        dropJunk: Boolean = false,
+    ): Set<String> {
         val out = HashSet<String>()
         for (n in names) {
+            if (dropJunk && isCatalogJunk(n)) continue
             val v = normalize(n)
             if (v.isNotEmpty()) out.add(v)
         }
@@ -77,7 +101,7 @@ object KosherWhitelist {
         loaded = true
         val cached = Settings.shared.kosherWhitelistCache
         if (cached.isNotBlank() && applyCache(cached)) return
-        allowed = normSet(KosherSeed.artists)
+        allowed = normSet(KosherSeed.artists, dropJunk = true)
         female = normSet(KosherSeed.female)
     }
 
@@ -89,7 +113,7 @@ object KosherWhitelist {
             if (a.size < MIN_ARTISTS) {
                 false
             } else {
-                allowed = normSet(a + KosherSeed.artists)
+                allowed = normSet(a + KosherSeed.artists, dropJunk = true)
                 female = normSet(f + KosherSeed.female)
                 true
             }

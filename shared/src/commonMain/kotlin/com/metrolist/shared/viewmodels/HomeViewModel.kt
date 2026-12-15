@@ -2562,6 +2562,8 @@ private fun HomeViewModel.HomeUiState.withKosherHome(): HomeViewModel.HomeUiStat
             (quickPicks + kosher.quickPicks)
                 .distinctBy { it.id }
                 .take(maxOf(quickPicks.size, com.metrolist.shared.kosher.KosherHomeFeed.QUICK_PICKS_TARGET)),
+        // YouTube's moods & genres open general (mostly secular) playlists, so hide them.
+        moodsAndGenres = emptyList(),
         // Fill the built-in shelves (New releases, Charts, Album charts) with kosher picks, as Zemer does.
         newReleases = (newReleases + kosher.latestReleases).distinctBy { it.id }.take(maxOf(newReleases.size, 16)),
         trending = (trending + kosher.topSongs).distinctBy { it.id }.take(maxOf(trending.size, 20)),
