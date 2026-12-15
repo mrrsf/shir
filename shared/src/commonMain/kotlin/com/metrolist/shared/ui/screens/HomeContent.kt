@@ -136,6 +136,7 @@ enum class HomeShelfStyle {
     SONG_LIST,
     ALBUM_CAROUSEL,
     SIMILAR_TO,
+    SHIR_MIXES,
 }
 
 enum class HomeShelfHeaderAction {
@@ -681,6 +682,13 @@ internal fun DefaultHomeShelf(
 
             HomeShelfStyle.MOOD_AND_GENRES -> {
                 HomeMoodsShelf(shelf, onItemClick, isItemEnabled, isWide)
+            }
+
+            HomeShelfStyle.SHIR_MIXES -> {
+                ShirMixesShelf(shelf, isWide) { id ->
+                    val songs = com.metrolist.shared.kosher.KosherHomeFeed.mixSongs(id)
+                    if (songs.isNotEmpty()) onPlaySongs?.invoke(songs.shuffled())
+                }
             }
 
             HomeShelfStyle.SONG_LIST -> {

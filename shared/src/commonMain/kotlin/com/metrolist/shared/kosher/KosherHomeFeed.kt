@@ -83,7 +83,31 @@ object KosherHomeFeed {
         val latestReleases: List<AlbumItem> = emptyList(),
         val featuredAlbums: List<AlbumItem> = emptyList(),
         val topSongs: List<SongItem> = emptyList(),
+        val mixes: List<Mix> = emptyList(),
     )
+
+    /** A themed mix: songs found by a theme search, every one by a kosher-listed artist. */
+    @Serializable
+    data class Mix(
+        val title: String,
+        val songs: List<SongItem>,
+    )
+
+    const val MIX_ID_PREFIX = "shirmix:"
+
+    /** Mixes shown as tiles on the home page, as playlist-like items. */
+    fun mixItems(): List<com.metrolist.shared.model.PlaylistItem> =
+        state.value?.mixes.orEmpty().mapIndexed { i, mix ->
+            com.metrolist.shared.model.PlaylistItem(
+                id = MIX_ID_PREFIX + i,
+                title = mix.title,
+                thumbnail = mix.songs.firstOrNull()?.thumbnail,
+                songCount = "${mix.songs.size} songs",
+            )
+        }
+
+    fun mixSongs(id: String): List<SongItem> =
+        id.removePrefix(MIX_ID_PREFIX).toIntOrNull()?.let { state.value?.mixes?.getOrNull(it)?.songs }.orEmpty()
 
     private val json = Json { ignoreUnknownKeys = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -210,16 +234,12 @@ object KosherHomeFeed {
                         .map { (title, songs) -> HomeSection(title = title, items = songs.take(20), subtitle = "Shir mix") }
                 val popular =
                     songsByArtist.take(4).map { (artistName, songs) -> HomeSection(title = "Popular from $artistName", items = songs) }
-                // Order modelled on Zemer's home: mixes, featured artists, videos, then more mixes and artist shelves.
-                themeSections.take(2).forEach(sections::add)
+                // Order modelled on Zemer's home. Themed mixes are shown as tiles ("Shir Playlists"), not shelves.
                 if (artists.size >= 4) sections += HomeSection(title = "Featured artists", items = artists)
-                themeSections.getOrNull(2)?.let(sections::add)
+                if (featuredAlbums.size >= 4) sections += HomeSection(title = "Featured albums", items = featuredAlbums)
                 if (videos.size >= 4) sections += HomeSection(title = "Featured videos", items = videos.take(16))
-                val rest = themeSections.drop(3)
-                for (i in 0 until maxOf(rest.size, popular.size)) {
-                    rest.getOrNull(i)?.let(sections::add)
-                    popular.getOrNull(i)?.let(sections::add)
-                }
+                popular.forEach(sections::add)
+                val mixes = themeSections.map { Mix(it.title, it.items.filterIsInstance<SongItem>()) }
                 val topSongs =
                     songsByArtist.flatMap { it.second.take(2) }.distinctBy { it.id }.shuffled().take(20)
 
@@ -231,6 +251,7 @@ object KosherHomeFeed {
                         latestReleases = latestReleases,
                         featuredAlbums = featuredAlbums,
                         topSongs = topSongs,
+                        mixes = mixes,
                     )
                 state.value = content
                 loadedAt = startedAt

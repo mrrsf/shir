@@ -219,6 +219,7 @@ object HomeShelfBuilder {
                 }
             }
 
+            val kosherOn = com.metrolist.shared.kosher.KosherWhitelist.enabled
             if (isVisible("forgotten_favorites", text.forgottenFavorites)) {
                 val uniqueForgottenFavorites =
                     state.forgottenFavorites
@@ -250,8 +251,23 @@ object HomeShelfBuilder {
                             title = text.newReleases,
                             items = uniqueNewReleases,
                             style = HomeShelfStyle.CAROUSEL,
-                            headerAction = HomeShelfHeaderAction.BROWSE,
-                            browseId = "FEmusic_new_releases",
+                            // YouTube's own New releases page isn't kosher, so don't link to it.
+                            headerAction = if (kosherOn) HomeShelfHeaderAction.NONE else HomeShelfHeaderAction.BROWSE,
+                            browseId = if (kosherOn) null else "FEmusic_new_releases",
+                        ),
+                    )
+                }
+            }
+
+            if (kosherOn) {
+                val mixTiles = com.metrolist.shared.kosher.KosherHomeFeed.mixItems()
+                if (mixTiles.isNotEmpty()) {
+                    add(
+                        HomeShelf(
+                            key = "shir_mixes",
+                            title = "Shir Playlists",
+                            items = mixTiles,
+                            style = HomeShelfStyle.SHIR_MIXES,
                         ),
                     )
                 }
