@@ -19,8 +19,7 @@ struct SpotifyHome: View {
                 // Profile dot + filter chips
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        Text("S").font(.headline.weight(.bold)).foregroundStyle(.black)
-                            .frame(width: 34, height: 34).background(spGreen, in: Circle())
+                        SpProfileDot()
                         spChip("All", 0); spChip("Music", 1)
                         ForEach(Array(KosherHomeFeed.themes.enumerated()), id: \.offset) { _, t in
                             NavigationLink(value: Route.theme(t.title, t.query)) {
@@ -29,10 +28,6 @@ struct SpotifyHome: View {
                             }.buttonStyle(.plain)
                         }
                     }.padding(.horizontal, 16)
-                }
-                if k.pendingHome != nil {
-                    Button { withAnimation { k.applyPending() } } label: { Label("New picks ready", systemImage: "sparkles").font(.subheadline.weight(.bold)) }
-                        .buttonStyle(.borderedProminent).tint(spGreen).foregroundStyle(.black).frame(maxWidth: .infinity)
                 }
                 if let h = k.home {
                     // 2-column grid of recent / speed dial items
@@ -43,7 +38,8 @@ struct SpotifyHome: View {
                         }.padding(.horizontal, 16)
                     }
                     let picks = h.quickPicks.filter(k.okSong).map(Kosher.track)
-                    if let first = picks.first { SpotifyFeature(t: first, list: picks) }
+                    if let a = h.latestReleases.filter(k.okAlbum).map(Kosher.album).first { SpotifyNewRelease(a: a) }
+                    else if let first = picks.first { SpotifyFeature(t: first, list: picks) }
                     if !h.latestReleases.isEmpty { SpShelf(title: "New releases for you") { ForEach(h.latestReleases.filter(k.okAlbum).map(Kosher.album)) { SpAlbumCard(a: $0) } } }
                     if !lib.recent.isEmpty {
                         let list = Array(lib.recent.prefix(15))
@@ -80,7 +76,7 @@ struct SpotifyHome: View {
         .refreshable { await k.refreshNow() }
         .background(spBase)
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { if k.home == nil { k.loadHome() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) } }
+        .onAppear { if k.home == nil { k.loadHome() }; if k.pendingHome != nil { k.applyPending() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) } }
     }
     func spChip(_ t: String, _ i: Int) -> some View {
         Button { chip = i } label: {
@@ -101,9 +97,13 @@ struct SpotifyTile: View {
             case let .artist(a): return (a.title, a.thumbnail ?? "")
             }
         }()
+        let isArtist: Bool = { if case .artist = item { return true } else { return false } }()
         let label = HStack(spacing: 8) {
-            Artwork(url: art, size: 56).clipShape(RoundedRectangle(cornerRadius: 4))
-            Text(title).font(.subheadline.weight(.bold)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
+            Group {
+                if isArtist { Artwork(url: art, size: 48, round: true).padding(4) }
+                else { Artwork(url: art, size: 56).clipShape(RoundedRectangle(cornerRadius: 4)) }
+            }
+            Text(title).font(.system(size: 13, weight: .bold)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
             Spacer(minLength: 0)
         }
         .frame(height: 56).background(spCard, in: RoundedRectangle(cornerRadius: 4)).clipShape(RoundedRectangle(cornerRadius: 4))
@@ -399,5 +399,110 @@ struct SpotifyPlayer: View {
                 }
             }
         }.foregroundStyle(.white)
+    }
+}
+
+
+struct SpProfileDot: View {
+    var body: some View {
+        Button { NotificationCenter.default.post(name: .init("shirOpenSettings"), object: nil) } label: {
+            Text("S").font(.headline.weight(.bold)).foregroundStyle(.black)
+                .frame(width: 34, height: 34).background(spGreen, in: Circle())
+        }.buttonStyle(.plain)
+    }
+}
+
+/// "New release from <artist>" with the big release card, like Spotify's home.
+struct SpotifyNewRelease: View {
+    let a: AlbumItem
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Artwork(url: a.thumb, size: 56, round: true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("New release from").font(.subheadline).foregroundStyle(spGray)
+                    Text(a.artists.first?.name ?? "").font(.title2.bold()).foregroundStyle(.white).lineLimit(1)
+                }
+            }.padding(.horizontal, 16)
+            NavigationLink(value: Route.album(a.id)) {
+                GeometryReader { g in
+                    HStack(spacing: 0) {
+                        Artwork(url: a.thumb, size: g.size.height)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(alignment: .top) {
+                                Text(a.kind ?? "Album").font(.subheadline).foregroundStyle(spGray)
+                                Spacer()
+                                Image(systemName: "ellipsis").foregroundStyle(spGray)
+                            }
+                            Text(a.title).font(.headline.bold()).foregroundStyle(.white).lineLimit(2)
+                            Text(a.artists.map(\.name).joined(separator: ", ")).font(.subheadline).foregroundStyle(spGray).lineLimit(2)
+                            Spacer()
+                            HStack {
+                                Image(systemName: "plus.circle").font(.title2).foregroundStyle(spGray)
+                                Spacer()
+                                Image(systemName: "play.fill").font(.title3).foregroundStyle(.black)
+                                    .frame(width: 44, height: 44).background(.white, in: Circle())
+                            }
+                        }.padding(14)
+                    }
+                }
+                .frame(height: 170)
+                .background(spCard, in: RoundedRectangle(cornerRadius: 8)).clipShape(RoundedRectangle(cornerRadius: 8))
+            }.buttonStyle(.plain).padding(.horizontal, 16)
+        }
+    }
+}
+
+/// Floating vertical tab pill + round button, like Spotify on the iPhone Duo's narrow screen.
+struct SpotifyRail: View {
+    @Binding var tab: AppTab
+    var body: some View {
+        VStack(spacing: 14) {
+            VStack(spacing: 6) {
+                item(.home, "house"); item(.search, "magnifyingglass"); item(.library, "books.vertical")
+            }
+            .padding(6)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(0.12)))
+            Button { tab = .settings } label: {
+                Image(systemName: "gearshape").font(.system(size: 22)).foregroundStyle(.white)
+                    .frame(width: 58, height: 58)
+                    .background(.ultraThinMaterial, in: Circle())
+                    .overlay(Circle().stroke(.white.opacity(0.12)))
+            }.buttonStyle(.plain)
+        }
+    }
+    func item(_ t: AppTab, _ icon: String) -> some View {
+        Button { tab = t } label: {
+            Image(systemName: tab == t && t != .search ? icon + ".fill" : icon).font(.system(size: 22, weight: tab == t ? .bold : .regular))
+                .foregroundStyle(.white)
+                .frame(width: 52, height: 52)
+                .background(tab == t ? Color.white.opacity(0.14) : .clear, in: Circle())
+        }.buttonStyle(.plain)
+    }
+}
+
+/// Spotify-style Browse tiles shown on Search before typing.
+struct SpotifyBrowse: View {
+    let colors: [Color] = [Color(red: 0.86, green: 0.15, blue: 0.53), Color(red: 0.12, green: 0.45, blue: 0.33), Color(red: 0.12, green: 0.2, blue: 0.4),
+                           Color(red: 0.46, green: 0.11, blue: 0.86), Color(red: 0.86, green: 0.2, blue: 0.2), Color(red: 0.47, green: 0.47, blue: 0.47),
+                           Color(red: 0.9, green: 0.45, blue: 0.1), Color(red: 0.05, green: 0.45, blue: 0.75)]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Browse all").font(.title3.bold()).foregroundStyle(.white)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+                ForEach(Array(KosherHomeFeed.themes.enumerated()), id: \.offset) { i, t in
+                    NavigationLink(value: Route.theme(t.title, t.query)) {
+                        ZStack(alignment: .topLeading) {
+                            colors[i % colors.count]
+                            Text(t.title).font(.headline.bold()).foregroundStyle(.white).padding(12)
+                            Image(systemName: "music.note").font(.system(size: 44, weight: .bold)).foregroundStyle(.white.opacity(0.35))
+                                .rotationEffect(.degrees(25)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(10)
+                        }
+                        .frame(height: 96).clipShape(RoundedRectangle(cornerRadius: 6))
+                    }.buttonStyle(.plain)
+                }
+            }
+        }.padding(.horizontal, 16)
     }
 }

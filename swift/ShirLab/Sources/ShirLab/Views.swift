@@ -130,6 +130,10 @@ struct SearchView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
+                if th.style == .spotify && q.isEmpty {
+                    HStack(spacing: 12) { SpProfileDot(); Text("Search").font(.title.bold()) }.padding(.horizontal, 16)
+                    SpotifyBrowse()
+                }
                 if searched.isEmpty || q != searched {
                     ForEach(k.suggestions(q), id: \.self) { s in
                         Button { q = s; run() } label: {
@@ -173,7 +177,7 @@ struct SearchView: View {
         .scrollDismissesKeyboard(.immediately)
         .background(th.surface)
         .navigationTitle("Search")
-        .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs, artists, albums")
+        .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: th.style == .spotify ? "What do you want to listen to?" : "Songs, artists, albums")
         .onSubmit(of: .search) { run() }
     }
     func section<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
@@ -558,10 +562,14 @@ struct RootView: View {
                 stack(.settings) { SettingsView() }
             }
             .safeAreaInset(edge: .bottom) {
-                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation { showPlayer = true } }.padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
+                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation { showPlayer = true } }.padding(.trailing, th.style == .spotify ? 74 : 0).padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
             }
-            Group { if th.style == .spotify { SpotifyNavBar(tab: $tab) } else { NavBar(tab: $tab) } }.ignoresSafeArea(.container, edges: .trailing)
+            if th.style != .spotify { NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing) }
         }
+        .overlay(alignment: .bottomTrailing) {
+            if th.style == .spotify { SpotifyRail(tab: $tab).padding(.trailing, 10).padding(.bottom, 4) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenSettings"))) { _ in tab = .settings }
     }
     @ViewBuilder func miniBar(_ open: @escaping () -> Void) -> some View {
         if th.style == .spotify { SpotifyMini(open: open) } else { MiniPlayer(open: open) }
