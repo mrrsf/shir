@@ -39,7 +39,7 @@ struct TrackRow: View {
     var body: some View {
         Button { player.play(list, at: list.firstIndex { $0.id == t.id } ?? i) } label: {
             HStack(spacing: 12) {
-                Artwork(url: t.thumb, size: 52)
+                Artwork(url: t.art, size: 52)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.title).lineLimit(1).foregroundStyle(player.current?.id == t.id ? Theme.shared.accent : .primary)
                     Text(t.artistLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -95,7 +95,7 @@ struct SongCard: View {
     var body: some View {
         Button { Player.shared.play(list, at: list.firstIndex { $0.id == t.id } ?? i) } label: {
             VStack(alignment: .leading, spacing: 4) {
-                Artwork(url: t.thumb, size: 140)
+                Artwork(url: t.art, size: 140)
                 Text(t.title).font(.subheadline).lineLimit(1)
                 Text(t.artistLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }.frame(width: 140)
@@ -218,37 +218,72 @@ struct SearchView: View {
 struct ArtistView: View {
     let id: String; let name: String
     @ObservedObject var k = Kosher.shared
+    @ObservedObject var player = Player.shared
     @LabState private var page: ArtistPage?
     @LabState private var failed = false
+    @LabState private var showAll = false
     var body: some View {
         ScrollView {
             if let p = page {
                 let songs = p.songs.filter(k.ok)
                 let albums = p.albums.filter(k.ok)
-                VStack(alignment: .leading, spacing: 20) {
-                    HStack(spacing: 16) {
-                        Artwork(url: p.thumb, size: 110, round: true)
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(p.name.isEmpty ? name : p.name).font(.title2.bold())
-                            HStack {
-                                Button { Player.shared.play(songs) } label: { Label("Play", systemImage: "play.fill") }.buttonStyle(.borderedProminent)
-                                Button { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
-                            }.disabled(songs.isEmpty)
+                let fans = p.artists.filter(k.ok).filter { $0.id != id }
+                let title = p.name.isEmpty ? name : p.name
+                VStack(alignment: .leading, spacing: 0) {
+                    // Hero: full-width artist photo, name over a fade (Spotify style)
+                    GeometryReader { g in
+                        let pull = max(0, g.frame(in: .global).minY)
+                        ZStack(alignment: .bottomLeading) {
+                            AsyncImage(url: artURL(p.thumb, 1200)) { $0.resizable().scaledToFill() } placeholder: { Theme.shared.surface.overlay(Color.white.opacity(0.06)) }
+                                .frame(width: g.size.width, height: g.size.height + pull).clipped()
+                            LinearGradient(colors: [.black.opacity(0.0), .black.opacity(0.15), Theme.shared.surface], startPoint: .init(x: 0.5, y: 0.35), endPoint: .bottom)
+                            Text(title).font(.system(size: 46, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.5)
+                                .shadow(color: .black.opacity(0.5), radius: 12, y: 2).padding(.horizontal, 20).padding(.bottom, 14)
+                        }.offset(y: -pull)
+                    }.frame(height: 330)
+                    // Actions
+                    HStack(spacing: 18) {
+                        Button { player.shuffle = true; player.play(songs.shuffled()) } label: {
+                            Image(systemName: "shuffle").font(.title3.weight(.semibold)).frame(width: 46, height: 46).background(Circle().fill(Color.white.opacity(0.1)))
+                        }.buttonStyle(.plain)
+                        Spacer()
+                        Button { player.shuffle = false; player.play(songs) } label: {
+                            Image(systemName: "play.fill").font(.title2).foregroundStyle(.black).frame(width: 60, height: 60).background(Circle().fill(Theme.shared.accent))
+                                .shadow(color: Theme.shared.accent.opacity(0.45), radius: 10, y: 4)
+                        }.buttonStyle(.plain)
+                    }.disabled(songs.isEmpty).padding(.horizontal, 20).padding(.top, 4)
+                    // Popular
+                    Text("Popular").font(.title2.bold()).padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 6)
+                    VStack(spacing: 10) {
+                        ForEach(Array(songs.prefix(showAll ? 50 : 5).enumerated()), id: \.offset) { i, t in
+                            HStack(spacing: 12) {
+                                Text("\(i + 1)").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 22)
+                                TrackRow(t: t, list: songs, i: i)
+                            }
                         }
-                    }.padding(.horizontal)
-                    if !albums.isEmpty { Shelf(title: "Albums") { ForEach(albums) { AlbumCard(a: $0) } } }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Songs").font(.title3.bold())
-                        ForEach(Array(songs.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: songs, i: i) }
                         if songs.isEmpty { Text("No kosher songs found for this artist.").foregroundStyle(.secondary) }
-                    }.padding(.horizontal)
-                }.padding(.vertical).padding(.bottom, 70)
+                    }.padding(.horizontal, 20)
+                    if songs.count > 5 {
+                        Button(showAll ? "Show less" : "See more") { withAnimation { showAll.toggle() } }
+                            .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                            .padding(.horizontal, 16).padding(.vertical, 8).overlay(Capsule().stroke(Color.white.opacity(0.25)))
+                            .padding(.leading, 54).padding(.top, 10)
+                    }
+                    if !albums.isEmpty {
+                        Shelf(title: "Discography") { ForEach(albums) { AlbumCard(a: $0) } }.padding(.top, 26)
+                    }
+                    if !fans.isEmpty {
+                        Shelf(title: "Fans also like") { ForEach(fans) { ArtistCard(a: $0) } }.padding(.top, 22)
+                    }
+                }.padding(.bottom, 90)
             } else if failed {
-                Text("Couldn't load this artist.").foregroundStyle(.secondary).padding(.top, 80)
-            } else { ProgressView().padding(.top, 80) }
+                Text("Couldn't load this artist.").foregroundStyle(.secondary).padding(.top, 80).frame(maxWidth: .infinity)
+            } else { ProgressView().padding(.top, 120).frame(maxWidth: .infinity) }
         }
+        .ignoresSafeArea(edges: .top)
         .background(Theme.shared.surface)
-        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
+        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
         .task { if page == nil { do { page = try await Backend.shared.artist(id); Backend.shared.prepare(page?.songs.filter(Kosher.shared.ok) ?? []) } catch { failed = true } } }
     }
 }
@@ -432,7 +467,7 @@ struct PlayerView: View {
                     queueList
                 } else if let t = p.current {
                     Spacer(minLength: 0)
-                    Artwork(url: t.thumb, size: art).shadow(color: .black.opacity(0.5), radius: 24, y: 10)
+                    Artwork(url: t.art, size: art).shadow(color: .black.opacity(0.5), radius: 24, y: 10)
                     HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(t.title).font(.title2.bold()).lineLimit(1)
@@ -501,7 +536,7 @@ struct PlayerView: View {
                     ForEach(Array(p.queue.enumerated()), id: \.offset) { i, t in
                         Button { p.jump(to: i) } label: {
                             HStack(spacing: 12) {
-                                Artwork(url: t.thumb, size: 46)
+                                Artwork(url: t.art, size: 46)
                                 VStack(alignment: .leading) {
                                     Text(t.title).lineLimit(1).foregroundStyle(i == p.index ? th.accent : .primary)
                                     Text(t.artistLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -594,7 +629,7 @@ struct MiniPlayer: View {
     var body: some View {
         if let t = p.current {
             HStack(spacing: 10) {
-                Artwork(url: t.thumb, size: 50, round: true)
+                Artwork(url: t.art, size: 50, round: true)
                     .overlay(Circle().trim(from: 0, to: CGFloat(p.duration > 0 ? min(1, p.time / p.duration) : 0))
                         .stroke(th.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90)))
                 VStack(alignment: .leading, spacing: 1) {
@@ -742,7 +777,7 @@ struct SpeedDial: View {
             NavigationLink(value: Route.album(a.id)) { tileBody(a.thumbnail ?? "", a.title, chevron: false, shape) }.buttonStyle(.plain)
         case let .song(s):
             let t = Kosher.track(s)
-            Button { Player.shared.play(t) } label: { tileBody(t.thumb, t.title, chevron: false, shape) }.buttonStyle(.plain)
+            Button { Player.shared.play(t) } label: { tileBody(t.art, t.title, chevron: false, shape) }.buttonStyle(.plain)
                 .contextMenu { TrackMenu(t: t) }
         }
     }

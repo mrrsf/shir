@@ -6,6 +6,10 @@ import WebKit
 struct ArtistRef: Codable, Hashable { var name: String; var id: String }
 struct AlbumRef: Codable, Hashable { var id: String; var name: String }
 
+extension Track {
+    /// Song artwork, or the video's own thumbnail when YouTube didn't give one.
+    var art: String { thumb.isEmpty ? "https://i.ytimg.com/vi/\(id)/mqdefault.jpg" : thumb }
+}
 struct Track: Codable, Hashable, Identifiable {
     var id: String
     var title: String

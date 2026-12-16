@@ -204,7 +204,7 @@ final class Player: ObservableObject {
         if let a = t.album?.name, !a.isEmpty { info[MPMediaItemPropertyAlbumTitle] = a }
         if let img = artCache[t.id] {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
-        } else if let u = artURL(t.thumb) {
+        } else if let u = artURL(t.art) {
             Task {
                 if let (d, _) = try? await URLSession.shared.data(from: u), let img = UIImage(data: d) {
                     self.artCache[t.id] = img

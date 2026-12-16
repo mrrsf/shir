@@ -14,7 +14,7 @@ final class Theme: ObservableObject {
     private let ctx = CIContext(options: [.workingColorSpace: NSNull()])
 
     func update(for t: Track?) {
-        guard let t, t.id != lastId, let url = artURL(t.thumb, 120) else { return }
+        guard let t, t.id != lastId, let url = artURL(t.art, 120) else { return }
         lastId = t.id
         Task {
             guard let (d, _) = try? await URLSession.shared.data(from: url), let img = UIImage(data: d),
