@@ -28,7 +28,7 @@ struct SpotifyHome: View {
     @LabState private var sub = 0     // 0 all, 1 songs, 2 albums
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
+            VStack(alignment: .leading, spacing: 20) {
                 // Profile dot + filter chips
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -58,7 +58,7 @@ struct SpotifyHome: View {
                         }
                     }.padding(.horizontal, 16).padding(.vertical, 4)
                 }
-                .padding(.top, 12)
+                .padding(.top, 10).padding(.bottom, -8)
                 if chip != nil {
                     if chipBusy { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
                     if !chipAlbums.isEmpty && sub != 1 { SpShelf(title: "Albums") { ForEach(chipAlbums) { SpAlbumCard(a: $0) } } }
@@ -72,7 +72,7 @@ struct SpotifyHome: View {
                     // 2-column grid of recent / speed dial items
                     let tiles = Array(h.speedDial.filter(k.okItem).prefix(8))
                     if !tiles.isEmpty {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 165), spacing: 8)], spacing: 8) {
                             ForEach(tiles, id: \.id) { SpotifyTile(item: $0) }
                         }.padding(.horizontal, 16)
                     }
@@ -153,13 +153,13 @@ struct SpotifyTile: View {
         let isArtist: Bool = { if case .artist = item { return true } else { return false } }()
         let label = HStack(spacing: 8) {
             Group {
-                if isArtist { Artwork(url: art, size: 42, round: true).padding(4) }
-                else { Artwork(url: art, size: 50).clipShape(RoundedRectangle(cornerRadius: 4)) }
+                if isArtist { Artwork(url: art, size: 40, round: true).padding(3) }
+                else { Artwork(url: art, size: 46).clipShape(RoundedRectangle(cornerRadius: 4)) }
             }
-            Text(title).font(.system(size: 12.5, weight: .bold)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
+            Text(title).font(.system(size: 12, weight: .bold)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
             Spacer(minLength: 0)
         }
-        .frame(height: 50).background(spCard, in: RoundedRectangle(cornerRadius: 4)).clipShape(RoundedRectangle(cornerRadius: 4))
+        .frame(height: 46).background(spCard, in: RoundedRectangle(cornerRadius: 4)).clipShape(RoundedRectangle(cornerRadius: 4))
         switch item {
         case let .song(s): Button { Player.shared.play(Kosher.track(s)) } label: { label }.buttonStyle(.plain)
         case let .album(a): NavigationLink(value: Route.album(a.id)) { label }.buttonStyle(.plain)
@@ -205,7 +205,7 @@ struct SpShelf<Content: View>: View {
     let title: String; @ViewBuilder let content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.system(size: 22, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 16)
+            Text(title).font(.system(size: 20, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) { LazyHStack(alignment: .top, spacing: 14) { content }.padding(.horizontal, 16) }
         }
     }
@@ -215,11 +215,11 @@ struct SpSongCard: View {
     var body: some View {
         Button { Player.shared.play(list, at: i) } label: {
             VStack(alignment: .leading, spacing: 3) {
-                Artwork(url: t.thumb, size: 165).clipShape(RoundedRectangle(cornerRadius: 4))
-                Text(t.videoType == "video" ? "Music video" : "Song").font(.system(size: 13)).foregroundStyle(spGray).padding(.top, 6)
-                Text(t.title).font(.system(size: 14, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                Artwork(url: t.thumb, size: 140).clipShape(RoundedRectangle(cornerRadius: 4))
+                Text(t.videoType == "video" ? "Music video" : "Song").font(.system(size: 12)).foregroundStyle(spGray).padding(.top, 6)
+                Text(t.title).font(.system(size: 13, weight: .bold)).foregroundStyle(.white).lineLimit(1)
                 Text(t.artistLine).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(2)
-            }.frame(width: 165, alignment: .leading)
+            }.frame(width: 140, alignment: .leading)
         }.buttonStyle(.plain)
     }
 }
@@ -228,11 +228,11 @@ struct SpAlbumCard: View {
     var body: some View {
         NavigationLink(value: Route.album(a.id)) {
             VStack(alignment: .leading, spacing: 3) {
-                Artwork(url: a.thumb, size: 165).clipShape(RoundedRectangle(cornerRadius: 4))
-                Text(a.kind ?? "Album").font(.system(size: 13)).foregroundStyle(spGray).padding(.top, 6)
-                Text(a.title).font(.system(size: 14, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                Artwork(url: a.thumb, size: 140).clipShape(RoundedRectangle(cornerRadius: 4))
+                Text(a.kind ?? "Album").font(.system(size: 12)).foregroundStyle(spGray).padding(.top, 6)
+                Text(a.title).font(.system(size: 13, weight: .bold)).foregroundStyle(.white).lineLimit(1)
                 Text(a.artists.map(\.name).joined(separator: ", ")).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(2)
-            }.frame(width: 165, alignment: .leading)
+            }.frame(width: 140, alignment: .leading)
         }.buttonStyle(.plain)
     }
 }
@@ -324,7 +324,9 @@ struct SpotifyMini: View {
                 }.frame(height: 2).padding(.horizontal, 8).padding(.bottom, 2)
             }
             .background(th.artColor.opacity(0.95), in: RoundedRectangle(cornerRadius: 8))
+            .frame(maxWidth: 460)
             .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .onTapGesture(perform: open)
         }
@@ -533,24 +535,23 @@ struct SpotifyRail: View {
     @LabState private var downAt = Date()
     @LabState private var hold: Task<Void, Never>?
     let items: [(AppTab, String, String)] = [(.home, "house", "Home"), (.search, "magnifyingglass", "Search"), (.library, "books.vertical", "Library")]
-    var itemH: CGFloat { held ? 62 : 50 }
-    var width: CGFloat { held ? 72 : 52 }
+    let itemH: CGFloat = 54
+    var width: CGFloat { held ? 80 : 52 }
     var sel: Int { items.firstIndex { $0.0 == tab } ?? 0 }
     func index(_ y: CGFloat, _ h: CGFloat) -> Int { max(0, min(items.count - 1, Int(y / h))) }
     var body: some View {
         VStack(spacing: 12) {
             ZStack(alignment: .top) {
-                Circle().fill(.white.opacity(held ? 0.24 : 0.17))
-                    .frame(width: itemH - 6, height: itemH - 6).padding(3)
-                    .overlay(Circle().stroke(.white.opacity(held ? 0.35 : 0), lineWidth: 1).padding(3))
-                    .scaleEffect(held ? 1.18 : 1)
+                Capsule().fill(.white.opacity(held ? 0.24 : 0.17))
+                    .frame(width: width - 12, height: itemH - 6).padding(3)
+                    .overlay(Capsule().stroke(.white.opacity(held ? 0.3 : 0), lineWidth: 1).padding(3))
                     .offset(y: held ? min(max(0, fingerY - itemH / 2), itemH * CGFloat(items.count - 1)) : itemH * CGFloat(sel))
                 VStack(spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.offset) { i, it in
                         let on = held ? index(fingerY, itemH) == i : sel == i
-                        VStack(spacing: 2) {
-                            Image(systemName: on && it.0 != .search ? it.1 + ".fill" : it.1).font(.system(size: held ? 20 : 19, weight: on ? .semibold : .regular))
-                            if held { Text(it.2).font(.system(size: 10, weight: .semibold)).transition(.opacity) }
+                        VStack(spacing: held ? 2 : 0) {
+                            Image(systemName: on && it.0 != .search ? it.1 + ".fill" : it.1).font(.system(size: held ? 18 : 19, weight: on ? .semibold : .regular))
+                            if held { Text(it.2).font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize().transition(.opacity.combined(with: .move(edge: .bottom))) }
                         }
                         .foregroundStyle(.white)
                         .frame(width: width - 6, height: itemH)
@@ -558,7 +559,7 @@ struct SpotifyRail: View {
                 }
             }
             .padding(3)
-            .frame(width: width)
+            .frame(width: width, alignment: .center)
             .contentShape(Capsule())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { v in
@@ -567,12 +568,12 @@ struct SpotifyRail: View {
                         downAt = Date()
                         hold = Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 280_000_000)
-                            if !Task.isCancelled { withAnimation(.spring(response: 0.42, dampingFraction: 0.55)) { held = true } }
+                            if !Task.isCancelled { withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { held = true } }
                         }
                     }
-                    if !held && abs(v.translation.height) > 10 { hold?.cancel(); withAnimation(.spring(response: 0.42, dampingFraction: 0.55)) { held = true } }
+                    if !held && abs(v.translation.height) > 10 { hold?.cancel(); withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { held = true } }
                     // keep the finger position in the expanded scale once grown
-                    fingerY = held ? y * (62.0 / 50.0) : y
+                    fingerY = y
                 }
                 .onEnded { v in
                     hold?.cancel(); hold = nil
@@ -581,7 +582,6 @@ struct SpotifyRail: View {
                     withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { tab = t; held = false }
                 })
             .modifier(Glass(shape: Capsule()))
-            .scaleEffect(held ? 1.06 : 1, anchor: .trailing)
             .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.62), value: fingerY)
             Button { withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { tab = .settings } } label: {
                 Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 19)).foregroundStyle(.white)
@@ -811,9 +811,101 @@ struct SpotifyLibrary: View {
 struct SpChipLabel: View {
     let text: String; let on: Bool
     var body: some View {
-        Text(text).font(.system(size: 14)).padding(.horizontal, 14).padding(.vertical, 7)
+        Text(text).font(.system(size: 13)).padding(.horizontal, 13).padding(.vertical, 7)
             .foregroundStyle(on ? .black : .white)
             .background { if on { Capsule().fill(spGreen) } }
             .modifier(Glass(shape: Capsule()))
+    }
+}
+
+
+/// Spotify-style album page: colour from the cover fading to black, left-aligned details, green play.
+struct SpotifyAlbum: View {
+    let id: String
+    @ObservedObject var k = Kosher.shared
+    @ObservedObject var lib = Library.shared
+    @ObservedObject var now = NowID.shared
+    @LabState private var page: AlbumPage?
+    @LabState private var failed = false
+    @LabState private var tint = Color(red: 0.25, green: 0.25, blue: 0.25)
+    @Environment(\.horizontalSizeClass) private var hsc
+    var body: some View {
+        ScrollView {
+            if let p = page { content(p) }
+            else if failed { Text("Couldn't load this album.").foregroundStyle(spGray).padding(.top, 80).frame(maxWidth: .infinity) }
+            else { ProgressView().padding(.top, 120).frame(maxWidth: .infinity) }
+        }
+        .background(
+            LinearGradient(colors: [tint, tint.opacity(0.5), spBase, spBase], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+                .animation(.easeInOut(duration: 0.5), value: page?.title)
+        )
+        .background(spBase)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .task {
+            if page == nil {
+                do {
+                    let p = try await Backend.shared.album(id); page = p
+                    Backend.shared.prepare(p.songs.filter(k.ok))
+                    if let c = await Theme.shared.deepColor(p.thumb) { withAnimation(.easeInOut(duration: 0.5)) { tint = c } }
+                } catch { failed = true }
+            }
+        }
+    }
+    @ViewBuilder func content(_ p: AlbumPage) -> some View {
+        let item = AlbumItem(id: id, title: p.title, artists: p.artists, year: p.year, thumb: p.thumb)
+        let songs = k.ok(item) ? p.songs.filter(k.ok) : []
+        let artSize: CGFloat = hsc == .regular ? 300 : 250
+        VStack(alignment: .leading, spacing: 14) {
+            Artwork(url: p.thumb, size: artSize).clipShape(RoundedRectangle(cornerRadius: 4))
+                .shadow(color: .black.opacity(0.55), radius: 22, y: 12)
+                .frame(maxWidth: .infinity).padding(.top, 10)
+            Text(p.title).font(.system(size: 24, weight: .bold)).foregroundStyle(.white).padding(.top, 10)
+            if let a = p.artists.first {
+                Button { if !a.id.isEmpty { Nav.shared.open(.artist(a.id, a.name)) } } label: {
+                    HStack(spacing: 8) {
+                        Artwork(url: p.thumb, size: 26, round: true)
+                        Text(p.artists.map(\.name).joined(separator: ", ")).font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                    }
+                }.buttonStyle(.plain)
+            }
+            Text(["Album", p.year].filter { !$0.isEmpty }.joined(separator: " • ")).font(.system(size: 13)).foregroundStyle(spGray)
+            HStack(spacing: 22) {
+                Button { songs.forEach { if !lib.isLiked($0) { lib.toggleLike($0) } } } label: {
+                    let all = !songs.isEmpty && songs.allSatisfy(lib.isLiked)
+                    Image(systemName: all ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 26)).foregroundStyle(all ? spGreen : spGray)
+                }
+                Button { songs.forEach(lib.download) } label: {
+                    let all = !songs.isEmpty && songs.allSatisfy(lib.isDownloaded)
+                    Image(systemName: all ? "arrow.down.circle.fill" : "arrow.down.circle").font(.system(size: 26)).foregroundStyle(all ? spGreen : spGray)
+                }
+                ShareLink(item: URL(string: "https://music.youtube.com/browse/\(id)")!) { Image(systemName: "square.and.arrow.up").font(.system(size: 22)).foregroundStyle(spGray) }
+                Spacer()
+                Button { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) } label: {
+                    Image(systemName: "shuffle").font(.system(size: 24)).foregroundStyle(Player.shared.shuffle ? spGreen : spGray)
+                }
+                Button { Player.shared.shuffle = false; Player.shared.play(songs) } label: {
+                    Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.black)
+                        .frame(width: 54, height: 54).background(spGreen, in: Circle())
+                }
+            }.buttonStyle(.plain).disabled(songs.isEmpty)
+            LazyVStack(alignment: .leading, spacing: 18) {
+                ForEach(Array(songs.enumerated()), id: \.offset) { i, t in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(t.title).font(.system(size: 16)).foregroundStyle(now.id == t.id ? spGreen : .white).lineLimit(1)
+                            Text(t.artistLine).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(1)
+                        }
+                        Spacer()
+                        Menu { TrackMenu(t: t) } label: { Image(systemName: "ellipsis").foregroundStyle(spGray).padding(8) }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { Player.shared.play(songs, at: i) }
+                }
+                if songs.isEmpty { Text("No kosher songs on this album.").foregroundStyle(spGray) }
+            }.padding(.top, 8)
+        }
+        .padding(.horizontal, 18).padding(.bottom, 120)
+        .frame(maxWidth: 720).frame(maxWidth: .infinity)
     }
 }

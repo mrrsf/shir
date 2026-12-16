@@ -260,9 +260,13 @@ struct SearchView: View {
 struct AlbumView: View {
     let id: String
     @ObservedObject var k = Kosher.shared
+    @ObservedObject var th = Theme.shared
     @LabState private var page: AlbumPage?
     @LabState private var failed = false
     var body: some View {
+        if th.style == .spotify { SpotifyAlbum(id: id) } else { classic }
+    }
+    var classic: some View {
         ScrollView {
             if let p = page {
                 let item = AlbumItem(id: id, title: p.title, artists: p.artists, year: p.year, thumb: p.thumb)
@@ -576,6 +580,7 @@ struct RootView: View {
     @ObservedObject var nav = Nav.shared
     @LabState private var sideWide = false
     @LabState private var spRail = false
+    @LabState private var panelDrag: CGFloat = 0
     @LabState private var railLeft = false
     /// True when Shir sits in the left part of a split screen: then the pill goes on the left, like Spotify.
     func updateSide() {
@@ -595,13 +600,21 @@ struct RootView: View {
             HStack(spacing: 0) {
                 if wide && showPlayer && player.current != nil {
                     Group {
-                        if th.style == .spotify { SpotifyPlayer(onClose: { withAnimation { showPlayer = false } }).clipShape(RoundedRectangle(cornerRadius: 28)) }
+                        if th.style == .spotify { SpotifyPlayer(onClose: { withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { showPlayer = false } }).clipShape(RoundedRectangle(cornerRadius: 28)) }
                         else { PlayerView(onClose: { withAnimation { showPlayer = false } }) }
                     }
                         .frame(width: max(340, min(440, g.size.width * 0.42)))
                         .background(th.container.opacity(0.5), in: RoundedRectangle(cornerRadius: 28))
                         .padding(10)
-                        .transition(.move(edge: .leading))
+                        .offset(y: max(0, panelDrag))
+                        .gesture(DragGesture(minimumDistance: 20)
+                            .onChanged { v in if v.translation.height > 0 && abs(v.translation.height) > abs(v.translation.width) { panelDrag = v.translation.height } }
+                            .onEnded { v in
+                                if v.translation.height > 140 || v.predictedEndTranslation.height > 320 {
+                                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { showPlayer = false; panelDrag = 0 }
+                                } else { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { panelDrag = 0 } }
+                            })
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 main
             }
@@ -627,7 +640,7 @@ struct RootView: View {
                 stack(.settings) { SettingsView() }
             }
             .safeAreaInset(edge: .bottom) {
-                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation { showPlayer = true } }.padding(railLeft ? .leading : .trailing, th.style == .spotify && spRail ? 62 : 0).padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
+                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { showPlayer = true } }.padding(railLeft ? .leading : .trailing, th.style == .spotify && spRail ? 62 : 0).padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
             }
             if th.style != .spotify { NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing) }
             else if !spRail { SpotifyNavBar(tab: $tab) }
