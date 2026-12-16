@@ -218,7 +218,8 @@ struct SearchView: View {
 struct ArtistView: View {
     let id: String; let name: String
     @ObservedObject var k = Kosher.shared
-    @ObservedObject var player = Player.shared
+    @ObservedObject var lib = Library.shared
+    @ObservedObject var th = Theme.shared
     @LabState private var page: ArtistPage?
     @LabState private var failed = false
     @LabState private var showAll = false
@@ -227,62 +228,78 @@ struct ArtistView: View {
             if let p = page {
                 let songs = p.songs.filter(k.ok)
                 let albums = p.albums.filter(k.ok)
-                let fans = p.artists.filter(k.ok).filter { $0.id != id }
-                let title = p.name.isEmpty ? name : p.name
-                VStack(alignment: .leading, spacing: 0) {
-                    // Hero: full-width artist photo, name over a fade (Spotify style)
+                let related = p.artists.filter { $0.id != id && k.ok($0) }
+                let me = ArtistItem(id: id, name: p.name.isEmpty ? name : p.name, thumb: p.thumb)
+                VStack(alignment: .leading, spacing: 22) {
+                    // Big photo header fading into the page, name on top (Spotify-style)
                     GeometryReader { g in
-                        let pull = max(0, g.frame(in: .global).minY)
-                        ZStack(alignment: .bottomLeading) {
-                            AsyncImage(url: artURL(p.thumb, 1200)) { $0.resizable().scaledToFill() } placeholder: { Theme.shared.surface.overlay(Color.white.opacity(0.06)) }
-                                .frame(width: g.size.width, height: g.size.height + pull).clipped()
-                            LinearGradient(colors: [.black.opacity(0.0), .black.opacity(0.15), Theme.shared.surface], startPoint: .init(x: 0.5, y: 0.35), endPoint: .bottom)
-                            Text(title).font(.system(size: 46, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.5)
-                                .shadow(color: .black.opacity(0.5), radius: 12, y: 2).padding(.horizontal, 20).padding(.bottom, 14)
-                        }.offset(y: -pull)
-                    }.frame(height: 330)
-                    // Actions
-                    HStack(spacing: 18) {
-                        Button { player.shuffle = true; player.play(songs.shuffled()) } label: {
-                            Image(systemName: "shuffle").font(.title3.weight(.semibold)).frame(width: 46, height: 46).background(Circle().fill(Color.white.opacity(0.1)))
+                        let pull = max(0, g.frame(in: .named("artistScroll")).minY)
+                        AsyncImage(url: artURL(p.thumb, 1080)) { $0.resizable().scaledToFill() } placeholder: { th.container }
+                            .frame(width: g.size.width, height: 340 + pull)
+                            .clipped()
+                            .overlay(LinearGradient(colors: [.clear, th.surface.opacity(0.35), th.surface], startPoint: .center, endPoint: .bottom))
+                            .overlay(alignment: .bottomLeading) {
+                                Text(me.name).font(.system(size: 44, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.6)
+                                    .shadow(color: .black.opacity(0.5), radius: 8).padding(.horizontal, 20).padding(.bottom, 10)
+                            }
+                            .offset(y: -pull)
+                    }.frame(height: 340)
+
+                    // Follow / shuffle / big play
+                    HStack(spacing: 14) {
+                        Button { lib.toggleFollow(me) } label: {
+                            Text(lib.isFollowing(id) ? "Following" : "Follow").font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 16).padding(.vertical, 8)
+                                .overlay(Capsule().stroke(lib.isFollowing(id) ? th.accent : .secondary, lineWidth: 1))
+                                .foregroundStyle(lib.isFollowing(id) ? th.accent : .primary)
                         }.buttonStyle(.plain)
                         Spacer()
-                        Button { player.shuffle = false; player.play(songs) } label: {
-                            Image(systemName: "play.fill").font(.title2).foregroundStyle(.black).frame(width: 60, height: 60).background(Circle().fill(Theme.shared.accent))
-                                .shadow(color: Theme.shared.accent.opacity(0.45), radius: 10, y: 4)
-                        }.buttonStyle(.plain)
-                    }.disabled(songs.isEmpty).padding(.horizontal, 20).padding(.top, 4)
-                    // Popular
-                    Text("Popular").font(.title2.bold()).padding(.horizontal, 20).padding(.top, 18).padding(.bottom, 6)
-                    VStack(spacing: 10) {
-                        ForEach(Array(songs.prefix(showAll ? 50 : 5).enumerated()), id: \.offset) { i, t in
-                            HStack(spacing: 12) {
-                                Text("\(i + 1)").font(.callout.monospacedDigit()).foregroundStyle(.secondary).frame(width: 22)
-                                TrackRow(t: t, list: songs, i: i)
+                        Button { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) } label: {
+                            Image(systemName: "shuffle").font(.title2.weight(.semibold)).foregroundStyle(Player.shared.shuffle ? th.accent : .secondary)
+                        }.buttonStyle(.plain).disabled(songs.isEmpty)
+                        Button { Player.shared.shuffle = false; Player.shared.play(songs) } label: {
+                            Image(systemName: "play.fill").font(.system(size: 26, weight: .bold))
+                                .frame(width: 60, height: 60).background(th.accent, in: Circle()).foregroundStyle(th.onAccent)
+                        }.buttonStyle(.plain).disabled(songs.isEmpty)
+                    }.padding(.horizontal, 20)
+
+                    // Popular (numbered)
+                    if !songs.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Popular").font(.title2.bold()).padding(.horizontal, 20)
+                            ForEach(Array(songs.prefix(showAll ? 15 : 5).enumerated()), id: \.offset) { i, t in
+                                HStack(spacing: 14) {
+                                    Text("\(i + 1)").font(.body.monospacedDigit()).foregroundStyle(.secondary).frame(width: 22)
+                                    TrackRow(t: t, list: songs, i: i).id(t.id)
+                                }.padding(.horizontal, 20)
+                            }
+                            if songs.count > 5 {
+                                Button(showAll ? "Show less" : "See more") { withAnimation { showAll.toggle() } }
+                                    .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                                    .padding(.horizontal, 20).padding(.top, 4)
                             }
                         }
-                        if songs.isEmpty { Text("No kosher songs found for this artist.").foregroundStyle(.secondary) }
-                    }.padding(.horizontal, 20)
-                    if songs.count > 5 {
-                        Button(showAll ? "Show less" : "See more") { withAnimation { showAll.toggle() } }
-                            .font(.callout.weight(.semibold)).foregroundStyle(.secondary)
-                            .padding(.horizontal, 16).padding(.vertical, 8).overlay(Capsule().stroke(Color.white.opacity(0.25)))
-                            .padding(.leading, 54).padding(.top, 10)
+                    } else {
+                        Text("No kosher songs found for this artist.").foregroundStyle(.secondary).padding(.horizontal, 20)
                     }
-                    if !albums.isEmpty {
-                        Shelf(title: "Discography") { ForEach(albums) { AlbumCard(a: $0) } }.padding(.top, 26)
-                    }
-                    if !fans.isEmpty {
-                        Shelf(title: "Fans also like") { ForEach(fans) { ArtistCard(a: $0) } }.padding(.top, 22)
+
+                    if !albums.isEmpty { Shelf(title: "Discography") { ForEach(albums) { AlbumCard(a: $0) } } }
+                    if !related.isEmpty { Shelf(title: "Fans also like") { ForEach(related.prefix(12)) { ArtistCard(a: $0) } } }
+                    if songs.count > 15 {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("All songs").font(.title2.bold())
+                            ForEach(Array(songs.dropFirst(15).enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: songs, i: i + 15).id(t.id) }
+                        }.padding(.horizontal, 20)
                     }
                 }.padding(.bottom, 90)
             } else if failed {
                 Text("Couldn't load this artist.").foregroundStyle(.secondary).padding(.top, 80).frame(maxWidth: .infinity)
             } else { ProgressView().padding(.top, 120).frame(maxWidth: .infinity) }
         }
-        .ignoresSafeArea(edges: .top)
-        .background(Theme.shared.surface)
-        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+        .coordinateSpace(name: "artistScroll")
+        .ignoresSafeArea(.container, edges: .top)
+        .background(th.surface)
+        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .task { if page == nil { do { page = try await Backend.shared.artist(id); Backend.shared.prepare(page?.songs.filter(Kosher.shared.ok) ?? []) } catch { failed = true } } }
     }
@@ -337,6 +354,11 @@ struct LibraryView: View {
                 NavigationLink(value: Route.liked) { Label("Liked songs (\(lib.liked.count))", systemImage: "heart.fill") }
                 NavigationLink(value: Route.downloads) { Label("Downloads (\(lib.downloads.count))", systemImage: "arrow.down.circle.fill") }
                 NavigationLink(value: Route.recent) { Label("Recently played", systemImage: "clock.fill") }
+            }
+            if !lib.followed.isEmpty {
+                Section("Artists") {
+                    ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 14) { ForEach(lib.followed) { ArtistCard(a: $0) } } }
+                }
             }
             Section("Playlists") {
                 ForEach(lib.playlists) { p in

@@ -14,8 +14,9 @@ final class Library: ObservableObject {
     @Published var playlists: [Playlist] = [] { didSet { save() } }
     @Published var downloads: [Track] = [] { didSet { save() } }   // kept offline
     @Published var recent: [Track] = [] { didSet { save() } }
+    @Published var followed: [ArtistItem] = [] { didSet { save() } }
 
-    private struct Store: Codable { var liked: [Track]; var playlists: [Playlist]; var downloads: [Track]; var recent: [Track] }
+    private struct Store: Codable { var liked: [Track]; var playlists: [Playlist]; var downloads: [Track]; var recent: [Track]; var followed: [ArtistItem]? }
     private let storeURL: URL
     let audioDir: URL
     private var loading = true
@@ -27,7 +28,7 @@ final class Library: ObservableObject {
         audioDir = base.appendingPathComponent("Audio", isDirectory: true)
         try? FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
         if let d = try? Data(contentsOf: storeURL), let s = try? JSONDecoder().decode(Store.self, from: d) {
-            liked = s.liked; playlists = s.playlists; downloads = s.downloads; recent = s.recent
+            liked = s.liked; playlists = s.playlists; downloads = s.downloads; recent = s.recent; followed = s.followed ?? []
         }
         loading = false
         trimCache()
@@ -35,9 +36,12 @@ final class Library: ObservableObject {
 
     private func save() {
         guard !loading else { return }
-        let s = Store(liked: liked, playlists: playlists, downloads: downloads, recent: recent)
+        let s = Store(liked: liked, playlists: playlists, downloads: downloads, recent: recent, followed: followed)
         if let d = try? JSONEncoder().encode(s) { try? d.write(to: storeURL, options: .atomic) }
     }
+
+    func isFollowing(_ id: String) -> Bool { followed.contains { $0.id == id } }
+    func toggleFollow(_ a: ArtistItem) { if isFollowing(a.id) { followed.removeAll { $0.id == a.id } } else { followed.insert(a, at: 0) } }
 
     func isLiked(_ t: Track) -> Bool { liked.contains { $0.id == t.id } }
     func toggleLike(_ t: Track) { if isLiked(t) { liked.removeAll { $0.id == t.id } } else { liked.insert(t, at: 0) } }
