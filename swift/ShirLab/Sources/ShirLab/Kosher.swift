@@ -1,0 +1,63 @@
+import Foundation
+import ShirKosher
+
+/// Wraps the ShirKosher package (1:1 port of the Kotlin filter) for the app's own models.
+@MainActor
+final class Kosher: ObservableObject {
+    static let shared = Kosher()
+    let settings = UserDefaultsKosherSettings()
+    let whitelist: KosherWhitelist
+    let feed: KosherHomeFeed
+    @Published var home: KosherHomeFeed.Content?
+    @Published var femaleMusic: Bool { didSet { settings.kosherFemaleMusic = femaleMusic; objectWillChange.send() } }
+    @Published var filterEnabled: Bool { didSet { settings.kosherFilterEnabled = filterEnabled } }
+    @Published var adminUnlocked = false
+
+    init() {
+        whitelist = KosherWhitelist(settings: settings)
+        femaleMusic = settings.kosherFemaleMusic
+        filterEnabled = settings.kosherFilterEnabled
+        feed = KosherHomeFeed(whitelist: whitelist) { q, filter in
+            let type: String
+            switch filter { case .artist: type = "artist"; case .song: type = "song"; case .album: type = "album"; case .video: type = "video" }
+            let r = try await Backend.shared.search(q, type)
+            return KosherSearchResults(
+                artists: r.artists.map { KosherArtist(id: $0.id, title: $0.name, thumbnail: $0.thumb) },
+                songs: r.songs.map { Kosher.ks($0) },
+                albums: r.albums.map { Kosher.ka($0) })
+        }
+        feed.onChanged = { [weak self] in Task { @MainActor in self?.home = self?.feed.content() } }
+        Task { await whitelist.refresh() }
+    }
+
+    nonisolated static func ks(_ t: Track) -> KosherSong {
+        KosherSong(id: t.id, title: t.title, artists: t.artists.map(\.name), musicVideoType: t.videoType, thumbnail: t.thumb)
+    }
+    nonisolated static func ka(_ a: AlbumItem) -> KosherAlbum {
+        KosherAlbum(id: a.id, title: a.title, artists: a.artists.map(\.name), year: a.year, thumbnail: a.thumb)
+    }
+    static func track(_ s: KosherSong) -> Track {
+        Track(id: s.id, title: s.title, artists: s.artists.map { ArtistRef(name: $0, id: "") }, album: nil,
+              thumb: s.thumbnail ?? "", duration: 0, videoType: s.musicVideoType)
+    }
+    static func album(_ a: KosherAlbum) -> AlbumItem {
+        AlbumItem(id: a.id, title: a.title, artists: a.artists.map { ArtistRef(name: $0, id: "") }, year: a.year, thumb: a.thumbnail ?? "")
+    }
+
+    func ok(_ t: Track) -> Bool { whitelist.allowsSong(Kosher.ks(t)) }
+    func ok(_ a: AlbumItem) -> Bool { whitelist.allows(.album(Kosher.ka(a))) }
+    func ok(_ a: ArtistItem) -> Bool { whitelist.allows(.artist(name: a.name)) }
+    func filter(_ r: SearchResults) -> SearchResults {
+        SearchResults(songs: r.songs.filter(ok), albums: r.albums.filter(ok), artists: r.artists.filter(ok))
+    }
+
+    func loadHome() {
+        home = feed.content()
+        Task { await feed.load(startedAt: nowMillis()); home = feed.content() }
+    }
+
+    func suggestions(_ q: String) -> [String] { KosherSearch.artistSuggestions(q, whitelist: whitelist) }
+
+    func unlock(_ pw: String) -> Bool { let ok = whitelist.rules.tryUnlock(pw); adminUnlocked = ok; return ok }
+    func lock() { whitelist.rules.lockAdmin(); adminUnlocked = false; filterEnabled = true }
+}

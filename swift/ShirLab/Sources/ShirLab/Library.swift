@@ -1,0 +1,84 @@
+import Foundation
+
+struct Playlist: Codable, Identifiable, Hashable {
+    var id = UUID().uuidString
+    var name: String
+    var tracks: [Track] = []
+}
+
+/// Liked songs, playlists, downloads and the audio cache. Stored as JSON in Application Support.
+@MainActor
+final class Library: ObservableObject {
+    static let shared = Library()
+    @Published var liked: [Track] = [] { didSet { save() } }
+    @Published var playlists: [Playlist] = [] { didSet { save() } }
+    @Published var downloads: [Track] = [] { didSet { save() } }   // kept offline
+    @Published var recent: [Track] = [] { didSet { save() } }
+
+    private struct Store: Codable { var liked: [Track]; var playlists: [Playlist]; var downloads: [Track]; var recent: [Track] }
+    private let storeURL: URL
+    let audioDir: URL
+    private var loading = true
+
+    init() {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        storeURL = base.appendingPathComponent("library.json")
+        audioDir = base.appendingPathComponent("Audio", isDirectory: true)
+        try? FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+        if let d = try? Data(contentsOf: storeURL), let s = try? JSONDecoder().decode(Store.self, from: d) {
+            liked = s.liked; playlists = s.playlists; downloads = s.downloads; recent = s.recent
+        }
+        loading = false
+        trimCache()
+    }
+
+    private func save() {
+        guard !loading else { return }
+        let s = Store(liked: liked, playlists: playlists, downloads: downloads, recent: recent)
+        if let d = try? JSONEncoder().encode(s) { try? d.write(to: storeURL, options: .atomic) }
+    }
+
+    func isLiked(_ t: Track) -> Bool { liked.contains { $0.id == t.id } }
+    func toggleLike(_ t: Track) { if isLiked(t) { liked.removeAll { $0.id == t.id } } else { liked.insert(t, at: 0) } }
+
+    func addRecent(_ t: Track) { recent.removeAll { $0.id == t.id }; recent.insert(t, at: 0); if recent.count > 50 { recent.removeLast(recent.count - 50) } }
+
+    func newPlaylist(_ name: String) -> Playlist { let p = Playlist(name: name); playlists.append(p); return p }
+    func add(_ t: Track, to p: Playlist) {
+        guard let i = playlists.firstIndex(where: { $0.id == p.id }), !playlists[i].tracks.contains(where: { $0.id == t.id }) else { return }
+        playlists[i].tracks.append(t)
+    }
+    func remove(_ t: Track, from p: Playlist) {
+        guard let i = playlists.firstIndex(where: { $0.id == p.id }) else { return }
+        playlists[i].tracks.removeAll { $0.id == t.id }
+    }
+    func deletePlaylist(_ p: Playlist) { playlists.removeAll { $0.id == p.id } }
+
+    // Audio files.
+    func fileURL(_ id: String) -> URL { audioDir.appendingPathComponent("\(id).m4a") }
+    func hasAudio(_ id: String) -> Bool { FileManager.default.fileExists(atPath: fileURL(id).path) }
+    func isDownloaded(_ t: Track) -> Bool { downloads.contains { $0.id == t.id } && hasAudio(t.id) }
+
+    func download(_ t: Track) {
+        if !downloads.contains(where: { $0.id == t.id }) { downloads.insert(t, at: 0) }
+        guard !hasAudio(t.id) else { return }
+        Task { _ = try? await Backend.shared.download(t.id, to: fileURL(t.id)); objectWillChange.send() }
+    }
+    func removeDownload(_ t: Track) { downloads.removeAll { $0.id == t.id }; try? FileManager.default.removeItem(at: fileURL(t.id)) }
+
+    /// Keeps the non-download audio cache under ~300 MB (oldest first).
+    func trimCache(limit: Int = 300 * 1024 * 1024) {
+        let keep = Set(downloads.map(\.id))
+        let fm = FileManager.default
+        guard let files = try? fm.contentsOfDirectory(at: audioDir, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else { return }
+        var items = files.compactMap { u -> (URL, Date, Int)? in
+            let id = u.deletingPathExtension().lastPathComponent
+            if keep.contains(id) { return nil }
+            let v = try? u.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            return (u, v?.contentModificationDate ?? .distantPast, v?.fileSize ?? 0)
+        }.sorted { $0.1 < $1.1 }
+        var total = items.reduce(0) { $0 + $1.2 }
+        while total > limit, !items.isEmpty { let f = items.removeFirst(); try? fm.removeItem(at: f.0); total -= f.2 }
+    }
+}

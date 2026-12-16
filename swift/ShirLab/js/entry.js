@@ -11,7 +11,7 @@ const post = (type, data) => window.webkit.messageHandlers.shir.postMessage({ ty
 const errText = (e) => (e && (e.name + ': ' + e.message + (e.cause ? ' | cause: ' + (e.cause.message || e.cause) : '') + ' | ' + String(e.stack || '').split('\n').slice(0, 3).join(' < '))) || String(e);
 const log = (...a) => post('log', { text: a.map(x => x instanceof Error ? errText(x) : typeof x === 'object' ? (()=>{ try { return JSON.stringify(x).slice(0, 300); } catch { return String(x); } })() : String(x)).join(' ').slice(0, 400) });
 for (const k of ['log', 'info', 'warn', 'error', 'debug']) { const o = console[k]; console[k] = (...a) => { try { log('[' + k + ']', ...a); } catch {} o && o.apply(console, a); }; }
-try { Logger.getInstance().setLogLevels(LogLevel.ALL); } catch (e) {}
+try { Logger.getInstance().setLogLevels(LogLevel.ERROR, LogLevel.WARN); } catch (e) {}
 
 const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
 const unb64 = (s) => { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
@@ -73,13 +73,58 @@ async function init() {
   initBotguard(page).catch(e => log('botguard failed: ' + errText(e)));
 }
 
-async function search(q) {
-  const r = await yt.music.search(q, { type: 'song' });
-  const items = (r.songs?.contents || []).slice(0, 25).map(s => ({
-    id: s.id, title: s.title || '', artist: (s.artists || []).map(a => a.name).join(', '),
-    thumb: s.thumbnails?.[0]?.url || ''
-  })).filter(x => x.id);
-  post('results', { items });
+// ---- Data mapping (youtubei.js nodes -> plain objects for Swift) ----
+const thumbOf = (x) => { const t = x?.thumbnail?.contents || x?.thumbnails || x?.thumbnail || []; const a = Array.isArray(t) ? t : []; return (a[a.length - 1] || a[0])?.url || ''; };
+const artistsOf = (x) => (x?.artists || x?.authors || (x?.author ? [x.author] : [])).map(a => ({ name: a.name || String(a), id: a.channel_id || a.id || '' })).filter(a => a.name);
+const songOf = (x) => {
+  const id = x?.id || x?.video_id || x?.endpoint?.payload?.videoId; if (!id || id.length !== 11) return null;
+  return { id, title: x.title?.toString?.() || x.title || '', artists: artistsOf(x), album: x.album ? { id: x.album.id || '', name: x.album.name || '' } : null,
+           thumb: thumbOf(x), duration: x.duration?.seconds || 0, videoType: x.item_type === 'video' ? 'video' : 'song' };
+};
+const albumOf = (x) => { const id = x?.id || x?.endpoint?.payload?.browseId; if (!id || !String(id).startsWith('MPRE')) return null;
+  return { id, title: x.title?.toString?.() || x.title || '', artists: artistsOf(x), year: x.year || '', thumb: thumbOf(x) }; };
+const artistOf = (x) => { const id = x?.id || x?.endpoint?.payload?.browseId; if (!id || !String(id).startsWith('UC')) return null;
+  return { id, name: x.name || x.title?.toString?.() || '', thumb: thumbOf(x) }; };
+function collect(node, out, seen = new Set()) {
+  if (!node || typeof node !== 'object' || seen.has(node)) return; seen.add(node);
+  if (Array.isArray(node)) { node.forEach(n => collect(n, out, seen)); return; }
+  const t = node.type || '';
+  if (t === 'MusicResponsiveListItem' || t === 'MusicTwoRowItem' || t === 'MusicMultiRowListItem') {
+    const kind = node.item_type;
+    if (kind === 'song' || kind === 'video') { const s = songOf(node); if (s) out.songs.push(s); }
+    else if (kind === 'album' || kind === 'single' || kind === 'ep') { const a = albumOf(node); if (a) out.albums.push(a); }
+    else if (kind === 'artist') { const a = artistOf(node); if (a) out.artists.push(a); }
+    return;
+  }
+  for (const k of ['contents', 'sections', 'items', 'content', 'header', 'results']) if (node[k]) collect(node[k], out, seen);
+}
+const dedupe = (a) => { const m = new Map(); a.forEach(x => { if (x && !m.has(x.id)) m.set(x.id, x); }); return [...m.values()]; };
+const bag = () => ({ songs: [], albums: [], artists: [] });
+const clean = (o) => ({ songs: dedupe(o.songs), albums: dedupe(o.albums), artists: dedupe(o.artists) });
+
+async function search(q, type) {
+  const r = await yt.music.search(q, type ? { type } : undefined);
+  const o = bag(); collect(r.contents || r, o);
+  if (type === 'song' && r.songs) collect(r.songs, o);
+  return clean(o);
+}
+async function artist(id) {
+  const a = await yt.music.getArtist(id);
+  const o = bag(); collect(a.sections, o);
+  // "Songs" shelf often has a "show all" playlist; fetch it for a fuller list.
+  try { const all = await a.getAllSongs?.(); if (all) collect(all.contents || all, o); } catch {}
+  const h = a.header;
+  return { name: h?.title?.toString?.() || '', thumb: thumbOf(h), ...clean(o) };
+}
+async function album(id) {
+  const a = await yt.music.getAlbum(id);
+  const h = a.header; const art = artistsOf(h?.strapline_text_one ? { artists: h.strapline_text_one.runs?.filter(r => r.endpoint).map(r => ({ name: r.text, channel_id: r.endpoint?.payload?.browseId })) } : h);
+  const songs = (a.contents || []).map(songOf).filter(Boolean).map(s => ({ ...s, artists: s.artists.length ? s.artists : art, thumb: s.thumb || thumbOf(h), album: { id, name: h?.title?.toString?.() || '' } }));
+  return { title: h?.title?.toString?.() || '', artists: art, year: h?.subtitle?.toString?.().match(/\d{4}/)?.[0] || '', thumb: thumbOf(h), songs };
+}
+async function upNext(videoId) {
+  const u = await yt.music.getUpNext(videoId, true);
+  return (u.contents || []).map(x => ({ id: x.video_id, title: x.title?.toString?.() || '', artists: artistsOf(x), thumb: thumbOf(x), duration: x.duration?.seconds || 0, album: null, videoType: 'song' })).filter(x => x.id);
 }
 
 async function playerRequest(videoId, reloadCtx) {
@@ -87,31 +132,29 @@ async function playerRequest(videoId, reloadCtx) {
   if (reloadCtx) pc.reloadPlaybackContext = reloadCtx;
   const args = { videoId, contentCheckOk: true, racyCheckOk: true, client: 'WEB', playbackContext: pc };
   const visitor = yt.session.context.client.visitorData;
-  if (minter && visitor) { args.serviceIntegrityDimensions = { poToken: await minter.mintAsWebsafeString(visitor) }; log('player po token for visitor'); }
+  if (minter && visitor) args.serviceIntegrityDimensions = { poToken: await minter.mintAsWebsafeString(visitor) };
   const raw = await yt.actions.execute('/player', args);
   return new YT.VideoInfo([raw], yt.actions, Utils.generateRandomString(16));
 }
 
-let current;
-async function play(videoId) {
-  if (current && current._vid === videoId) { log('already loading'); return; }
-  if (current) { try { await current.abort(); } catch {} }
-  for (let i = 0; i < 40 && !minter; i++) await new Promise(r => setTimeout(r, 250));
+// Downloads one song's audio (AAC) and streams it to Swift as 'chunk' messages tagged with a job id.
+const jobs = new Map();
+async function fetchAudio(job, videoId) {
+  for (let i = 0; i < 60 && !minter; i++) await new Promise(r => setTimeout(r, 250));
   const info = await playerRequest(videoId);
   if (info.playability_status?.status !== 'OK') throw new Error('not playable: ' + info.playability_status?.reason);
   const sd = info.streaming_data;
   const url = await yt.session.player.decipher(sd.server_abr_streaming_url);
   const ustreamer = info.player_config?.media_common_config?.media_ustreamer_request_config?.video_playback_ustreamer_config;
-  coldToken = createColdStartToken(videoId);
-  let token;
+  const cold = createColdStartToken(videoId);
   const urlb64 = (t) => unb64(t.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((t.length + 3) % 4));
-  const mint = async () => { if (!token && minter) token = await minter.mint(videoId); log('po token ' + (token ? token.length + 'B' : 'cold')); return token || urlb64(coldToken); };
+  let token;
   const stream = new SabrStream({
     videoId, formats: sd.adaptive_formats.map(buildSabrFormat), serverAbrStreamingUrl: url, videoPlaybackUstreamerConfig: ustreamer,
     clientInfo: { clientName: parseInt(Constants.CLIENT_NAME_IDS[yt.session.context.client.clientName]), clientVersion: yt.session.context.client.clientVersion },
     fetchFunction: netFetch,
     callbacks: {
-      onMintPoToken: mint,
+      onMintPoToken: async () => { if (!token && minter) token = await minter.mint(videoId); return token || urlb64(cold); },
       onReloadPlayerResponse: async (ctx) => {
         const r = await playerRequest(videoId, ctx);
         return { serverAbrStreamingUrl: await yt.session.player.decipher(r.streaming_data.server_abr_streaming_url),
@@ -119,17 +162,22 @@ async function play(videoId) {
       }
     }
   });
-  current = stream; stream._vid = videoId;
-  log('mint ' + (minter ? 'ready' : 'cold'));
-  try { stream.on && stream.on('error', (e) => log('sabr error event: ' + errText(e))); } catch {}
+  jobs.set(job, stream);
   const { audioStream, selectedFormats } = stream.start({ enabledTrackTypes: EnabledTrackTypes.AUDIO_ONLY, audioPreferences: { container: 'mp4' } });
-  const f = selectedFormats.audioFormat;
-  post('start', { videoId, mime: f.mimeType, length: Number(f.contentLength || 0), title: info.basic_info.title, artist: info.basic_info.author });
+  post('start', { job, videoId, length: Number(selectedFormats.audioFormat.contentLength || 0) });
   const reader = audioStream.getReader(); let got = 0;
-  for (;;) { const { done, value } = await reader.read(); if (done) break; got += value.length; if ((got >> 18) !== ((got - value.length) >> 18)) log('audio ' + (got >> 10) + ' KB'); post('chunk', { videoId, data: b64(value) }); }
-  post('done', { videoId, bytes: got });
+  for (;;) { const { done, value } = await reader.read(); if (done) break; got += value.length; post('chunk', { job, data: b64(value) }); }
+  jobs.delete(job);
+  post('done', { job, bytes: got });
 }
+async function cancel(job) { const s = jobs.get(job); jobs.delete(job); if (s) try { await s.abort(); } catch {} }
 
-const wrap = (fn) => (...a) => fn(...a).catch(e => post('error', { text: errText(e) }));
-window.shir = { init: wrap(init), search: wrap(search), play: wrap(play) };
+const errText2 = errText;
+window.shir = {
+  init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
+  ready: () => !!yt,
+  search, artist, album, upNext,
+  fetchAudio: (job, id) => fetchAudio(job, id).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
+  cancel
+};
 post('loaded', {});
