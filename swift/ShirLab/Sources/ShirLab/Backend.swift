@@ -131,8 +131,8 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         return job
     }
 
-    static let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
-    private func rangeGet(_ url: URL, _ from: Int, _ to: Int) async throws -> (Int, Data) {
+    nonisolated static let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
+    nonisolated func rangeGet(_ url: URL, _ from: Int, _ to: Int) async throws -> (Int, Data) {
         var r = URLRequest(url: url)
         r.setValue("bytes=\(from)-\(to)", forHTTPHeaderField: "Range")
         r.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
@@ -175,20 +175,28 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
                 addLog(String(format: "timing \(job.videoId): direct first bytes %.2fs", Date().timeIntervalSince(t0)))
                 job.started(length: length, durationMs: durationMs)
                 job.append(hd)
-                // Rest of the song in one continuous request, handed to the player as it arrives.
+                // Rest of the song: 512 KB pieces, 4 downloading at once, handed to the player in order.
                 var off = hd.count
-                var r = URLRequest(url: url)
-                r.setValue("bytes=\(off)-\(length - 1)", forHTTPHeaderField: "Range")
-                r.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
-                let (bytes, resp) = try await URLSession.shared.bytes(for: r)
-                let st = (resp as? HTTPURLResponse)?.statusCode ?? 0
-                guard st == 206 || st == 200 else { throw NSError(domain: "Shir", code: 4, userInfo: [NSLocalizedDescriptionKey: "direct \(st) at \(off)"]) }
-                var buf = Data(); buf.reserveCapacity(131_072)
-                for try await b in bytes {
-                    buf.append(b)
-                    if buf.count >= 131_072 { job.append(buf); off += buf.count; buf.removeAll(keepingCapacity: true) }
+                let piece = 524_288
+                var starts: [Int] = []
+                var x = off; while x < length { starts.append(x); x += piece }
+                var tasks: [Int: Task<Data, Error>] = [:]
+                let get: (Int) -> Task<Data, Error> = { [weak self] st in
+                    Task.detached {
+                        guard let self else { throw CancellationError() }
+                        for _ in 0..<3 {
+                            let (code, d) = try await self.rangeGet(url, st, min(length, st + piece) - 1)
+                            if (code == 206 || code == 200) && !d.isEmpty { return d }
+                        }
+                        throw NSError(domain: "Shir", code: 4, userInfo: [NSLocalizedDescriptionKey: "direct piece \(st) refused"])
+                    }
                 }
-                if !buf.isEmpty { job.append(buf); off += buf.count }
+                for (i, st) in starts.enumerated() {
+                    var k = i; while k < min(starts.count, i + 4) { if tasks[k] == nil { tasks[k] = get(starts[k]) }; k += 1 }
+                    let d = try await tasks[i]!.value
+                    tasks[i] = nil
+                    job.append(d); off = st + d.count
+                }
                 guard off >= length else { throw NSError(domain: "Shir", code: 4, userInfo: [NSLocalizedDescriptionKey: "direct cut at \(off)"]) }
                 jobs.removeValue(forKey: job.id)?.complete()
             } catch {
