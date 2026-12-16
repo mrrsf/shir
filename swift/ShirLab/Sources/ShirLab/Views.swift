@@ -137,6 +137,20 @@ struct SearchView: View {
                         }.buttonStyle(.plain).padding(.horizontal)
                     }
                 }
+                if let top = results.artists.first, KosherWhitelist.normalize(top.name) == KosherWhitelist.normalize(searched) {
+                    NavigationLink(value: Route.artist(top.id, top.name)) {
+                        HStack(spacing: 16) {
+                            Artwork(url: top.thumb, size: 96, round: true)
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(top.name).font(.title2.bold())
+                                Text("Artist").foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right").foregroundStyle(th.accent)
+                        }
+                        .padding(14).background(th.container, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                    }.buttonStyle(.plain).padding(.horizontal)
+                }
                 ForEach(Array(extra.enumerated()), id: \.offset) { _, sec in
                     section(sec.0) { ForEach(Array(sec.1.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: sec.1, i: i).id(t.id) } }
                 }
@@ -178,7 +192,9 @@ struct SearchView: View {
             let s = await songs ?? SearchResults()
             let ids = Set(r.songs.map(\.id)); r.songs += s.songs.filter { !ids.contains($0.id) }
             guard searched == query else { return }
-            let kept = k.filter(r)
+            var kept = k.filter(r)
+            let qn0 = KosherWhitelist.normalize(query)
+            kept.artists.sort { (KosherWhitelist.normalize($0.name) == qn0 ? 0 : 1) < (KosherWhitelist.normalize($1.name) == qn0 ? 0 : 1) }
             results = kept
             Backend.shared.prepare(kept.songs)
             // Kosher versions of hidden songs (covers), like the Kotlin app's KosherSearch.enrich.

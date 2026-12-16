@@ -89,6 +89,12 @@ function collect(node, out, seen = new Set()) {
   if (!node || typeof node !== 'object' || seen.has(node)) return; seen.add(node);
   if (Array.isArray(node)) { node.forEach(n => collect(n, out, seen)); return; }
   const t = node.type || '';
+  if (t === 'MusicCardShelf') {   // the big "top result" card
+    const bid = node.on_tap?.payload?.browseId || node.endpoint?.payload?.browseId || node.title?.endpoint?.payload?.browseId || node.title?.runs?.[0]?.endpoint?.payload?.browseId || '';
+    const name = node.title?.toString?.() || '';
+    if (String(bid).startsWith('UC') && name) out.artists.unshift({ id: bid, name, thumb: thumbOf(node) });
+    else if (String(bid).startsWith('MPRE') && name) out.albums.unshift({ id: bid, title: name, artists: artistsOf(node), year: '', thumb: thumbOf(node) });
+  }
   if (t === 'MusicResponsiveListItem' || t === 'MusicTwoRowItem' || t === 'MusicMultiRowListItem') {
     const kind = node.item_type;
     if (kind === 'song' || kind === 'video') { const s = songOf(node); if (s) out.songs.push(s); }
