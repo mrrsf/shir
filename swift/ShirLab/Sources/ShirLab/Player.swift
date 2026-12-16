@@ -6,8 +6,8 @@ import UIKit
 @MainActor
 final class Player: ObservableObject {
     static let shared = Player()
-    @Published var queue: [Track] = []
-    @Published var index = 0
+    @Published var queue: [Track] = [] { didSet { NowID.shared.set(current?.id) } }
+    @Published var index = 0 { didSet { NowID.shared.set(current?.id) } }
     @Published var isPlaying = false
     @Published var loading = false
     @Published var time: Double = 0
@@ -274,4 +274,13 @@ final class Player: ObservableObject {
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
+}
+
+
+/// Only the id of the song that's playing. Views that just need "which song" watch this instead of the
+/// whole Player (whose time ticks twice a second), so lists don't redraw while music plays.
+@MainActor final class NowID: ObservableObject {
+    static let shared = NowID()
+    @Published private(set) var id: String?
+    func set(_ v: String?) { if v != id { id = v } }
 }

@@ -1,5 +1,14 @@
 import SwiftUI
 import ShirKosher
+import AVKit
+
+/// The system AirPlay / Bluetooth output picker.
+struct AirPlayButton: UIViewRepresentable {
+    func makeUIView(context: Context) -> AVRoutePickerView {
+        let v = AVRoutePickerView(); v.tintColor = .white; v.activeTintColor = UIColor(red: 0.11, green: 0.73, blue: 0.33, alpha: 1); return v
+    }
+    func updateUIView(_ v: AVRoutePickerView, context: Context) {}
+}
 
 // Spotify-style layouts, used when Settings → Theme is "Spotify".
 let spGreen = Color(red: 0.11, green: 0.73, blue: 0.33)
@@ -20,7 +29,6 @@ struct SpotifyHome: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         SpProfileDot()
-                        spChip("All", 0); spChip("Music", 1)
                         ForEach(Array(KosherHomeFeed.themes.enumerated()), id: \.offset) { _, t in
                             NavigationLink(value: Route.theme(t.title, t.query)) {
                                 Text(t.title).font(.subheadline).padding(.horizontal, 14).padding(.vertical, 8)
@@ -131,7 +139,10 @@ struct SpotifyFeature: View {
                         Text(t.artistLine).font(.subheadline).foregroundStyle(spGray).lineLimit(1)
                         Spacer()
                         HStack {
-                            Image(systemName: "plus.circle").font(.title2).foregroundStyle(spGray)
+                            Button { Library.shared.toggleLike(t) } label: {
+                                Image(systemName: Library.shared.isLiked(t) ? "checkmark.circle.fill" : "plus.circle").font(.title2)
+                                    .foregroundStyle(Library.shared.isLiked(t) ? spGreen : spGray)
+                            }.buttonStyle(.plain)
                             Spacer()
                             Image(systemName: "play.fill").font(.title3).foregroundStyle(.black)
                                 .frame(width: 44, height: 44).background(.white, in: Circle())
@@ -369,7 +380,7 @@ struct SpotifyPlayer: View {
                         Button { p.repeatOne.toggle() } label: { Image(systemName: p.repeatOne ? "repeat.1" : "repeat").font(.system(size: 22)).foregroundStyle(p.repeatOne ? spGreen : .white) }
                     }.buttonStyle(.plain).foregroundStyle(.white).padding(.top, 10)
                     HStack(spacing: 24) {
-                        Image(systemName: "hifispeaker").font(.system(size: 18)).foregroundStyle(spGreen)
+                        AirPlayButton().frame(width: 30, height: 30)
                         Spacer()
                         ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
                         Button { withAnimation { showQueue = true } } label: { Image(systemName: "list.bullet").font(.system(size: 18)) }.buttonStyle(.plain)
@@ -430,6 +441,9 @@ struct SpProfileDot: View {
 /// "New release from <artist>" with the big release card, like Spotify's home.
 struct SpotifyNewRelease: View {
     let a: AlbumItem
+    func playAlbum() {
+        Task { if let p = try? await Backend.shared.album(a.id) { let s = p.songs.filter(Kosher.shared.ok); if !s.isEmpty { Player.shared.play(s) } } }
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
@@ -444,19 +458,16 @@ struct SpotifyNewRelease: View {
                     HStack(spacing: 0) {
                         Artwork(url: a.thumb, size: g.size.height)
                         VStack(alignment: .leading, spacing: 3) {
-                            HStack(alignment: .top) {
-                                Text(a.kind ?? "Album").font(.subheadline).foregroundStyle(spGray)
-                                Spacer()
-                                Image(systemName: "ellipsis").foregroundStyle(spGray)
-                            }
+                            Text(a.kind ?? "Album").font(.subheadline).foregroundStyle(spGray)
                             Text(a.title).font(.headline.bold()).foregroundStyle(.white).lineLimit(2)
                             Text(a.artists.map(\.name).joined(separator: ", ")).font(.subheadline).foregroundStyle(spGray).lineLimit(2)
                             Spacer()
                             HStack {
-                                Image(systemName: "plus.circle").font(.title2).foregroundStyle(spGray)
                                 Spacer()
-                                Image(systemName: "play.fill").font(.title3).foregroundStyle(.black)
-                                    .frame(width: 44, height: 44).background(.white, in: Circle())
+                                Button { playAlbum() } label: {
+                                    Image(systemName: "play.fill").font(.title3).foregroundStyle(.black)
+                                        .frame(width: 44, height: 44).background(.white, in: Circle())
+                                }.buttonStyle(.plain)
                             }
                         }.padding(14)
                     }
@@ -471,38 +482,47 @@ struct SpotifyNewRelease: View {
 /// Floating vertical tab pill in Liquid Glass, like Spotify on iOS 26: the selected bubble glides between tabs.
 struct SpotifyRail: View {
     @Binding var tab: AppTab
-    @Namespace private var ns
-    @LabState private var hover: AppTab?
+    @LabState private var held = false
+    @LabState private var fingerY: CGFloat = 0
     let items: [(AppTab, String, String)] = [(.home, "house", "Home"), (.search, "magnifyingglass", "Search"), (.library, "books.vertical", "Library")]
-    let itemH: CGFloat = 66
+    var itemH: CGFloat { held ? 76 : 60 }
+    var width: CGFloat { held ? 86 : 62 }
+    var sel: Int { items.firstIndex { $0.0 == tab } ?? 0 }
     var body: some View {
         VStack(spacing: 14) {
-            VStack(spacing: 0) {
-                ForEach(items, id: \.0) { t, icon, label in
-                    let on = (hover ?? tab) == t
-                    VStack(spacing: 3) {
-                        Image(systemName: on && t != .search ? icon + ".fill" : icon).font(.system(size: 22, weight: on ? .bold : .regular))
-                        Text(label).font(.system(size: 11, weight: .semibold))
+            ZStack(alignment: .top) {
+                // The glass bubble: sits on the current tab, follows the finger while held
+                Capsule().fill(.white.opacity(held ? 0.22 : 0.16))
+                    .frame(width: width - 8, height: itemH)
+                    .overlay(Capsule().stroke(.white.opacity(held ? 0.35 : 0), lineWidth: 1))
+                    .scaleEffect(held ? 1.08 : 1)
+                    .offset(y: held ? min(max(0, fingerY - itemH / 2), itemH * CGFloat(items.count - 1)) : itemH * CGFloat(sel))
+                VStack(spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { i, it in
+                        let on = held ? hoverIndex == i : sel == i
+                        VStack(spacing: 3) {
+                            Image(systemName: on && it.0 != .search ? it.1 + ".fill" : it.1).font(.system(size: 22, weight: on ? .bold : .regular))
+                            if held { Text(it.2).font(.system(size: 11, weight: .semibold)).transition(.opacity.combined(with: .scale(scale: 0.8))) }
+                        }
+                        .foregroundStyle(.white)
+                        .frame(width: width - 8, height: itemH)
                     }
-                    .foregroundStyle(.white)
-                    .frame(width: 66, height: itemH)
-                    .background { if on { Capsule().fill(.white.opacity(0.16)).matchedGeometryEffect(id: "sel", in: ns) } }
-                    .scaleEffect(hover == t ? 1.08 : 1)
                 }
             }
-            .padding(5)
+            .padding(4)
+            .frame(width: width)
             .contentShape(Capsule())
-            // Press and slide through the tabs, release to pick (like iOS 26 tab bars).
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { v in
-                    let i = Int((v.location.y - 5) / itemH)
-                    let t = items[max(0, min(items.count - 1, i))].0
-                    if hover != t { withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { hover = t } }
+                    if !held { withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) { held = true } }
+                    fingerY = v.location.y - 4
                 }
                 .onEnded { _ in
-                    withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { if let h = hover { tab = h }; hover = nil }
+                    let t = items[hoverIndex].0
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { tab = t; held = false }
                 })
             .modifier(Glass(shape: Capsule()))
+            .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.86), value: fingerY)
             Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = .settings } } label: {
                 Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 22)).foregroundStyle(.white)
                     .frame(width: 60, height: 60)
@@ -510,6 +530,7 @@ struct SpotifyRail: View {
             }.buttonStyle(.plain)
         }
     }
+    var hoverIndex: Int { max(0, min(items.count - 1, Int(fingerY / itemH))) }
 }
 
 /// Liquid Glass on iOS 26+, frosted material before that.

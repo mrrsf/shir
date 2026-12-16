@@ -47,14 +47,15 @@ struct TrackMenu: View {
 
 struct TrackRow: View {
     let t: Track; let list: [Track]; let i: Int
-    @ObservedObject var player = Player.shared
+    @ObservedObject var now = NowID.shared
+    let player = Player.shared
     @ObservedObject var lib = Library.shared
     var body: some View {
         Button { player.play(list, at: list.firstIndex { $0.id == t.id } ?? i) } label: {
             HStack(spacing: 12) {
                 Artwork(url: t.art, size: 52)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(t.title).lineLimit(1).foregroundStyle(player.current?.id == t.id ? Theme.shared.accent : .primary)
+                    Text(t.title).lineLimit(1).foregroundStyle(now.id == t.id ? Theme.shared.accent : .primary)
                     Text(t.artistLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         .onTapGesture { Nav.shared.openArtist(of: t) }
                 }
@@ -540,7 +541,8 @@ enum AppTab: Int, CaseIterable { case home, search, library, settings
 }
 
 struct RootView: View {
-    @ObservedObject var player = Player.shared
+    @ObservedObject var now = NowID.shared     // not the whole Player: its clock would redraw every screen twice a second
+    let player = Player.shared
     @ObservedObject var th = Theme.shared
     @LabState private var tab = AppTab.home
     @LabState private var showPlayer = false
@@ -574,7 +576,7 @@ struct RootView: View {
         .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirClosePlayer"))) { _ in if !sideWide { showPlayer = false } }
         .tint(th.accent)
-        .onChange(of: player.current?.id) { _, _ in th.update(for: player.current) }
+        .onChange(of: now.id) { _, _ in th.update(for: player.current) }
         .background(HiddenWeb().frame(width: 1, height: 1).opacity(0.01))
         .preferredColorScheme(.dark)
     }
