@@ -85,8 +85,8 @@ final class StreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Se
     func resourceLoader(_ r: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource req: AVAssetResourceLoadingRequest) -> Bool {
         lock.lock(); pending.append(req); let n = logged; logged += 1; lock.unlock()
         if n < 6, let dr = req.dataRequest {
-            let msg = "timing \(job.id): AV asks \(dr.requestedOffset)+\(dr.requestsAllDataToEndOfResource ? "end" : String(dr.requestedLength)) have \(job.written)/\(job.length)"
-            MainActor.assumeIsolated { Backend.shared.addLog(msg) }
+            let off = dr.requestedOffset, len = dr.requestsAllDataToEndOfResource ? "end" : String(dr.requestedLength)
+            MainActor.assumeIsolated { Backend.shared.addLog("timing: AV asks \(off)+\(len) have \(job.written)/\(job.length)") }
         }
         MainActor.assumeIsolated { serve() }
         return true
