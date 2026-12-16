@@ -1,0 +1,4 @@
+.build/
+xtool/
+*.ipa
+js/node_modules/

@@ -1,0 +1,13 @@
+{
+ "name": "shirlab-js",
+ "private": true,
+ "scripts": {
+  "build": "esbuild entry.js --bundle --format=iife --platform=browser --target=safari17 --minify --outfile=../Sources/ShirLab/Resources/shir.js"
+ },
+ "dependencies": {
+  "youtubei.js": "18.3.0",
+  "googlevideo": "5.2.0",
+  "bgutils-js": "4.0.3",
+  "esbuild": "0.28.2"
+ }
+}
