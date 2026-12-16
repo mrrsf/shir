@@ -32,9 +32,14 @@ struct SpotifyHome: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         SpProfileDot()
+                        Button { withAnimation { chip = nil } } label: {
+                            Text("All").font(.system(size: 14)).padding(.horizontal, 14).padding(.vertical, 7)
+                                .background(chip == nil ? spGreen : spCard, in: Capsule())
+                                .foregroundStyle(chip == nil ? .black : .white)
+                        }.buttonStyle(.plain)
                         ForEach(Array(KosherHomeFeed.themes.enumerated()), id: \.offset) { i, t in
                             Button { pick(i, t.query) } label: {
-                                Text(t.title).font(.subheadline).padding(.horizontal, 14).padding(.vertical, 8)
+                                Text(t.title).font(.system(size: 14)).padding(.horizontal, 14).padding(.vertical, 7)
                                     .background(chip == i ? spGreen : spCard, in: Capsule())
                                     .foregroundStyle(chip == i ? .black : .white)
                             }.buttonStyle(.plain)
@@ -59,13 +64,13 @@ struct SpotifyHome: View {
                         }.padding(.horizontal, 16)
                     }
                     let picks = h.quickPicks.filter(k.okSong).map(Kosher.track)
-                    if let a = h.latestReleases.filter(k.okAlbum).map(Kosher.album).first { SpotifyNewRelease(a: a) }
-                    else if let first = picks.first { SpotifyFeature(t: first, list: picks) }
-                    if !h.latestReleases.isEmpty { SpShelf(title: "New releases for you") { ForEach(h.latestReleases.filter(k.okAlbum).map(Kosher.album)) { SpAlbumCard(a: $0) } } }
                     if !lib.recent.isEmpty {
                         let list = Array(lib.recent.prefix(15))
                         SpShelf(title: "Jump back in") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: list, i: i) } }
                     }
+                    if let a = h.latestReleases.filter(k.okAlbum).map(Kosher.album).first { SpotifyNewRelease(a: a) }
+                    else if let first = picks.first { SpotifyFeature(t: first, list: picks) }
+                    if !h.latestReleases.isEmpty { SpShelf(title: "New releases for you") { ForEach(h.latestReleases.filter(k.okAlbum).map(Kosher.album)) { SpAlbumCard(a: $0) } } }
                     if picks.count > 1 { SpShelf(title: "Made for you") { ForEach(Array(picks.prefix(15).enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: picks, i: i) } } }
                     if !h.topSongs.isEmpty {
                         let list = h.topSongs.filter(k.okSong).map(Kosher.track)
@@ -135,13 +140,13 @@ struct SpotifyTile: View {
         let isArtist: Bool = { if case .artist = item { return true } else { return false } }()
         let label = HStack(spacing: 8) {
             Group {
-                if isArtist { Artwork(url: art, size: 48, round: true).padding(4) }
-                else { Artwork(url: art, size: 56).clipShape(RoundedRectangle(cornerRadius: 4)) }
+                if isArtist { Artwork(url: art, size: 42, round: true).padding(4) }
+                else { Artwork(url: art, size: 50).clipShape(RoundedRectangle(cornerRadius: 4)) }
             }
-            Text(title).font(.system(size: 13, weight: .bold)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
+            Text(title).font(.system(size: 12.5, weight: .bold)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
             Spacer(minLength: 0)
         }
-        .frame(height: 56).background(spCard, in: RoundedRectangle(cornerRadius: 4)).clipShape(RoundedRectangle(cornerRadius: 4))
+        .frame(height: 50).background(spCard, in: RoundedRectangle(cornerRadius: 4)).clipShape(RoundedRectangle(cornerRadius: 4))
         switch item {
         case let .song(s): Button { Player.shared.play(Kosher.track(s)) } label: { label }.buttonStyle(.plain)
         case let .album(a): NavigationLink(value: Route.album(a.id)) { label }.buttonStyle(.plain)
@@ -187,7 +192,7 @@ struct SpShelf<Content: View>: View {
     let title: String; @ViewBuilder let content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.title2.bold()).foregroundStyle(.white).padding(.horizontal, 16)
+            Text(title).font(.system(size: 22, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 16)
             ScrollView(.horizontal, showsIndicators: false) { LazyHStack(alignment: .top, spacing: 14) { content }.padding(.horizontal, 16) }
         }
     }
@@ -196,11 +201,12 @@ struct SpSongCard: View {
     let t: Track; let list: [Track]; let i: Int
     var body: some View {
         Button { Player.shared.play(list, at: i) } label: {
-            VStack(alignment: .leading, spacing: 6) {
-                Artwork(url: t.thumb, size: 150)
-                Text(t.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
-                Text(t.artistLine).font(.caption).foregroundStyle(spGray).lineLimit(2)
-            }.frame(width: 150, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Artwork(url: t.thumb, size: 165).clipShape(RoundedRectangle(cornerRadius: 4))
+                Text(t.videoType == "video" ? "Music video" : "Song").font(.system(size: 13)).foregroundStyle(spGray).padding(.top, 6)
+                Text(t.title).font(.system(size: 14, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                Text(t.artistLine).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(2)
+            }.frame(width: 165, alignment: .leading)
         }.buttonStyle(.plain)
     }
 }
@@ -208,11 +214,12 @@ struct SpAlbumCard: View {
     let a: AlbumItem
     var body: some View {
         NavigationLink(value: Route.album(a.id)) {
-            VStack(alignment: .leading, spacing: 6) {
-                Artwork(url: a.thumb, size: 150)
-                Text(a.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
-                Text(a.artists.map(\.name).joined(separator: ", ")).font(.caption).foregroundStyle(spGray).lineLimit(2)
-            }.frame(width: 150, alignment: .leading)
+            VStack(alignment: .leading, spacing: 3) {
+                Artwork(url: a.thumb, size: 165).clipShape(RoundedRectangle(cornerRadius: 4))
+                Text(a.kind ?? "Album").font(.system(size: 13)).foregroundStyle(spGray).padding(.top, 6)
+                Text(a.title).font(.system(size: 14, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                Text(a.artists.map(\.name).joined(separator: ", ")).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(2)
+            }.frame(width: 165, alignment: .leading)
         }.buttonStyle(.plain)
     }
 }
@@ -458,8 +465,8 @@ struct SpotifyPlayer: View {
 struct SpProfileDot: View {
     var body: some View {
         Button { NotificationCenter.default.post(name: .init("shirOpenSettings"), object: nil) } label: {
-            Text("S").font(.headline.weight(.bold)).foregroundStyle(.black)
-                .frame(width: 34, height: 34).background(spGreen, in: Circle())
+            Text("S").font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
+                .frame(width: 32, height: 32).background(spGreen, in: Circle())
         }.buttonStyle(.plain)
     }
 }
