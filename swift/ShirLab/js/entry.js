@@ -133,6 +133,81 @@ async function upNext(videoId) {
   return (u.contents || []).map(x => ({ id: x.video_id, title: x.title?.toString?.() || '', artists: artistsOf(x), thumb: thumbOf(x), duration: x.duration?.seconds || 0, album: null, videoType: 'song' })).filter(x => x.id);
 }
 
+// ---- Lyrics: several sources, best first ----
+const cleanT = (t) => (t || '').replace(/\s*[\(\[][^\)\]]*(official|video|audio|lyric|live|remaster|version|clip|hd|4k|feat\.?|ft\.?)[^\)\]]*[\)\]]/gi, '').replace(/\s*-\s*.*$/, '').trim();
+async function lrclibGet(title, artist, dur) {
+  const u = new URL('https://lrclib.net/api/get');
+  u.searchParams.set('track_name', cleanT(title)); u.searchParams.set('artist_name', artist);
+  if (dur) u.searchParams.set('duration', String(Math.round(dur)));
+  const r = await netFetch(u.toString(), { headers: { 'User-Agent': 'Shir (personal kosher music app)' } });
+  if (!r.ok) return null; const j = await r.json();
+  return j && (j.syncedLyrics || j.plainLyrics) ? { source: 'LRCLib', synced: j.syncedLyrics || null, plain: j.plainLyrics || null } : null;
+}
+async function lrclibSearch(title, artist, dur) {
+  const u = new URL('https://lrclib.net/api/search'); u.searchParams.set('q', cleanT(title) + ' ' + artist);
+  const r = await netFetch(u.toString(), { headers: { 'User-Agent': 'Shir (personal kosher music app)' } });
+  if (!r.ok) return null; const list = await r.json(); if (!Array.isArray(list) || !list.length) return null;
+  const an = artist.toLowerCase();
+  const score = (x) => (x.syncedLyrics ? 2 : 0) + ((x.artistName || '').toLowerCase().includes(an.split(',')[0]) ? 3 : 0) + (dur && x.duration ? Math.max(0, 2 - Math.abs(x.duration - dur) / 5) : 0);
+  const best = list.sort((a, b) => score(b) - score(a))[0];
+  return best && (best.syncedLyrics || best.plainLyrics) ? { source: 'LRCLib search', synced: best.syncedLyrics || null, plain: best.plainLyrics || null } : null;
+}
+async function ytLyrics(videoId) {
+  try { const l = await yt.music.getLyrics(videoId); const t = l?.description?.toString?.(); return t ? { source: 'YouTube Music', synced: null, plain: t } : null; } catch { return null; }
+}
+const UA = { 'User-Agent': 'Shir (personal kosher music app)' };
+const getJson = async (u, h = UA) => { const r = await netFetch(u, { headers: h }); if (!r.ok) return null; try { return await r.json(); } catch { return null; } };
+const msToLrc = (ms) => { const m = Math.floor(ms / 60000), s = (ms % 60000) / 1000; return `[${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}]`; };
+const ttmlTime = (t) => { if (!t) return 0; if (/^[\d.]+s$/.test(t)) return parseFloat(t) * 1000; const p = t.split(':').map(Number); return (p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p.length === 2 ? p[0] * 60 + p[1] : p[0]) * 1000; };
+const ttmlToLrc = (x) => { const out = []; for (const m of x.matchAll(/<p\b[^>]*\bbegin="([^"]+)"[^>]*>([\s\S]*?)<\/p>/g)) { const txt = m[2].replace(/<span[^>]*ttm:role="x-bg"[^>]*>[\s\S]*?<\/span>/g, ' ').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&apos;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim(); if (txt) out.push(msToLrc(ttmlTime(m[1])) + txt); } return out.join('\n'); };
+const providers = {
+  'LRCLib': async (id, t, a, d) => lrclibGet(t, a, d),
+  'LRCLib search': async (id, t, a, d) => lrclibSearch(t, a, d),
+  'YouTube Music': async (id) => ytLyrics(id),
+  'SimpMusic': async (id, t, a, d) => {
+    const j = await getJson(`https://api-lyrics.simpmusic.org/v1/${id}`, { 'User-Agent': 'SimpMusicLyrics/1.0', Accept: 'application/json' });
+    let data = j?.data; if (!Array.isArray(data) || !data.length) return null;
+    if (d) data = [...data].sort((x, y) => Math.abs((x.durationSeconds || 0) - d) - Math.abs((y.durationSeconds || 0) - d));
+    const b = data[0]; const syn = b.syncedLyrics || null; const plain = b.plainLyric || b.plainLyrics || null;
+    return syn || plain ? { source: 'SimpMusic', synced: syn, plain } : null;
+  },
+  'KuGou': async (id, t, a, d) => {
+    const u = new URL('https://lyrics.kugou.com/search'); for (const [k, v] of [['ver', 1], ['man', 'yes'], ['client', 'pc'], ['keyword', `${a} - ${cleanT(t)}`]]) u.searchParams.set(k, v);
+    if (d) u.searchParams.set('duration', String(Math.round(d * 1000)));
+    const j = await getJson(u.toString()); const c = j?.candidates?.[0]; if (!c) return null;
+    const dl = new URL('https://lyrics.kugou.com/download'); for (const [k, v] of [['fmt', 'lrc'], ['charset', 'utf8'], ['client', 'pc'], ['ver', 1], ['id', c.id], ['accesskey', c.accesskey]]) dl.searchParams.set(k, v);
+    const r = await getJson(dl.toString()); if (!r?.content) return null;
+    const lrc = new TextDecoder().decode(unb64(r.content)).split('\n').filter(l => /^\[\d/.test(l) && !/^\[00:00\.00\].* - /.test(l) && !/作词|作曲|编曲|Lyrics by|Composed by/.test(l)).join('\n');
+    return lrc.trim() ? { source: 'KuGou', synced: lrc, plain: null } : null;
+  },
+  'Limusic': async (id) => {
+    const j = await getJson(`https://lyrics.limusic.app/v1/lyrics/${id}`); const lines = j?.lines; if (!Array.isArray(lines) || !lines.length) return null;
+    const timed = lines.every(l => l.time_ms != null);
+    return timed ? { source: 'Limusic', synced: lines.map(l => msToLrc(l.time_ms) + l.text).join('\n'), plain: null } : { source: 'Limusic', synced: null, plain: lines.map(l => l.text).join('\n') };
+  },
+  'BetterLyrics': async (id, t, a, d) => {
+    const u = new URL('https://lyrics-api.boidu.dev/getLyrics'); u.searchParams.set('s', cleanT(t)); u.searchParams.set('a', a); if (d) u.searchParams.set('d', String(Math.round(d)));
+    const j = await getJson(u.toString()); if (!j?.ttml) return null; const lrc = ttmlToLrc(j.ttml);
+    return lrc ? { source: 'BetterLyrics', synced: lrc, plain: null } : null;
+  },
+  'Lrcred': async (id, t, a, d) => {
+    const u = new URL('https://lrc.red/api/v1/search'); u.searchParams.set('q', `${cleanT(t)} ${a}`);
+    const j = await getJson(u.toString()); const list = j?.results || []; if (!list.length) return null;
+    const an = a.toLowerCase().split(',')[0];
+    const best = list.find(x => (x.artist_name || '').toLowerCase().includes(an) && (!d || !x.duration || Math.abs(x.duration - d) < 6)) || null;
+    if (!best?.lyricsUrl) return null;
+    const url = best.lyricsUrl.startsWith('/') ? 'https://lrc.red' + best.lyricsUrl : best.lyricsUrl;
+    const r = await netFetch(url, { headers: UA }); if (!r.ok) return null; const lrc = ttmlToLrc(await r.text());
+    return lrc ? { source: 'Lrcred', synced: lrc, plain: null } : null;
+  },
+};
+async function lyrics(videoId, title, artist, dur) {
+  const names = Object.keys(providers);
+  const res = (await Promise.all(names.map(n => Promise.race([providers[n](videoId, title, artist, dur).catch(() => null), new Promise(r => setTimeout(() => r(null), 9000))])))).filter(Boolean);
+  res.sort((a, b) => (b.synced ? 1 : 0) - (a.synced ? 1 : 0));
+  return res;
+}
+
 async function playerRequest(videoId, reloadCtx) {
   const pc = { contentPlaybackContext: { signatureTimestamp: yt.session.player?.signature_timestamp } };
   if (reloadCtx) pc.reloadPlaybackContext = reloadCtx;
@@ -199,7 +274,7 @@ const errText2 = errText;
 window.shir = {
   init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
   ready: () => !!yt,
-  search, artist, album, upNext, prepare,
+  search, artist, album, upNext, prepare, lyrics,
   fetchAudio: (job, id) => fetchAudio(job, id).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
   cancel
 };

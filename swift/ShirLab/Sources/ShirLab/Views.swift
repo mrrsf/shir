@@ -479,13 +479,16 @@ struct PlayerView: View {
     @ObservedObject var lib = Library.shared
     @ObservedObject var th = Theme.shared
     @LabState private var showQueue = false
+    @LabState private var showLyrics = false
     func fmt(_ s: Double) -> String { let s = Int(max(0, s)); return String(format: "%d:%02d", s / 60, s % 60) }
     var body: some View {
         GeometryReader { g in
             let art = min(g.size.width - 48, g.size.height * 0.42)
             VStack(spacing: 20) {
                 Capsule().fill(.white.opacity(0.3)).frame(width: 40, height: 5).padding(.top, 8)
-                if showQueue {
+                if showLyrics {
+                    LyricsView { showLyrics = false }
+                } else if showQueue {
                     queueList
                 } else if let t = p.current {
                     Spacer(minLength: 0)
@@ -526,6 +529,7 @@ struct PlayerView: View {
                         TonalButton(icon: "forward.end.fill", size: 72) { p.next() }
                     }
                     HStack(spacing: 8) {
+                        TonalButton(icon: "quote.bubble", size: 48) { withAnimation { showLyrics = true } }
                         TonalButton(icon: "list.bullet", size: 48) { withAnimation { showQueue = true } }
                         TonalButton(icon: "shuffle", size: 48, active: p.shuffle) { p.shuffle.toggle() }
                         TonalButton(icon: "repeat.1", size: 48, active: p.repeatOne) { p.repeatOne.toggle() }
