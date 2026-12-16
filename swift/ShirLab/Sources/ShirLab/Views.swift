@@ -62,6 +62,7 @@ struct TrackRow: View {
                 if lib.isDownloaded(t) { Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(.secondary) }
                 Menu { TrackMenu(t: t) } label: { Image(systemName: "ellipsis").padding(8) }.foregroundStyle(.secondary)
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .contextMenu { TrackMenu(t: t) }
@@ -329,9 +330,12 @@ struct TrackListView: View {
 struct PlaylistView: View {
     let id: String
     @ObservedObject var lib = Library.shared
+    @LabState private var adding = false
     var body: some View {
         if let p = lib.playlists.first(where: { $0.id == id }) {
             List {
+                Button { adding = true } label: { Label("Add songs", systemImage: "plus.circle.fill").font(.headline) }
+                    .foregroundStyle(Theme.shared.accent)
                 if !p.tracks.isEmpty {
                     HStack {
                         Button { Player.shared.play(p.tracks) } label: { Label("Play", systemImage: "play.fill") }.buttonStyle(.borderedProminent)
@@ -341,8 +345,9 @@ struct PlaylistView: View {
                 }
                 ForEach(Array(p.tracks.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: p.tracks, i: i) }
                     .onDelete { idx in idx.map { p.tracks[$0] }.forEach { lib.remove($0, from: p) } }
-                if p.tracks.isEmpty { Text("Add songs with the … menu on any song.").foregroundStyle(.secondary) }
+                if p.tracks.isEmpty { Text("Add songs with the button above or the … menu on any song.").foregroundStyle(.secondary) }
                 }.listStyle(.plain).scrollContentBackground(.hidden).background(Theme.shared.surface).safeAreaPadding(.bottom, 70).navigationTitle(p.name)
+                .sheet(isPresented: $adding) { AddSongsSheet(playlistId: p.id) }
         }
     }
 }
@@ -549,7 +554,7 @@ struct RootView: View {
         GeometryReader { g in
             let wide = g.size.width >= 700
             let _ = updateWide(wide)
-            let _ = updateRail(g.size.width >= 450)   // Spotify: side pill on wide screens, bottom bar on a normal iPhone
+            let _ = updateRail(g.size.width >= 450 || (g.size.width >= 340 && g.size.height / max(1, g.size.width) < 1.8))   // Spotify: side pill on wide screens, bottom bar on a normal iPhone
             HStack(spacing: 0) {
                 if wide && showPlayer && player.current != nil {
                     Group {
@@ -843,5 +848,46 @@ struct ThemeView: View {
             songs = Kosher.shared.filter(r).songs; loaded = true
             Backend.shared.prepare(songs)
         }
+    }
+}
+
+
+/// Search and add songs straight into a playlist.
+struct AddSongsSheet: View {
+    let playlistId: String
+    @ObservedObject var lib = Library.shared
+    @ObservedObject var k = Kosher.shared
+    @Environment(\.dismiss) private var dismiss
+    @LabState private var q = ""
+    @LabState private var res: [Track] = []
+    @LabState private var busy = false
+    var body: some View {
+        NavigationStack {
+            List {
+                if busy { ProgressView() }
+                ForEach(res) { t in
+                    let p = lib.playlists.first { $0.id == playlistId }
+                    let inIt = p?.tracks.contains { $0.id == t.id } ?? false
+                    HStack(spacing: 12) {
+                        Artwork(url: t.art, size: 48)
+                        VStack(alignment: .leading) { Text(t.title).lineLimit(1); Text(t.artistLine).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                        Spacer()
+                        Button { if let p, !inIt { lib.add(t, to: p) } } label: {
+                            Image(systemName: inIt ? "checkmark.circle.fill" : "plus.circle").font(.title2).foregroundStyle(Theme.shared.accent)
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+            .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Find songs")
+            .onSubmit(of: .search) { run() }
+            .navigationTitle("Add songs").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .preferredColorScheme(.dark)
+    }
+    func run() {
+        let text = q; guard !text.isEmpty else { return }
+        busy = true
+        Task { let r = (try? await Backend.shared.search(text, "song")) ?? SearchResults(); res = r.songs.filter(k.ok); busy = false }
     }
 }

@@ -197,6 +197,7 @@ struct SpArtistCard: View {
 struct SpotifyNavBar: View {
     @Binding var tab: AppTab
     @Namespace private var ns
+    @LabState private var barW: CGFloat = 300
     var body: some View {
         HStack(spacing: 0) {
             ForEach(AppTab.allCases, id: \.rawValue) { t in
@@ -213,6 +214,13 @@ struct SpotifyNavBar: View {
             }
         }
         .padding(5)
+        .background(GeometryReader { g in Color.clear.onAppear { barW = g.size.width }.onChange(of: g.size.width) { _, w in barW = w } })
+        .simultaneousGesture(DragGesture(minimumDistance: 8)
+            .onChanged { v in
+                let n = AppTab.allCases.count, i = Int(v.location.x / max(1, barW) * CGFloat(n))
+                let t = AppTab.allCases[max(0, min(n - 1, i))]
+                if tab != t { withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { tab = t } }
+            })
         .modifier(Glass(shape: Capsule()))
         .padding(.horizontal, 14).padding(.bottom, 2)
     }
@@ -282,7 +290,7 @@ struct SpotifyPlayer: View {
         GeometryReader { g in
             let w = g.size.width
             let art = min(w - 48, g.size.height * 0.45)
-            ScrollView(showsIndicators: false) {
+            ScrollView(showLyrics || showQueue ? [] : .vertical, showsIndicators: false) {
             VStack(spacing: 0) {
             VStack(spacing: 0) {
                 HStack {
@@ -369,8 +377,7 @@ struct SpotifyPlayer: View {
                     Spacer(minLength: 0)
                 }
             }
-            .frame(height: showLyrics || showQueue ? nil : g.size.height - 20)
-            .frame(minHeight: g.size.height - 20)
+            .frame(height: g.size.height - 20)
             // Scroll down for lyrics, like Spotify
             if !showLyrics && !showQueue && p.current != nil {
                 SpLyricsCard { withAnimation { showLyrics = true } }.padding(.top, 8).padding(.bottom, 40)
@@ -379,7 +386,6 @@ struct SpotifyPlayer: View {
             .padding(.horizontal, w < 430 ? 16 : 24)
             .frame(maxWidth: 640).frame(maxWidth: .infinity)
             }
-            .scrollDisabled(showLyrics || showQueue)
         }
         .background(LinearGradient(colors: [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .preferredColorScheme(.dark)
@@ -466,12 +472,36 @@ struct SpotifyNewRelease: View {
 struct SpotifyRail: View {
     @Binding var tab: AppTab
     @Namespace private var ns
+    @LabState private var hover: AppTab?
+    let items: [(AppTab, String, String)] = [(.home, "house", "Home"), (.search, "magnifyingglass", "Search"), (.library, "books.vertical", "Library")]
+    let itemH: CGFloat = 66
     var body: some View {
         VStack(spacing: 14) {
-            VStack(spacing: 4) {
-                item(.home, "house"); item(.search, "magnifyingglass"); item(.library, "books.vertical")
+            VStack(spacing: 0) {
+                ForEach(items, id: \.0) { t, icon, label in
+                    let on = (hover ?? tab) == t
+                    VStack(spacing: 3) {
+                        Image(systemName: on && t != .search ? icon + ".fill" : icon).font(.system(size: 22, weight: on ? .bold : .regular))
+                        Text(label).font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(width: 66, height: itemH)
+                    .background { if on { Capsule().fill(.white.opacity(0.16)).matchedGeometryEffect(id: "sel", in: ns) } }
+                    .scaleEffect(hover == t ? 1.08 : 1)
+                }
             }
-            .padding(6)
+            .padding(5)
+            .contentShape(Capsule())
+            // Press and slide through the tabs, release to pick (like iOS 26 tab bars).
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    let i = Int((v.location.y - 5) / itemH)
+                    let t = items[max(0, min(items.count - 1, i))].0
+                    if hover != t { withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { hover = t } }
+                }
+                .onEnded { _ in
+                    withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { if let h = hover { tab = h }; hover = nil }
+                })
             .modifier(Glass(shape: Capsule()))
             Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = .settings } } label: {
                 Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 22)).foregroundStyle(.white)
@@ -479,17 +509,6 @@ struct SpotifyRail: View {
                     .modifier(Glass(shape: Circle()))
             }.buttonStyle(.plain)
         }
-    }
-    func item(_ t: AppTab, _ icon: String) -> some View {
-        Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = t } } label: {
-            Image(systemName: tab == t && t != .search ? icon + ".fill" : icon).font(.system(size: 22, weight: tab == t ? .bold : .regular))
-                .foregroundStyle(.white)
-                .frame(width: 54, height: 54)
-                .background {
-                    if tab == t { Circle().fill(.white.opacity(0.16)).matchedGeometryEffect(id: "sel", in: ns) }
-                }
-                .contentShape(Circle())
-        }.buttonStyle(.plain)
     }
 }
 
