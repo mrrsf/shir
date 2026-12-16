@@ -25,6 +25,22 @@ final class Player: ObservableObject {
     private var loadTask: Task<Void, Never>?
     private var artCache: [String: UIImage] = [:]
     private var radioFor: String?
+    private var resumeAt: (id: String, t: Double)?
+    private var saveTick = 0
+    private struct Saved: Codable { var queue: [Track]; var index: Int; var time: Double; var duration: Double }
+    func saveSession() {
+        guard !queue.isEmpty else { return }
+        let lo = max(0, index - 100), hi = min(queue.count, index + 200)
+        let s = Saved(queue: Array(queue[lo..<hi]), index: index - lo, time: time, duration: duration)
+        if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: "lastSession") }
+    }
+    private func restoreSession() {
+        guard let d = UserDefaults.standard.data(forKey: "lastSession"), let s = try? JSONDecoder().decode(Saved.self, from: d),
+              s.queue.indices.contains(s.index) else { return }
+        queue = s.queue; index = s.index; time = s.time; duration = s.duration
+        resumeAt = (s.queue[s.index].id, s.time)
+        updateNowPlaying()
+    }
 
     init() {
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
@@ -33,6 +49,7 @@ final class Player: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.time = t.seconds.isFinite ? t.seconds : 0
+                self.saveTick += 1; if self.saveTick % 10 == 0 { self.saveSession() }
                 if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, abs(d - self.duration) > 0.5 { self.duration = d; self.updateNowPlaying() }
             }
         }
@@ -49,6 +66,10 @@ final class Player: ObservableObject {
             if let e = e as? MPChangePlaybackPositionCommandEvent { self?.seek(e.positionTime) }
             return .success
         }
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.saveSession() }
+        }
+        restoreSession()
     }
 
     // MARK: Queue control
@@ -75,7 +96,7 @@ final class Player: ObservableObject {
         if index > 0 { index -= 1; start() } else { seek(0) }
     }
     func toggle() { isPlaying ? pause() : resume() }
-    func pause() { player.pause(); isPlaying = false; updateNowPlaying() }
+    func pause() { player.pause(); isPlaying = false; updateNowPlaying(); saveSession() }
     func resume() {
         guard player.currentItem != nil else { if current != nil { start() }; return }
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -104,6 +125,8 @@ final class Player: ObservableObject {
                 Backend.shared.addLog(String(format: "timing \(t.id): stream ready %.2fs", Date().timeIntervalSince(t0)))
                 guard !Task.isCancelled, self.current?.id == t.id else { return }
                 self.player.replaceCurrentItem(with: item)
+                if let r = self.resumeAt, r.id == t.id, r.t > 1 { self.player.seek(to: CMTime(seconds: r.t, preferredTimescale: 600), completionHandler: { _ in }); self.time = r.t }
+                self.resumeAt = nil
                 try? AVAudioSession.sharedInstance().setActive(true)
                 self.player.play(); self.isPlaying = true; self.loading = false
                 self.updateNowPlaying()

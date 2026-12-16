@@ -12,8 +12,31 @@ final class Theme: ObservableObject {
     @Published var surface = Color(red: 0.09, green: 0.08, blue: 0.06)         // background tint
     private var lastId: String?
     private let ctx = CIContext(options: [.workingColorSpace: NSNull()])
+    private var lastRGB: (CGFloat, CGFloat, CGFloat)?
+
+    enum Style: String, CaseIterable { case materialYou = "Material You", spotify = "Spotify", appleMusic = "Apple Music", youtubeMusic = "YouTube Music" }
+    @Published var style: Style = Style(rawValue: UserDefaults.standard.string(forKey: "themeStyle") ?? "") ?? .materialYou
+
+    func setStyle(_ st: Style) {
+        style = st; UserDefaults.standard.set(st.rawValue, forKey: "themeStyle")
+        if st == .materialYou { if let rgb = lastRGB { apply(rgb) } else { fixed(0xE0BF87, 0x382914, 0x332B1F, 0x17140F) } }
+        else { applyFixed() }
+    }
+    private func hex(_ v: Int) -> Color { Color(red: Double((v >> 16) & 255) / 255, green: Double((v >> 8) & 255) / 255, blue: Double(v & 255) / 255) }
+    private func fixed(_ a: Int, _ on: Int, _ c: Int, _ s: Int) {
+        withAnimation(.easeInOut(duration: 0.4)) { accent = hex(a); onAccent = hex(on); container = hex(c); surface = hex(s) }
+    }
+    private func applyFixed() {
+        switch style {
+        case .spotify: fixed(0x1DB954, 0x000000, 0x282828, 0x121212)
+        case .appleMusic: fixed(0xFA2D48, 0xFFFFFF, 0x2C2C2E, 0x000000)
+        case .youtubeMusic: fixed(0xFF0033, 0xFFFFFF, 0x212121, 0x030303)
+        case .materialYou: break
+        }
+    }
 
     func update(for t: Track?) {
+        if style != .materialYou { applyFixed(); return }
         guard let t, t.id != lastId, let url = artURL(t.art, 120) else { return }
         lastId = t.id
         Task {
@@ -34,6 +57,8 @@ final class Theme: ObservableObject {
 
     /// Tonal palette from one seed colour: keep its hue, set saturation/brightness per role.
     private func apply(_ rgb: (CGFloat, CGFloat, CGFloat)) {
+        lastRGB = rgb
+        guard style == .materialYou else { return }
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         UIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
         let sat = s < 0.12 ? 0.10 : min(0.55, max(0.30, s))     // greys stay muted, colours get Material-like chroma

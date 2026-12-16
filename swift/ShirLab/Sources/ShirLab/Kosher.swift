@@ -77,7 +77,16 @@ final class Kosher: ObservableObject {
         if home == nil { home = c } else { pendingHome = c }
     }
     func applyPending() { if let p = pendingHome { home = p; pendingHome = nil } }
-    func refreshNow() async { await feed.load(startedAt: 0); if let c = feed.content() { home = c }; pendingHome = nil }
+    func refreshNow() async {
+        // Also quietly re-read the admin rules; if that fails the last saved rules stay in use.
+        async let rules: Void = refreshRules()
+        await feed.load(startedAt: 0); if let c = feed.content() { home = c }; pendingHome = nil
+        await rules
+    }
+    func refreshRules() async {
+        await whitelist.rules.refresh()
+        whitelist.rulesChanged(); rulesVersion += 1
+    }
 
     func suggestions(_ q: String) -> [String] { KosherSearch.artistSuggestions(q, whitelist: whitelist) }
 
