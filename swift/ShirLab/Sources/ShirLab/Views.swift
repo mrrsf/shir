@@ -151,9 +151,20 @@ struct SearchView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
-                if th.style == .spotify && q.isEmpty {
-                    HStack(spacing: 12) { SpProfileDot(); Text("Search").font(.title.bold()) }.padding(.horizontal, 16)
-                    SpotifyBrowse()
+                if th.style == .spotify {
+                    HStack(spacing: 12) { SpProfileDot(); Text("Search").font(.system(size: 28, weight: .bold)) }.padding(.horizontal, 16).padding(.top, 14)
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass").font(.title3.weight(.semibold))
+                        TextField("", text: $q, prompt: Text("What do you want to listen to?").foregroundStyle(Color.black.opacity(0.6)))
+                            .submitLabel(.search).onSubmit { typing?.cancel(); run() }
+                            .autocorrectionDisabled()
+                        if !q.isEmpty { Button { q = "" } label: { Image(systemName: "xmark") } }
+                    }
+                    .font(.system(size: 16)).foregroundStyle(.black)
+                    .padding(.horizontal, 14).frame(height: 48)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 8))
+                    .padding(.horizontal, 16)
+                    if q.isEmpty { SpotifyBrowse() }
                 }
                 if searched.isEmpty || q != searched {
                     ForEach(k.suggestions(q), id: \.self) { s in
@@ -198,8 +209,7 @@ struct SearchView: View {
         .scrollDismissesKeyboard(.immediately)
         .background(th.surface)
         .navigationTitle("Search")
-        .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: th.style == .spotify ? "What do you want to listen to?" : "Songs, artists, albums")
-        .onSubmit(of: .search) { typing?.cancel(); run() }
+        .modifier(SystemSearch(on: th.style != .spotify, q: $q) { typing?.cancel(); run() })
         // Search while typing (short pause so every keystroke doesn't fire a search)
         .onChange(of: q) { _, v in
             typing?.cancel()
@@ -566,12 +576,21 @@ struct RootView: View {
     @ObservedObject var nav = Nav.shared
     @LabState private var sideWide = false
     @LabState private var spRail = false
+    @LabState private var railLeft = false
+    /// True when Shir sits in the left part of a split screen: then the pill goes on the left, like Spotify.
+    func updateSide() {
+        guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+        let f = w.convert(w.bounds, to: w.screen.coordinateSpace), sw = w.screen.bounds.width
+        let left = f.minX < 2 && f.width < sw - 20
+        if railLeft != left { DispatchQueue.main.async { railLeft = left } }
+    }
     func updateWide(_ w: Bool) { if sideWide != w { DispatchQueue.main.async { sideWide = w } } }
     func updateRail(_ r: Bool) { if spRail != r { DispatchQueue.main.async { spRail = r } } }
     var body: some View {
         GeometryReader { g in
             let wide = g.size.width >= 700
             let _ = updateWide(wide)
+            let _ = updateSide()
             let _ = updateRail(g.size.width >= 450 || (g.size.width >= 340 && g.size.height / max(1, g.size.width) < 1.8))   // Spotify: side pill on wide screens, bottom bar on a normal iPhone
             HStack(spacing: 0) {
                 if wide && showPlayer && player.current != nil {
@@ -590,6 +609,9 @@ struct RootView: View {
         }
         .background(th.surface.ignoresSafeArea())
         .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }
+        .overlay(alignment: .top) { UpdateBanner().animation(.spring(response: 0.4, dampingFraction: 0.8), value: Updater.shared.newVersion) }
+        .onAppear { Updater.shared.check() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in Updater.shared.check() }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirClosePlayer"))) { _ in if !sideWide { showPlayer = false } }
         .tint(th.accent)
         .onChange(of: now.id) { _, _ in th.update(for: player.current) }
@@ -605,13 +627,16 @@ struct RootView: View {
                 stack(.settings) { SettingsView() }
             }
             .safeAreaInset(edge: .bottom) {
-                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation { showPlayer = true } }.padding(.trailing, th.style == .spotify && spRail ? 66 : 0).padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
+                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation { showPlayer = true } }.padding(railLeft ? .leading : .trailing, th.style == .spotify && spRail ? 62 : 0).padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
             }
             if th.style != .spotify { NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing) }
             else if !spRail { SpotifyNavBar(tab: $tab) }
         }
-        .overlay(alignment: .bottomTrailing) {
-            if th.style == .spotify && spRail { SpotifyRail(tab: $tab).padding(.trailing, 6).padding(.bottom, 4).ignoresSafeArea(.container, edges: .trailing) }
+        .overlay(alignment: railLeft ? .bottomLeading : .bottomTrailing) {
+            if th.style == .spotify && spRail {
+                SpotifyRail(tab: $tab).padding(railLeft ? .leading : .trailing, 6).padding(.bottom, 4)
+                    .ignoresSafeArea(.container, edges: railLeft ? .leading : .trailing)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenSettings"))) { _ in tab = .settings }
         .onChange(of: tab) { _, t in nav.tab = t.rawValue }
@@ -907,5 +932,18 @@ struct AddSongsSheet: View {
         let text = q; guard !text.isEmpty else { return }
         busy = true
         Task { let r = (try? await Backend.shared.search(text, "song")) ?? SearchResults(); res = r.songs.filter(k.ok); busy = false }
+    }
+}
+
+
+/// The normal iOS search bar, except in the Spotify theme (which draws its own white field).
+struct SystemSearch: ViewModifier {
+    let on: Bool; @Binding var q: String; let submit: () -> Void
+    func body(content: Content) -> some View {
+        if on {
+            content.searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs, artists, albums").onSubmit(of: .search, submit)
+        } else {
+            content.toolbar(.hidden, for: .navigationBar)
+        }
     }
 }

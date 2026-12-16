@@ -25,6 +25,7 @@ struct SpotifyHome: View {
     @LabState private var chipSongs: [Track] = []
     @LabState private var chipAlbums: [AlbumItem] = []
     @LabState private var chipBusy = false
+    @LabState private var sub = 0     // 0 all, 1 songs, 2 albums
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
@@ -32,24 +33,36 @@ struct SpotifyHome: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         SpProfileDot()
-                        Button { withAnimation { chip = nil } } label: {
-                            Text("All").font(.system(size: 14)).padding(.horizontal, 14).padding(.vertical, 7)
-                                .background(chip == nil ? spGreen : spCard, in: Capsule())
-                                .foregroundStyle(chip == nil ? .black : .white)
-                        }.buttonStyle(.plain)
+                        Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { chip = nil } } label: { SpChipLabel(text: "All", on: chip == nil) }.buttonStyle(.plain)
                         ForEach(Array(KosherHomeFeed.themes.enumerated()), id: \.offset) { i, t in
-                            Button { pick(i, t.query) } label: {
-                                Text(t.title).font(.system(size: 14)).padding(.horizontal, 14).padding(.vertical, 7)
-                                    .background(chip == i ? spGreen : spCard, in: Capsule())
-                                    .foregroundStyle(chip == i ? .black : .white)
-                            }.buttonStyle(.plain)
+                            if chip == i {
+                                // Spotify-style: the picked chip grows attached sub-filters
+                                HStack(spacing: 0) {
+                                    Button { pick(i, t.query) } label: {
+                                        Text(t.title).font(.system(size: 14)).padding(.horizontal, 14).padding(.vertical, 7)
+                                            .background(spGreen, in: Capsule()).foregroundStyle(.black)
+                                    }.buttonStyle(.plain)
+                                    ForEach(Array(["Songs", "Albums"].enumerated()), id: \.offset) { j, label in
+                                        Button { withAnimation { sub = sub == j + 1 ? 0 : j + 1 } } label: {
+                                            Text(label).font(.system(size: 14)).padding(.horizontal, 12).padding(.vertical, 7)
+                                                .background(sub == j + 1 ? Color.white.opacity(0.25) : .clear, in: Capsule())
+                                                .foregroundStyle(.white)
+                                        }.buttonStyle(.plain)
+                                    }
+                                }
+                                .modifier(Glass(shape: Capsule()))
+                                .transition(.scale(scale: 0.9).combined(with: .opacity))
+                            } else if chip == nil {
+                                Button { pick(i, t.query) } label: { SpChipLabel(text: t.title, on: false) }.buttonStyle(.plain)
+                            }
                         }
-                    }.padding(.horizontal, 16)
+                    }.padding(.horizontal, 16).padding(.vertical, 4)
                 }
+                .padding(.top, 12)
                 if chip != nil {
                     if chipBusy { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
-                    if !chipAlbums.isEmpty { SpShelf(title: "Albums") { ForEach(chipAlbums) { SpAlbumCard(a: $0) } } }
-                    if !chipSongs.isEmpty {
+                    if !chipAlbums.isEmpty && sub != 1 { SpShelf(title: "Albums") { ForEach(chipAlbums) { SpAlbumCard(a: $0) } } }
+                    if !chipSongs.isEmpty && sub != 2 {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Songs").font(.title2.bold()).foregroundStyle(.white)
                             ForEach(Array(chipSongs.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: chipSongs, i: i).id(t.id) }
@@ -105,8 +118,8 @@ struct SpotifyHome: View {
         .onAppear { if k.home == nil { k.loadHome() }; if k.pendingHome != nil { k.applyPending() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) } }
     }
     func pick(_ i: Int, _ q: String) {
-        if chip == i { withAnimation { chip = nil }; return }
-        withAnimation { chip = i }; chipSongs = []; chipAlbums = []; chipBusy = true
+        if chip == i { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { chip = nil }; return }
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { chip = i }; sub = 0; chipSongs = []; chipAlbums = []; chipBusy = true
         Task {
             let r = (try? await Backend.shared.search(q, nil)) ?? SearchResults()
             guard chip == i else { return }
@@ -593,22 +606,32 @@ struct Glass<S: Shape>: ViewModifier {
 
 /// Spotify-style Browse tiles shown on Search before typing.
 struct SpotifyBrowse: View {
+    @ObservedObject var k = Kosher.shared
+    func art(_ i: Int) -> String? {
+        guard let h = k.home else { return nil }
+        let pics = h.quickPicks.map { Kosher.track($0).thumb } + h.latestReleases.map { Kosher.album($0).thumb }
+        return pics.isEmpty ? nil : pics[(i * 3) % pics.count]
+    }
     let colors: [Color] = [Color(red: 0.86, green: 0.15, blue: 0.53), Color(red: 0.12, green: 0.45, blue: 0.33), Color(red: 0.12, green: 0.2, blue: 0.4),
                            Color(red: 0.46, green: 0.11, blue: 0.86), Color(red: 0.86, green: 0.2, blue: 0.2), Color(red: 0.47, green: 0.47, blue: 0.47),
                            Color(red: 0.9, green: 0.45, blue: 0.1), Color(red: 0.05, green: 0.45, blue: 0.75)]
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Browse all").font(.title3.bold()).foregroundStyle(.white)
+            Text("Browse all").font(.system(size: 20, weight: .bold)).foregroundStyle(.white).padding(.top, 6)
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
                 ForEach(Array(KosherHomeFeed.themes.enumerated()), id: \.offset) { i, t in
                     NavigationLink(value: Route.theme(t.title, t.query)) {
                         ZStack(alignment: .topLeading) {
                             colors[i % colors.count]
                             Text(t.title).font(.headline.bold()).foregroundStyle(.white).padding(12)
-                            Image(systemName: "music.note").font(.system(size: 44, weight: .bold)).foregroundStyle(.white.opacity(0.35))
-                                .rotationEffect(.degrees(25)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(10)
+                            Group {
+                                if let a = art(i) { Artwork(url: a, size: 64).clipShape(RoundedRectangle(cornerRadius: 4)).shadow(radius: 4) }
+                                else { Image(systemName: "music.note").font(.system(size: 44, weight: .bold)).foregroundStyle(.white.opacity(0.35)) }
+                            }
+                            .rotationEffect(.degrees(25)).offset(x: 14, y: 10)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                         }
-                        .frame(height: 96).clipShape(RoundedRectangle(cornerRadius: 6))
+                        .frame(height: 96).clipShape(RoundedRectangle(cornerRadius: 8))
                     }.buttonStyle(.plain)
                 }
             }
@@ -781,5 +804,16 @@ struct SpotifyLibrary: View {
                 Spacer()
             }.contentShape(Rectangle())
         }
+    }
+}
+
+
+struct SpChipLabel: View {
+    let text: String; let on: Bool
+    var body: some View {
+        Text(text).font(.system(size: 14)).padding(.horizontal, 14).padding(.vertical, 7)
+            .foregroundStyle(on ? .black : .white)
+            .background { if on { Capsule().fill(spGreen) } }
+            .modifier(Glass(shape: Capsule()))
     }
 }
