@@ -1,0 +1,282 @@
+import SwiftUI
+
+/// Small app preferences that aren't part of the kosher filter.
+@MainActor final class Prefs: ObservableObject {
+    static let shared = Prefs()
+    private let d = UserDefaults.standard
+    @Published var musicVideos: Bool { didSet { d.set(musicVideos, forKey: "musicVideos"); Kosher.shared.objectWillChange.send() } }
+    @Published var onboarded: Bool { didSet { d.set(onboarded, forKey: "onboarded") } }
+    init() {
+        musicVideos = d.object(forKey: "musicVideos") as? Bool ?? true
+        onboarded = d.bool(forKey: "onboarded")
+    }
+}
+
+struct PillButton: View {
+    let title: String; var icon: String? = nil; let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Text(title)
+                if let icon { Image(systemName: icon) }
+            }
+            .font(.subheadline.weight(.bold))
+            .padding(.horizontal, 20).padding(.vertical, 10)
+            .overlay(Capsule().stroke(.secondary, lineWidth: 1))
+        }.buttonStyle(.plain).frame(maxWidth: .infinity)
+    }
+}
+
+struct Chip: View {
+    let title: String; let on: Bool; let action: () -> Void
+    @ObservedObject var th = Theme.shared
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .background(Capsule().fill(on ? th.accent : th.container))
+                .foregroundStyle(on ? th.onAccent : .primary)
+        }.buttonStyle(.plain)
+    }
+}
+
+enum ReleaseFilter: String, CaseIterable { case all = "All", albums = "Albums", singles = "Singles" }
+
+func releases(_ list: [AlbumItem], _ f: ReleaseFilter) -> [AlbumItem] {
+    switch f {
+    case .all: return list
+    case .albums: return list.filter { ($0.kind ?? "Album") != "Single" }
+    case .singles: return list.filter { $0.kind == "Single" }
+    }
+}
+
+struct ReleaseRow: View {
+    let a: AlbumItem; var latest = false
+    var body: some View {
+        NavigationLink(value: Route.album(a.id)) {
+            HStack(spacing: 14) {
+                Artwork(url: a.thumb, size: 72)
+                VStack(alignment: .leading, spacing: 3) {
+                    if latest { Text("Latest release").font(.caption.weight(.semibold)).foregroundStyle(.secondary) }
+                    Text(a.title).font(.headline).lineLimit(2).multilineTextAlignment(.leading)
+                    Text([a.kind ?? "Album", a.year ?? ""].filter { !$0.isEmpty }.joined(separator: " • "))
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }.contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}
+
+struct VideoCard: View {
+    let t: Track; let list: [Track]; let i: Int
+    var body: some View {
+        Button { Player.shared.play(list, at: i) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(t.id)/hqdefault.jpg")) { $0.resizable().scaledToFill() } placeholder: { Theme.shared.container }
+                    .frame(width: 260, height: 146).clipShape(RoundedRectangle(cornerRadius: 12))
+                    .overlay(Image(systemName: "play.circle.fill").font(.largeTitle).foregroundStyle(.white.opacity(0.9)))
+                Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                if let p = t.plays { Text("\(p) views").font(.caption).foregroundStyle(.secondary) }
+            }.frame(width: 260, alignment: .leading)
+        }.buttonStyle(.plain)
+    }
+}
+
+struct DiscographyView: View {
+    let name: String; let albums: [AlbumItem]
+    @LabState private var f = ReleaseFilter.all
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack { ForEach(ReleaseFilter.allCases, id: \.self) { x in Chip(title: x.rawValue, on: f == x) { f = x } } }
+                ForEach(releases(albums, f)) { ReleaseRow(a: $0) }
+            }.padding(20).padding(.bottom, 90)
+        }
+        .background(Theme.shared.surface)
+        .navigationTitle("\(name) – Discography").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct AllSongsView: View {
+    let name: String; let songs: [Track]
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 8) {
+                ForEach(Array(songs.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: songs, i: i).id(t.id) }
+            }.padding(20).padding(.bottom, 90)
+        }
+        .background(Theme.shared.surface)
+        .navigationTitle("\(name) – Songs").navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct ArtistView: View {
+    let id: String; let name: String
+    @ObservedObject var k = Kosher.shared
+    @ObservedObject var lib = Library.shared
+    @ObservedObject var th = Theme.shared
+    @ObservedObject var prefs = Prefs.shared
+    @LabState private var page: ArtistPage?
+    @LabState private var failed = false
+    @LabState private var more = false
+    @LabState private var rel = ReleaseFilter.all
+
+    var body: some View {
+        ScrollView {
+            if let p = page { content(p) }
+            else if failed { Text("Couldn't load this artist.").foregroundStyle(.secondary).padding(.top, 80).frame(maxWidth: .infinity) }
+            else { ProgressView().padding(.top, 120).frame(maxWidth: .infinity) }
+        }
+        .coordinateSpace(name: "artistScroll")
+        .ignoresSafeArea(.container, edges: .top)
+        .background(th.surface)
+        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .task { if page == nil { do { page = try await Backend.shared.artist(id); Backend.shared.prepare(page?.songs.filter(Kosher.shared.ok) ?? []) } catch { failed = true } } }
+    }
+
+    @ViewBuilder func content(_ p: ArtistPage) -> some View {
+        let me = ArtistItem(id: id, name: p.name.isEmpty ? name : p.name, thumb: p.thumb)
+        let songs = p.songs.filter(k.ok)
+        // Albums on an artist page come without artist names; they are this artist's.
+        let albums = p.albums.map { a -> AlbumItem in var a = a; if a.artists.isEmpty { a.artists = [ArtistRef(name: me.name, id: id)] }; return a }.filter(k.ok)
+        let newest = albums.max { ($0.year ?? "") < ($1.year ?? "") }
+        let shownRel: [AlbumItem] = {
+            var l = releases(albums, rel)
+            if rel == .all, let n = newest, let ix = l.firstIndex(of: n) { l.remove(at: ix); l.insert(n, at: 0) }
+            return Array(l.prefix(4))
+        }()
+        let videos = prefs.musicVideos ? (p.videos ?? []).map { v -> Track in var v = v; if v.artists.isEmpty { v.artists = [ArtistRef(name: me.name, id: id)] }; return v }.filter(k.ok) : []
+        let related = p.artists.filter { $0.id != id && k.ok($0) }
+
+        VStack(alignment: .leading, spacing: 26) {
+            GeometryReader { g in
+                let pull = max(0, g.frame(in: .named("artistScroll")).minY)
+                AsyncImage(url: artURL(p.thumb, 1080)) { $0.resizable().scaledToFill() } placeholder: { th.container }
+                    .frame(width: g.size.width, height: 340 + pull).clipped()
+                    .overlay(LinearGradient(colors: [.clear, th.surface.opacity(0.35), th.surface], startPoint: .center, endPoint: .bottom))
+                    .overlay(alignment: .bottomLeading) {
+                        Text(me.name).font(.system(size: 44, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.6)
+                            .shadow(color: .black.opacity(0.5), radius: 8).padding(.horizontal, 20).padding(.bottom, 10)
+                    }
+                    .offset(y: -pull)
+            }.frame(height: 340)
+
+            HStack(spacing: 14) {
+                Button { lib.toggleFollow(me) } label: {
+                    Text(lib.isFollowing(id) ? "Following" : "Follow").font(.subheadline.weight(.semibold))
+                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .overlay(Capsule().stroke(lib.isFollowing(id) ? th.accent : .secondary, lineWidth: 1))
+                        .foregroundStyle(lib.isFollowing(id) ? th.accent : .primary)
+                }.buttonStyle(.plain)
+                Spacer()
+                Button { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) } label: {
+                    Image(systemName: "shuffle").font(.title2.weight(.semibold)).foregroundStyle(Player.shared.shuffle ? th.accent : .secondary)
+                }.buttonStyle(.plain).disabled(songs.isEmpty)
+                Button { Player.shared.shuffle = false; Player.shared.play(songs) } label: {
+                    Image(systemName: "play.fill").font(.system(size: 26, weight: .bold))
+                        .frame(width: 60, height: 60).background(th.accent, in: Circle()).foregroundStyle(th.onAccent)
+                }.buttonStyle(.plain).disabled(songs.isEmpty)
+            }.padding(.horizontal, 20)
+
+            if songs.isEmpty {
+                Text("No kosher songs found for this artist.").foregroundStyle(.secondary).padding(.horizontal, 20)
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Popular").font(.title2.bold())
+                    ForEach(Array(songs.prefix(more ? 10 : 5).enumerated()), id: \.offset) { i, t in
+                        HStack(spacing: 14) {
+                            Text("\(i + 1)").font(.body.monospacedDigit()).foregroundStyle(.secondary).frame(width: 22)
+                            TrackRow(t: t, list: songs, i: i).id(t.id)
+                        }
+                    }
+                    if songs.count > 5 { PillButton(title: more ? "Show less" : "Show more") { withAnimation { more.toggle() } }.padding(.top, 6) }
+                }.padding(.horizontal, 20)
+            }
+
+            if !albums.isEmpty {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Popular releases").font(.title2.bold())
+                    HStack { ForEach(ReleaseFilter.allCases, id: \.self) { f in Chip(title: f.rawValue, on: rel == f) { rel = f } } }
+                    ForEach(shownRel) { a in ReleaseRow(a: a, latest: rel == .all && a == newest) }
+                    NavigationLink { DiscographyView(name: me.name, albums: albums) } label: {
+                        Text("See discography").font(.subheadline.weight(.bold))
+                            .padding(.horizontal, 20).padding(.vertical, 10)
+                            .overlay(Capsule().stroke(.secondary, lineWidth: 1))
+                    }.buttonStyle(.plain).frame(maxWidth: .infinity)
+                }.padding(.horizontal, 20)
+            }
+
+            if songs.count > 10 {
+                NavigationLink { AllSongsView(name: me.name, songs: songs) } label: {
+                    HStack(spacing: 6) { Text("See all \(songs.count) songs"); Image(systemName: "chevron.right") }
+                        .font(.subheadline.weight(.bold))
+                        .padding(.horizontal, 20).padding(.vertical, 10)
+                        .overlay(Capsule().stroke(.secondary, lineWidth: 1))
+                }.buttonStyle(.plain).frame(maxWidth: .infinity)
+            }
+
+            if !videos.isEmpty {
+                Shelf(title: "Music videos") { ForEach(Array(videos.enumerated()), id: \.offset) { i, v in VideoCard(t: v, list: videos, i: i) } }
+            }
+            if !related.isEmpty { Shelf(title: "Fans also like") { ForEach(related.prefix(12)) { ArtistCard(a: $0) } } }
+        }.padding(.bottom, 90)
+    }
+}
+
+// MARK: - Welcome screen for new users
+
+struct OnboardingView: View {
+    @ObservedObject var k = Kosher.shared
+    @ObservedObject var prefs = Prefs.shared
+    @ObservedObject var th = Theme.shared
+    @LabState private var step = 0
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [th.accent.opacity(0.35), th.surface, th.surface], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            VStack(spacing: 24) {
+                Spacer()
+                if step == 0 {
+                    Image(systemName: "music.note.house.fill").font(.system(size: 84)).foregroundStyle(th.accent)
+                    Text("Welcome to Shir").font(.system(size: 38, weight: .heavy))
+                    Text("Jewish music you can trust. Every artist is checked against a kosher list, so you can just press play.")
+                        .font(.title3).multilineTextAlignment(.center).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 14) {
+                        feature("checkmark.shield.fill", "Kosher filter", "Only approved artists show up – in search, home and radio.")
+                        feature("text.quote", "Lyrics", "Synced lyrics from many sources when they exist.")
+                        feature("arrow.down.circle.fill", "Downloads", "Save songs to play with no signal.")
+                    }.padding(.top, 8)
+                } else {
+                    Image(systemName: "slider.horizontal.3").font(.system(size: 64)).foregroundStyle(th.accent)
+                    Text("Your settings").font(.system(size: 34, weight: .heavy))
+                    Text("You can change these any time in Settings.").foregroundStyle(.secondary)
+                    VStack(spacing: 0) {
+                        Toggle(isOn: $k.femaleMusic) { label("Female Music", "Show songs by female vocalists.") }.padding()
+                        Divider()
+                        Toggle(isOn: $prefs.musicVideos) { label("Music videos", "Show music videos in search and artist pages.") }.padding()
+                    }
+                    .background(th.container, in: RoundedRectangle(cornerRadius: 20))
+                }
+                Spacer()
+                Button {
+                    if step == 0 { withAnimation { step = 1 } } else { withAnimation { prefs.onboarded = true } }
+                } label: {
+                    Text(step == 0 ? "Continue" : "Get started").font(.headline)
+                        .frame(maxWidth: .infinity).padding(.vertical, 16)
+                        .background(th.accent, in: Capsule()).foregroundStyle(th.onAccent)
+                }.buttonStyle(.plain)
+            }
+            .frame(maxWidth: 520).padding(28)
+        }
+    }
+    func feature(_ icon: String, _ t: String, _ s: String) -> some View {
+        HStack(alignment: .top, spacing: 14) {
+            Image(systemName: icon).font(.title2).foregroundStyle(th.accent).frame(width: 34)
+            VStack(alignment: .leading, spacing: 2) { Text(t).font(.headline); Text(s).font(.subheadline).foregroundStyle(.secondary) }
+        }
+    }
+    func label(_ t: String, _ s: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) { Text(t).font(.headline); Text(s).font(.caption).foregroundStyle(.secondary) }
+    }
+}

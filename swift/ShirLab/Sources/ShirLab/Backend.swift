@@ -18,6 +18,7 @@ struct Track: Codable, Hashable, Identifiable {
     var thumb: String
     var duration: Int
     var videoType: String?
+    var plays: String? = nil
     var artistLine: String { artists.map(\.name).joined(separator: ", ") }
 }
 
@@ -27,6 +28,7 @@ struct AlbumItem: Codable, Hashable, Identifiable {
     var artists: [ArtistRef]
     var year: String?
     var thumb: String
+    var kind: String? = nil
 }
 
 struct ArtistItem: Codable, Hashable, Identifiable {
@@ -36,7 +38,7 @@ struct ArtistItem: Codable, Hashable, Identifiable {
 }
 
 struct SearchResults: Codable { var songs: [Track] = []; var albums: [AlbumItem] = []; var artists: [ArtistItem] = [] }
-struct ArtistPage: Codable { var name: String; var thumb: String; var songs: [Track]; var albums: [AlbumItem]; var artists: [ArtistItem] }
+struct ArtistPage: Codable { var name: String; var thumb: String; var songs: [Track]; var albums: [AlbumItem]; var artists: [ArtistItem]; var videos: [Track]? = nil }
 struct AlbumPage: Codable { var title: String; var artists: [ArtistRef]; var year: String; var thumb: String; var songs: [Track] }
 
 /// Bigger artwork from a YouTube thumbnail URL (they come in at 60px).

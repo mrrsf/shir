@@ -52,7 +52,10 @@ final class Kosher: ObservableObject {
         AlbumItem(id: a.id, title: a.title, artists: a.artists.map { ArtistRef(name: $0, id: "") }, year: a.year, thumb: a.thumbnail ?? "")
     }
 
-    func ok(_ t: Track) -> Bool { whitelist.allowsSong(Kosher.ks(t)) }
+    func ok(_ t: Track) -> Bool {
+        if t.videoType == "video" && !Prefs.shared.musicVideos { return false }
+        return whitelist.allowsSong(Kosher.ks(t))
+    }
     func okSong(_ s: KosherSong) -> Bool { whitelist.allowsSong(s) }
     func okAlbum(_ a: KosherAlbum) -> Bool { whitelist.allows(.album(a)) }
     func okItem(_ i: KosherFeedItem) -> Bool {

@@ -79,10 +79,13 @@ const artistsOf = (x) => (x?.artists || x?.authors || (x?.author ? [x.author] : 
 const songOf = (x) => {
   const id = x?.id || x?.video_id || x?.endpoint?.payload?.videoId; if (!id || id.length !== 11) return null;
   return { id, title: x.title?.toString?.() || x.title || '', artists: artistsOf(x), album: x.album ? { id: x.album.id || '', name: x.album.name || '' } : null,
-           thumb: thumbOf(x), duration: x.duration?.seconds || 0, videoType: x.item_type === 'video' ? 'video' : 'song' };
+           thumb: thumbOf(x), duration: x.duration?.seconds || 0, videoType: x.item_type === 'video' ? 'video' : 'song',
+           plays: (x.views?.toString?.() || x.views || '').replace(/ (plays|views)$/, '') || null };
 };
 const albumOf = (x) => { const id = x?.id || x?.endpoint?.payload?.browseId; if (!id || !String(id).startsWith('MPRE')) return null;
-  return { id, title: x.title?.toString?.() || x.title || '', artists: artistsOf(x), year: x.year || '', thumb: thumbOf(x) }; };
+  const sub = x.subtitle?.toString?.() || '';
+  const kind = x.item_type === 'single' || /^Single\b/.test(sub) ? 'Single' : x.item_type === 'ep' || /^EP\b/.test(sub) ? 'EP' : 'Album';
+  return { id, title: x.title?.toString?.() || x.title || '', artists: artistsOf(x), year: x.year || sub.match(/\b(19|20)\d\d\b/)?.[0] || '', thumb: thumbOf(x), kind }; };
 const artistOf = (x) => { const id = x?.id || x?.endpoint?.payload?.browseId; if (!id || !String(id).startsWith('UC')) return null;
   return { id, name: x.name || x.title?.toString?.() || '', thumb: thumbOf(x) }; };
 function collect(node, out, seen = new Set()) {
@@ -120,7 +123,19 @@ async function artist(id) {
   // "Songs" shelf often has a "show all" playlist; fetch it for a fuller list.
   try { const all = await a.getAllSongs?.(); if (all) collect(all.contents || all, o); } catch {}
   const h = a.header;
-  return { name: h?.title?.toString?.() || '', thumb: thumbOf(h), ...clean(o) };
+  // Keep YouTube's order for "popular" songs and pull the Videos shelf out separately.
+  const popular = [], videos = [];
+  for (const sec of a.sections || []) {
+    const t = (sec.header?.title?.toString?.() || sec.title?.toString?.() || '').toLowerCase();
+    const b = bag(); collect(sec.contents || [], b);
+    if (/^(top )?songs$/.test(t)) popular.push(...b.songs);
+    else if (/video/.test(t)) videos.push(...b.songs.map(v => ({ ...v, videoType: 'video' })));
+  }
+  const c = clean(o);
+  const vid = new Set(videos.map(v => v.id));
+  const pop = dedupe([...popular, ...c.songs.filter(x => x.videoType === 'song')]).filter(x => !vid.has(x.id));
+  return { name: h?.title?.toString?.() || '', thumb: thumbOf(h), songs: pop, albums: c.albums, artists: c.artists, videos: dedupe(videos),
+           monthly: h?.monthly_listener_count?.toString?.() || h?.subscription_button?.subscriber_count?.toString?.() || '' };
 }
 async function album(id) {
   const a = await yt.music.getAlbum(id);

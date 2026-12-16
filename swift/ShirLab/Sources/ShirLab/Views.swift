@@ -215,109 +215,6 @@ struct SearchView: View {
 
 // MARK: - Artist / Album
 
-struct ArtistView: View {
-    let id: String; let name: String
-    @ObservedObject var k = Kosher.shared
-    @ObservedObject var lib = Library.shared
-    @ObservedObject var th = Theme.shared
-    @LabState private var page: ArtistPage?
-    @LabState private var failed = false
-    @LabState private var showAll = false
-    @LabState private var allSongs = false
-    var body: some View {
-        ScrollView {
-            if let p = page {
-                let songs = p.songs.filter(k.ok)
-                let me = ArtistItem(id: id, name: p.name.isEmpty ? name : p.name, thumb: p.thumb)
-                // Albums on an artist page come without artist names; they are this artist's.
-                let albums = p.albums.map { a -> AlbumItem in var a = a; if a.artists.isEmpty { a.artists = [ArtistRef(name: me.name, id: id)] }; return a }.filter(k.ok)
-                let related = p.artists.filter { $0.id != id && k.ok($0) }
-                VStack(alignment: .leading, spacing: 22) {
-                    // Big photo header fading into the page, name on top (Spotify-style)
-                    GeometryReader { g in
-                        let pull = max(0, g.frame(in: .named("artistScroll")).minY)
-                        AsyncImage(url: artURL(p.thumb, 1080)) { $0.resizable().scaledToFill() } placeholder: { th.container }
-                            .frame(width: g.size.width, height: 340 + pull)
-                            .clipped()
-                            .overlay(LinearGradient(colors: [.clear, th.surface.opacity(0.35), th.surface], startPoint: .center, endPoint: .bottom))
-                            .overlay(alignment: .bottomLeading) {
-                                Text(me.name).font(.system(size: 44, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.6)
-                                    .shadow(color: .black.opacity(0.5), radius: 8).padding(.horizontal, 20).padding(.bottom, 10)
-                            }
-                            .offset(y: -pull)
-                    }.frame(height: 340)
-
-                    // Follow / shuffle / big play
-                    HStack(spacing: 14) {
-                        Button { lib.toggleFollow(me) } label: {
-                            Text(lib.isFollowing(id) ? "Following" : "Follow").font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 16).padding(.vertical, 8)
-                                .overlay(Capsule().stroke(lib.isFollowing(id) ? th.accent : .secondary, lineWidth: 1))
-                                .foregroundStyle(lib.isFollowing(id) ? th.accent : .primary)
-                        }.buttonStyle(.plain)
-                        Spacer()
-                        Button { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) } label: {
-                            Image(systemName: "shuffle").font(.title2.weight(.semibold)).foregroundStyle(Player.shared.shuffle ? th.accent : .secondary)
-                        }.buttonStyle(.plain).disabled(songs.isEmpty)
-                        Button { Player.shared.shuffle = false; Player.shared.play(songs) } label: {
-                            Image(systemName: "play.fill").font(.system(size: 26, weight: .bold))
-                                .frame(width: 60, height: 60).background(th.accent, in: Circle()).foregroundStyle(th.onAccent)
-                        }.buttonStyle(.plain).disabled(songs.isEmpty)
-                    }.padding(.horizontal, 20)
-
-                    // Popular (numbered)
-                    if !songs.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text("Popular").font(.title2.bold()).padding(.horizontal, 20)
-                            ForEach(Array(songs.prefix(showAll ? 15 : 5).enumerated()), id: \.offset) { i, t in
-                                HStack(spacing: 14) {
-                                    Text("\(i + 1)").font(.body.monospacedDigit()).foregroundStyle(.secondary).frame(width: 22)
-                                    TrackRow(t: t, list: songs, i: i).id(t.id)
-                                }.padding(.horizontal, 20)
-                            }
-                            if songs.count > 5 {
-                                Button(showAll ? "Show less" : "See more") { withAnimation { showAll.toggle() } }
-                                    .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                                    .padding(.horizontal, 20).padding(.top, 4)
-                            }
-                        }
-                    } else {
-                        Text("No kosher songs found for this artist.").foregroundStyle(.secondary).padding(.horizontal, 20)
-                    }
-
-                    if !albums.isEmpty { Shelf(title: "Discography") { ForEach(albums) { AlbumCard(a: $0) } } }
-                    if !related.isEmpty { Shelf(title: "Fans also like") { ForEach(related.prefix(12)) { ArtistCard(a: $0) } } }
-                    if songs.count > 15 {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("All songs").font(.title2.bold())
-                            let rest = Array(songs.dropFirst(15))
-                            ForEach(Array(rest.prefix(allSongs ? rest.count : 8).enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: songs, i: i + 15).id(t.id) }
-                            if rest.count > 8 {
-                                Button { withAnimation { allSongs.toggle() } } label: {
-                                    HStack(spacing: 6) {
-                                        Text(allSongs ? "Show less" : "Show all \(rest.count) songs")
-                                        Image(systemName: allSongs ? "chevron.up" : "chevron.down")
-                                    }.font(.subheadline.weight(.semibold)).foregroundStyle(th.accent)
-                                    .padding(.horizontal, 16).padding(.vertical, 8)
-                                    .overlay(Capsule().stroke(th.accent.opacity(0.6), lineWidth: 1))
-                                }.buttonStyle(.plain).frame(maxWidth: .infinity).padding(.top, 6)
-                            }
-                        }.padding(.horizontal, 20)
-                    }
-                }.padding(.bottom, 90)
-            } else if failed {
-                Text("Couldn't load this artist.").foregroundStyle(.secondary).padding(.top, 80).frame(maxWidth: .infinity)
-            } else { ProgressView().padding(.top, 120).frame(maxWidth: .infinity) }
-        }
-        .coordinateSpace(name: "artistScroll")
-        .ignoresSafeArea(.container, edges: .top)
-        .background(th.surface)
-        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .task { if page == nil { do { page = try await Backend.shared.artist(id); Backend.shared.prepare(page?.songs.filter(Kosher.shared.ok) ?? []) } catch { failed = true } } }
-    }
-}
-
 struct AlbumView: View {
     let id: String
     @ObservedObject var k = Kosher.shared
@@ -435,6 +332,7 @@ struct PlaylistView: View {
 // MARK: - Settings
 
 struct SettingsView: View {
+    @ObservedObject var prefs = Prefs.shared
     @ObservedObject var k = Kosher.shared
     @ObservedObject var p = Player.shared
     @ObservedObject var lib = Library.shared
@@ -448,6 +346,9 @@ struct SettingsView: View {
         Form {
             Section(footer: Text("Off by default. When on, songs by female vocalists are shown too.")) {
                 Toggle("Female Music", isOn: $k.femaleMusic)
+            }
+            Section(footer: Text("When off, music videos are hidden from search, artist pages and radio – only audio songs show.")) {
+                Toggle("Music videos", isOn: $prefs.musicVideos)
             }
             Section(footer: Text("When the queue ends, keep playing similar kosher songs.")) {
                 Toggle("Autoplay similar songs", isOn: $p.radio)
@@ -488,6 +389,7 @@ struct LogView: View {
 // MARK: - Mini + full player (Material You, like the original Shir)
 
 struct PlayerView: View {
+    var onClose: (() -> Void)? = nil
     @ObservedObject var p = Player.shared
     @ObservedObject var lib = Library.shared
     @ObservedObject var th = Theme.shared
@@ -498,7 +400,11 @@ struct PlayerView: View {
         GeometryReader { g in
             let art = min(g.size.width - 48, g.size.height * 0.42)
             VStack(spacing: 20) {
-                Capsule().fill(.white.opacity(0.3)).frame(width: 40, height: 5).padding(.top, 8)
+                if let onClose {
+                    HStack { TonalButton(icon: "chevron.down", size: 40) { onClose() }; Spacer() }.padding(.top, 8)
+                } else {
+                    Capsule().fill(.white.opacity(0.3)).frame(width: 40, height: 5).padding(.top, 8)
+                }
                 if showLyrics {
                     LyricsView { showLyrics = false }
                 } else if showQueue {
@@ -605,7 +511,30 @@ struct RootView: View {
     @ObservedObject var th = Theme.shared
     @LabState private var tab = AppTab.home
     @LabState private var showPlayer = false
+    @ObservedObject var prefs = Prefs.shared
     var body: some View {
+        GeometryReader { g in
+            let wide = g.size.width >= 700
+            HStack(spacing: 0) {
+                if wide && showPlayer && player.current != nil {
+                    PlayerView(onClose: { withAnimation { showPlayer = false } })
+                        .frame(width: min(440, g.size.width * 0.4))
+                        .background(th.container.opacity(0.5), in: RoundedRectangle(cornerRadius: 28))
+                        .padding(10)
+                        .transition(.move(edge: .leading))
+                }
+                main
+            }
+            .sheet(isPresented: Binding(get: { showPlayer && !wide }, set: { showPlayer = $0 })) { PlayerView() }
+        }
+        .background(th.surface.ignoresSafeArea())
+        .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }
+        .tint(th.accent)
+        .onChange(of: player.current?.id) { _, _ in th.update(for: player.current) }
+        .background(HiddenWeb().frame(width: 1, height: 1).opacity(0.01))
+        .preferredColorScheme(.dark)
+    }
+    var main: some View {
         VStack(spacing: 0) {
             ZStack {
                 stack(.home) { HomeView() }
@@ -614,16 +543,10 @@ struct RootView: View {
                 stack(.settings) { SettingsView() }
             }
             .safeAreaInset(edge: .bottom) {
-                if player.current != nil { MiniPlayer { showPlayer = true }.padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
+                if player.current != nil { MiniPlayer { withAnimation { showPlayer = true } }.padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
             }
             NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing)
         }
-        .background(th.surface.ignoresSafeArea())
-        .tint(th.accent)
-        .onChange(of: player.current?.id) { _, _ in th.update(for: player.current) }
-        .sheet(isPresented: $showPlayer) { PlayerView() }
-        .background(HiddenWeb().frame(width: 1, height: 1).opacity(0.01))
-        .preferredColorScheme(.dark)
     }
     @ViewBuilder func stack<V: View>(_ t: AppTab, @ViewBuilder _ v: () -> V) -> some View {
         NavigationStack { v().navigationDestination(for: Route.self, destination: destination) }
