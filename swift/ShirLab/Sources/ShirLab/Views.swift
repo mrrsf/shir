@@ -3,7 +3,7 @@ import ShirKosher
 
 let gold = Color(red: 0.88, green: 0.75, blue: 0.53)
 
-enum Route: Hashable { case artist(String, String), album(String), playlist(String), liked, downloads, recent }
+enum Route: Hashable { case artist(String, String), album(String), playlist(String), liked, downloads, recent, theme(String, String) }
 
 // MARK: - Shared bits
 
@@ -84,7 +84,7 @@ struct Shelf<Content: View>: View {
     let title: String; @ViewBuilder let content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.title3.bold()).padding(.horizontal)
+            Text(title).font(.title2.weight(.semibold)).foregroundStyle(Theme.shared.accent).padding(.horizontal)
             ScrollView(.horizontal, showsIndicators: false) { LazyHStack(alignment: .top, spacing: 14) { content }.padding(.horizontal) }
         }
     }
@@ -112,114 +112,8 @@ struct SongCard: View {
         case .liked: TrackListView(title: "Liked songs") { Library.shared.liked }
         case .downloads: TrackListView(title: "Downloads") { Library.shared.downloads }
         case .recent: TrackListView(title: "Recently played") { Library.shared.recent }
+        case let .theme(title, q): ThemeView(title: title, query: q)
         }
-    }
-}
-
-// MARK: - Root
-
-struct RootView: View {
-    @ObservedObject var player = Player.shared
-    @ObservedObject var th = Theme.shared
-    @LabState private var showPlayer = false
-    var body: some View {
-        TabView {
-            NavigationStack { HomeView().navigationDestination(for: Route.self, destination: destination) }
-                .tabItem { Label("Home", systemImage: "house.fill") }
-            NavigationStack { SearchView().navigationDestination(for: Route.self, destination: destination) }
-                .tabItem { Label("Search", systemImage: "magnifyingglass") }
-            NavigationStack { LibraryView().navigationDestination(for: Route.self, destination: destination) }
-                .tabItem { Label("Library", systemImage: "music.note.list") }
-            NavigationStack { SettingsView() }
-                .tabItem { Label("Settings", systemImage: "gearshape") }
-        }
-        .tint(th.accent)
-        .onChange(of: player.current?.id) { _, _ in th.update(for: player.current) }
-        .safeAreaInset(edge: .bottom) {
-            if player.current != nil { MiniPlayer { showPlayer = true }.padding(.bottom, 52) }
-        }
-        .sheet(isPresented: $showPlayer) { PlayerView() }
-        .background(HiddenWeb().frame(width: 1, height: 1).opacity(0.01))
-        .preferredColorScheme(.dark)
-    }
-}
-
-struct HiddenWeb: UIViewRepresentable {
-    func makeUIView(context: Context) -> UIView { Backend.shared.webView }
-    func updateUIView(_ v: UIView, context: Context) {}
-}
-
-// MARK: - Home
-
-struct HomeView: View {
-    @ObservedObject var k = Kosher.shared
-    @ObservedObject var th = Theme.shared
-    @ObservedObject var lib = Library.shared
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                if k.pendingHome != nil {
-                    Button { withAnimation { k.applyPending() } } label: { Label("New picks ready", systemImage: "sparkles") }
-                        .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
-                }
-                if let h = k.home {
-                    if !h.quickPicks.isEmpty {
-                        let list = h.quickPicks.map(Kosher.track)
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Quick picks").font(.title3.bold()).padding(.horizontal)
-                            ForEach(Array(list.prefix(8).enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: list, i: i).id(t.id).padding(.horizontal) }
-                        }
-                    }
-                    if !h.speedDial.isEmpty {
-                        Shelf(title: "Featured artists") {
-                            ForEach(h.speedDial, id: \.id) { item in
-                                switch item {
-                                case let .artist(a): ArtistCard(a: ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? ""))
-                                case let .album(a): AlbumCard(a: Kosher.album(a))
-                                case let .song(s): SongCard(t: Kosher.track(s), list: [Kosher.track(s)], i: 0)
-                                }
-                            }
-                        }
-                    }
-                    if !h.latestReleases.isEmpty { Shelf(title: "New releases") { ForEach(h.latestReleases.map(Kosher.album)) { AlbumCard(a: $0) } } }
-                    if !h.topSongs.isEmpty {
-                        let list = h.topSongs.map(Kosher.track)
-                        Shelf(title: "Top songs") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i).id(t.id) } }
-                    }
-                    if !h.featuredAlbums.isEmpty { Shelf(title: "Featured albums") { ForEach(h.featuredAlbums.map(Kosher.album)) { AlbumCard(a: $0) } } }
-                    ForEach(Array(h.mixes.enumerated()), id: \.offset) { _, m in
-                        let list = m.songs.map(Kosher.track)
-                        Shelf(title: m.title) { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i).id(t.id) } }
-                    }
-                    ForEach(Array(h.sections.enumerated()), id: \.offset) { _, s in
-                        Shelf(title: s.title) {
-                            let songs = s.items.compactMap { if case let .song(x) = $0 { return Kosher.track(x) } else { return nil } }
-                            ForEach(s.items, id: \.id) { item in
-                                switch item {
-                                case let .artist(a): ArtistCard(a: ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? ""))
-                                case let .album(a): AlbumCard(a: Kosher.album(a))
-                                case let .song(x): SongCard(t: Kosher.track(x), list: songs, i: songs.firstIndex { $0.id == x.id } ?? 0)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    VStack(spacing: 12) {
-                        ProgressView()
-                        Text("Building your kosher home page…").foregroundStyle(.secondary)
-                        Text("This takes a minute the first time.").font(.caption).foregroundStyle(.secondary)
-                    }.frame(maxWidth: .infinity).padding(.top, 80)
-                }
-                if !lib.recent.isEmpty {
-                    let list = Array(lib.recent.prefix(15))
-                    Shelf(title: "Recently played") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i).id(t.id) } }
-                }
-            }.padding(.vertical).padding(.bottom, 70)
-        }
-        .background(LinearGradient(colors: [Theme.shared.container.opacity(0.9), .black], startPoint: .top, endPoint: .center).ignoresSafeArea())
-        .navigationTitle("Shir")
-        .refreshable { await k.refreshNow() }
-        .onAppear { if k.home == nil { k.loadHome() } }
     }
 }
 
@@ -261,6 +155,7 @@ struct SearchView: View {
             }
         }
         .listStyle(.plain)
+        .scrollContentBackground(.hidden).background(Theme.shared.surface)
         .safeAreaPadding(.bottom, 70)
         .navigationTitle("Search")
         .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs, artists, albums")
@@ -314,6 +209,7 @@ struct ArtistView: View {
                 Text("Couldn't load this artist.").foregroundStyle(.secondary).padding(.top, 80)
             } else { ProgressView().padding(.top, 80) }
         }
+        .background(Theme.shared.surface)
         .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
         .task { if page == nil { do { page = try await Backend.shared.artist(id) } catch { failed = true } } }
     }
@@ -350,6 +246,7 @@ struct AlbumView: View {
                 Text("Couldn't load this album.").foregroundStyle(.secondary).padding(.top, 80)
             } else { ProgressView().padding(.top, 80) }
         }
+        .background(Theme.shared.surface)
         .navigationBarTitleDisplayMode(.inline)
         .task { if page == nil { do { page = try await Backend.shared.album(id) } catch { failed = true } } }
     }
@@ -376,6 +273,7 @@ struct LibraryView: View {
                 Button { newName = ""; askName = true } label: { Label("New playlist", systemImage: "plus") }
             }
         }
+        .scrollContentBackground(.hidden).background(Theme.shared.surface)
         .safeAreaPadding(.bottom, 70)
         .navigationTitle("Library")
         .alert("New playlist", isPresented: $askName) {
@@ -401,7 +299,7 @@ struct TrackListView: View {
             ForEach(Array(list.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: list, i: i).id(t.id) }
             if list.isEmpty { Text("Nothing here yet.").foregroundStyle(.secondary) }
         }
-        .listStyle(.plain).safeAreaPadding(.bottom, 70).navigationTitle(title)
+        .listStyle(.plain).scrollContentBackground(.hidden).background(Theme.shared.surface).safeAreaPadding(.bottom, 70).navigationTitle(title)
     }
 }
 
@@ -421,7 +319,7 @@ struct PlaylistView: View {
                 ForEach(Array(p.tracks.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: p.tracks, i: i) }
                     .onDelete { idx in idx.map { p.tracks[$0] }.forEach { lib.remove($0, from: p) } }
                 if p.tracks.isEmpty { Text("Add songs with the … menu on any song.").foregroundStyle(.secondary) }
-                }.listStyle(.plain).safeAreaPadding(.bottom, 70).navigationTitle(p.name)
+                }.listStyle(.plain).scrollContentBackground(.hidden).background(Theme.shared.surface).safeAreaPadding(.bottom, 70).navigationTitle(p.name)
         }
     }
 }
@@ -466,6 +364,7 @@ struct SettingsView: View {
                 NavigationLink("Diagnostics log") { LogView() }
             }
         }
+        .scrollContentBackground(.hidden).background(Theme.shared.surface)
         .navigationTitle("Settings")
     }
 }
@@ -479,38 +378,6 @@ struct LogView: View {
 }
 
 // MARK: - Mini + full player (Material You, like the original Shir)
-
-struct MiniPlayer: View {
-    @ObservedObject var p = Player.shared
-    @ObservedObject var th = Theme.shared
-    let open: () -> Void
-    var body: some View {
-        if let t = p.current {
-            VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    Artwork(url: t.thumb, size: 44)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                        Text(p.loading ? "Loading…" : (p.error ?? t.artistLine)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                    Spacer()
-                    if p.loading { ProgressView().frame(width: 40) } else {
-                        TonalButton(icon: p.isPlaying ? "pause.fill" : "play.fill", size: 40, active: true) { p.toggle() }
-                    }
-                    TonalButton(icon: "forward.fill", size: 40) { p.next() }
-                }
-                .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 6)
-                GeometryReader { g in
-                    Capsule().fill(th.accent).frame(width: g.size.width * CGFloat(p.duration > 0 ? min(1, p.time / p.duration) : 0), height: 3)
-                }.frame(height: 3).padding(.horizontal, 14).padding(.bottom, 6)
-            }
-            .background(th.container, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .padding(.horizontal, 8)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: open)
-        }
-    }
-}
 
 struct PlayerView: View {
     @ObservedObject var p = Player.shared
@@ -610,6 +477,281 @@ struct PlayerView: View {
                 .listStyle(.plain).scrollContentBackground(.hidden)
                 .onAppear { proxy.scrollTo(p.index, anchor: .center) }
             }
+        }
+    }
+}
+
+// MARK: - Root with a Material 3 bottom navigation bar (like the original app)
+
+enum AppTab: Int, CaseIterable { case home, search, library, settings
+    var title: String { ["Home", "Search", "Library", "Settings"][rawValue] }
+    var icon: String { ["house.fill", "magnifyingglass", "square.stack.fill", "gearshape.fill"][rawValue] }
+}
+
+struct RootView: View {
+    @ObservedObject var player = Player.shared
+    @ObservedObject var th = Theme.shared
+    @LabState private var tab = AppTab.home
+    @LabState private var showPlayer = false
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                stack(.home) { HomeView() }
+                stack(.search) { SearchView() }
+                stack(.library) { LibraryView() }
+                stack(.settings) { SettingsView() }
+            }
+            .safeAreaInset(edge: .bottom) {
+                if player.current != nil { MiniPlayer { showPlayer = true }.padding(.bottom, 6) }
+            }
+            NavBar(tab: $tab)
+        }
+        .background(th.surface.ignoresSafeArea())
+        .tint(th.accent)
+        .onChange(of: player.current?.id) { _, _ in th.update(for: player.current) }
+        .sheet(isPresented: $showPlayer) { PlayerView() }
+        .background(HiddenWeb().frame(width: 1, height: 1).opacity(0.01))
+        .preferredColorScheme(.dark)
+    }
+    @ViewBuilder func stack<V: View>(_ t: AppTab, @ViewBuilder _ v: () -> V) -> some View {
+        NavigationStack { v().navigationDestination(for: Route.self, destination: destination) }
+            .opacity(tab == t ? 1 : 0).allowsHitTesting(tab == t)
+    }
+}
+
+struct NavBar: View {
+    @Binding var tab: AppTab
+    @ObservedObject var th = Theme.shared
+    var body: some View {
+        HStack {
+            ForEach(AppTab.allCases, id: \.rawValue) { t in
+                Button { tab = t } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: t.icon).font(.system(size: 20, weight: .semibold))
+                            .frame(width: 64, height: 32)
+                            .background(tab == t ? th.container : .clear, in: Capsule())
+                        Text(t.title).font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(tab == t ? th.accent : .secondary)
+                    .frame(maxWidth: .infinity)
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(.top, 10).padding(.bottom, 4)
+        .background(th.surface.opacity(0.98).ignoresSafeArea(edges: .bottom))
+    }
+}
+
+struct HiddenWeb: UIViewRepresentable {
+    func makeUIView(context: Context) -> UIView { Backend.shared.webView }
+    func updateUIView(_ v: UIView, context: Context) {}
+}
+
+// MARK: - Mini player (gold pill with round controls, like the original)
+
+struct MiniPlayer: View {
+    @ObservedObject var p = Player.shared
+    @ObservedObject var th = Theme.shared
+    let open: () -> Void
+    var body: some View {
+        if let t = p.current {
+            HStack(spacing: 10) {
+                Artwork(url: t.thumb, size: 50, round: true)
+                    .overlay(Circle().trim(from: 0, to: CGFloat(p.duration > 0 ? min(1, p.time / p.duration) : 0))
+                        .stroke(th.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90)))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(t.title).font(.headline).lineLimit(1)
+                    Text(p.loading ? "Loading…" : (p.error ?? t.artistLine)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                roundButton("backward.end.fill", filled: false) { p.previous() }
+                if p.loading {
+                    ProgressView().frame(width: 48, height: 48).background(th.accent.opacity(0.9), in: Circle())
+                } else {
+                    roundButton(p.isPlaying ? "pause.fill" : "play.fill", filled: true) { p.toggle() }
+                }
+                roundButton("forward.end.fill", filled: false) { p.next() }
+            }
+            .padding(.leading, 8).padding(.trailing, 8).padding(.vertical, 8)
+            .background(th.container, in: Capsule())
+            .padding(.horizontal, 12)
+            .contentShape(Capsule())
+            .onTapGesture(perform: open)
+        }
+    }
+    func roundButton(_ icon: String, filled: Bool, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 17, weight: .bold))
+                .frame(width: 48, height: 48)
+                .background(filled ? th.accent : th.surface.opacity(0.55), in: Circle())
+                .foregroundStyle(filled ? th.onAccent : th.accent)
+        }.buttonStyle(.plain)
+    }
+}
+
+// MARK: - Home (header, mood chips, speed dial, quick picks — like the original)
+
+struct HomeView: View {
+    @ObservedObject var k = Kosher.shared
+    @ObservedObject var lib = Library.shared
+    @ObservedObject var th = Theme.shared
+    var body: some View {
+        ZStack(alignment: .bottomTrailing) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    // Mood chips (the kosher feed's themes)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(Array(KosherHomeFeed.themes.enumerated()), id: \.offset) { _, th2 in
+                                NavigationLink(value: Route.theme(th2.title, th2.query)) {
+                                    Text(th2.title).font(.headline).padding(.horizontal, 18).padding(.vertical, 12)
+                                        .background(th.container, in: Capsule())
+                                }.buttonStyle(.plain)
+                            }
+                        }.padding(.horizontal)
+                    }
+                    if k.pendingHome != nil {
+                        Button { withAnimation { k.applyPending() } } label: { Label("New picks ready", systemImage: "sparkles").font(.headline) }
+                            .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
+                    }
+                    if let h = k.home {
+                        if !h.speedDial.isEmpty { SpeedDial(items: Array(h.speedDial.prefix(9))) }
+                        if !h.quickPicks.isEmpty {
+                            let list = h.quickPicks.map(Kosher.track)
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("Quick picks").font(.title2.weight(.semibold)).foregroundStyle(th.accent).padding(.horizontal)
+                                ForEach(Array(list.prefix(12).enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: list, i: i).id(t.id).padding(.horizontal) }
+                            }
+                        }
+                        if !h.latestReleases.isEmpty { Shelf(title: "New releases") { ForEach(h.latestReleases.map(Kosher.album)) { AlbumCard(a: $0) } } }
+                        if !h.topSongs.isEmpty {
+                            let list = h.topSongs.map(Kosher.track)
+                            Shelf(title: "Top songs") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i).id(t.id) } }
+                        }
+                        if !h.featuredAlbums.isEmpty { Shelf(title: "Featured albums") { ForEach(h.featuredAlbums.map(Kosher.album)) { AlbumCard(a: $0) } } }
+                        ForEach(Array(h.mixes.enumerated()), id: \.offset) { _, m in
+                            let list = m.songs.map(Kosher.track)
+                            Shelf(title: m.title) { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i).id(t.id) } }
+                        }
+                        ForEach(Array(h.sections.enumerated()), id: \.offset) { _, s in
+                            let songs = s.items.compactMap { if case let .song(x) = $0 { return Kosher.track(x) } else { return nil } }
+                            Shelf(title: s.title) {
+                                ForEach(s.items, id: \.id) { item in
+                                    switch item {
+                                    case let .artist(a): ArtistCard(a: ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? ""))
+                                    case let .album(a): AlbumCard(a: Kosher.album(a))
+                                    case let .song(x): SongCard(t: Kosher.track(x), list: songs, i: songs.firstIndex { $0.id == x.id } ?? 0)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        VStack(spacing: 12) {
+                            ProgressView()
+                            Text("Building your kosher home page…").foregroundStyle(.secondary)
+                            Text("This takes a minute the first time.").font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth: .infinity).padding(.top, 60)
+                    }
+                    if !lib.recent.isEmpty {
+                        let list = Array(lib.recent.prefix(15))
+                        Shelf(title: "Recently played") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i).id(t.id) } }
+                    }
+                }.padding(.vertical).padding(.bottom, 90)
+            }
+            .refreshable { await k.refreshNow() }
+            // Shuffle button, like the original's floating shuffle
+            if let h = k.home, !h.quickPicks.isEmpty {
+                Button { Player.shared.play(h.quickPicks.map(Kosher.track).shuffled()) } label: {
+                    Image(systemName: "shuffle").font(.system(size: 24, weight: .bold))
+                        .frame(width: 64, height: 64)
+                        .background(th.container, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .foregroundStyle(th.accent)
+                        .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
+                }.buttonStyle(.plain).padding(.trailing, 18).padding(.bottom, 12)
+            }
+        }
+        .background(th.surface)
+        .navigationTitle("Home")
+        .onAppear { if k.home == nil { k.loadHome() } }
+    }
+}
+
+/// 3-column grid of shaped tiles with the name on the artwork; first tile plays a random pick.
+struct SpeedDial: View {
+    let items: [KosherFeedItem]
+    @ObservedObject var th = Theme.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Speed dial").font(.title.weight(.semibold)).foregroundStyle(th.accent).padding(.horizontal)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
+                Button { playRandom() } label: {
+                    RoundedRectangle(cornerRadius: 22, style: .continuous).fill(th.container)
+                        .aspectRatio(1, contentMode: .fit)
+                        .overlay(Image(systemName: "dice.fill").font(.system(size: 44)).foregroundStyle(th.accent))
+                }.buttonStyle(.plain)
+                ForEach(Array(items.prefix(8).enumerated()), id: \.offset) { i, item in tile(item, i) }
+            }.padding(.horizontal)
+        }
+    }
+    @ViewBuilder func tile(_ item: KosherFeedItem, _ i: Int) -> some View {
+        let shape = TileShape.for(item.id, index: i + 1).shape()
+        switch item {
+        case let .artist(a):
+            NavigationLink(value: Route.artist(a.id, a.title)) { tileBody(a.thumbnail ?? "", a.title, chevron: true, shape) }.buttonStyle(.plain)
+        case let .album(a):
+            NavigationLink(value: Route.album(a.id)) { tileBody(a.thumbnail ?? "", a.title, chevron: false, shape) }.buttonStyle(.plain)
+        case let .song(s):
+            let t = Kosher.track(s)
+            Button { Player.shared.play(t) } label: { tileBody(t.thumb, t.title, chevron: false, shape) }.buttonStyle(.plain)
+                .contextMenu { TrackMenu(t: t) }
+        }
+    }
+    func tileBody(_ thumb: String, _ title: String, chevron: Bool, _ shape: AnyShape) -> some View {
+        Color.clear.aspectRatio(1, contentMode: .fit)
+            .overlay(AsyncImage(url: artURL(thumb, 400)) { $0.resizable().scaledToFill() } placeholder: { th.container })
+            .overlay(alignment: .bottomLeading) {
+                HStack(spacing: 4) {
+                    Text(title).font(.headline).lineLimit(1)
+                    if chevron { Image(systemName: "chevron.right").font(.caption.bold()) }
+                }
+                .foregroundStyle(.white).shadow(color: .black.opacity(0.8), radius: 4)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom))
+            }
+            .clipShape(shape)
+    }
+    func playRandom() {
+        let songs = items.compactMap { if case let .song(s) = $0 { return Kosher.track(s) } else { return nil } }
+        if let s = songs.randomElement() { Player.shared.play(s) }
+        else if let q = Kosher.shared.home?.quickPicks.randomElement() { Player.shared.play(Kosher.track(q)) }
+    }
+}
+
+/// A mood/theme chip's page: kosher songs for the theme's search.
+struct ThemeView: View {
+    let title: String; let query: String
+    @LabState private var songs: [Track] = []
+    @LabState private var loaded = false
+    var body: some View {
+        List {
+            if !songs.isEmpty {
+                HStack {
+                    Button { Player.shared.play(songs) } label: { Label("Play", systemImage: "play.fill") }.buttonStyle(.borderedProminent)
+                    Button { Player.shared.play(songs.shuffled()) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
+                }.listRowBackground(Color.clear)
+            }
+            ForEach(Array(songs.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: songs, i: i).id(t.id).listRowBackground(Color.clear) }
+            if !loaded { HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear) }
+            else if songs.isEmpty { Text("Nothing found right now.").foregroundStyle(.secondary).listRowBackground(Color.clear) }
+        }
+        .listStyle(.plain).scrollContentBackground(.hidden).background(Theme.shared.surface)
+        .safeAreaPadding(.bottom, 70)
+        .navigationTitle(title)
+        .task {
+            guard !loaded else { return }
+            let r = (try? await Backend.shared.search(query, "song")) ?? SearchResults()
+            songs = Kosher.shared.filter(r).songs; loaded = true
         }
     }
 }
