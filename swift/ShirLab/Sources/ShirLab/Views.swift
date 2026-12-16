@@ -383,6 +383,7 @@ struct LogView: View {
     @ObservedObject var b = Backend.shared
     var body: some View {
         ScrollView { Text(b.log.joined(separator: "\n")).font(.caption.monospaced()).textSelection(.enabled).padding() }
+            .contentMargins(.bottom, 110, for: .scrollContent)
             .navigationTitle("Log")
     }
 }
