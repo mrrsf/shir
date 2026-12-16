@@ -109,7 +109,11 @@ final class Player: ObservableObject {
                 self.updateNowPlaying()
                 self.watchStream(t, item)
                 self.logFirstAudio(t, item, t0)
-                self.prefetchAhead()
+                // Don't let the next songs' downloads compete with this one: wait until it's in (max 4 s).
+                Task { @MainActor in
+                    for _ in 0..<40 { if Library.shared.hasAudio(t.id) || self.current?.id != t.id { break }; try? await Task.sleep(nanoseconds: 100_000_000) }
+                    if self.current?.id == t.id { self.prefetchAhead() }
+                }
                 self.fillRadioIfNeeded()
             } catch {
                 guard self.current?.id == t.id else { return }
