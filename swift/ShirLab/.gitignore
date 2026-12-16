@@ -2,3 +2,6 @@
 xtool/
 *.ipa
 js/node_modules/
+.bsp/
+js/node_modules
+build.log
