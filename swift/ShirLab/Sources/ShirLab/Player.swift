@@ -49,8 +49,13 @@ final class Player: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.time = t.seconds.isFinite ? t.seconds : 0
+                // The audio can be longer than the song (a video's outro or silence): stop at the song's real length.
+                if let cur = self.current, cur.duration > 20, self.time >= Double(cur.duration) + 0.5,
+                   let d = self.player.currentItem?.duration.seconds, d.isFinite, d > Double(cur.duration) + 8 {
+                    self.trackEnded(); return
+                }
                 self.saveTick += 1; if self.saveTick % 10 == 0 { self.saveSession() }
-                if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, abs(d - self.duration) > 0.5 { self.duration = d; self.updateNowPlaying() }
+                if var d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0 { if let c = self.current, c.duration > 20, d > Double(c.duration) + 8 { d = Double(c.duration) }; if abs(d - self.duration) > 0.5 { self.duration = d; self.updateNowPlaying() } }
             }
         }
         endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] _ in
@@ -219,7 +224,7 @@ final class Player: ObservableObject {
         }
         var job = lib.job(for: t.id)
         do { try await job.waitStarted() } catch { job = lib.job(for: t.id); try await job.waitStarted() }   // one retry
-        if job.durationMs > 0, current?.id == t0.id { duration = job.durationMs / 1000; durations[t.id] = duration }
+        if job.durationMs > 0, current?.id == t0.id { duration = job.durationMs / 1000; if t0.duration > 20, duration > Double(t0.duration) + 8 { duration = Double(t0.duration) }; durations[t.id] = duration }
         if job.done { return AVPlayerItem(url: lib.fileURL(t.id)) }
         let loader = StreamLoader(job: job)
         streamLoader = loader

@@ -277,6 +277,8 @@ struct SpotifyPlayer: View {
         GeometryReader { g in
             let w = g.size.width
             let art = min(w - 48, g.size.height * 0.45)
+            ScrollView(showsIndicators: false) {
+            VStack(spacing: 0) {
             VStack(spacing: 0) {
                 HStack {
                     Button { if let onClose { onClose() } else { dismiss() } } label: { Image(systemName: "chevron.down").font(.system(size: 20, weight: .semibold)) }
@@ -357,20 +359,20 @@ struct SpotifyPlayer: View {
                         ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
                         Button { withAnimation { showQueue = true } } label: { Image(systemName: "list.bullet").font(.system(size: 18)) }.buttonStyle(.plain)
                     }.foregroundStyle(.white).padding(.top, 18)
-                    // Lyrics card
-                    Button { withAnimation { showLyrics = true } } label: {
-                        HStack {
-                            Text("Lyrics").font(.headline.bold())
-                            Spacer()
-                            Image(systemName: "arrow.up.left.and.arrow.down.right").font(.subheadline)
-                        }
-                        .foregroundStyle(.white).padding(16)
-                        .background(th.artColor.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
-                    }.buttonStyle(.plain).padding(.top, 18).padding(.bottom, 10)
+                    Spacer(minLength: 0)
                 }
+            }
+            .frame(height: showLyrics || showQueue ? nil : g.size.height - 20)
+            .frame(minHeight: g.size.height - 20)
+            // Scroll down for lyrics, like Spotify
+            if !showLyrics && !showQueue && p.current != nil {
+                SpLyricsCard { withAnimation { showLyrics = true } }.padding(.top, 8).padding(.bottom, 40)
+            }
             }
             .padding(.horizontal, w < 430 ? 16 : 24)
             .frame(maxWidth: 640).frame(maxWidth: .infinity)
+            }
+            .scrollDisabled(showLyrics || showQueue)
         }
         .background(LinearGradient(colors: [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .preferredColorScheme(.dark)
@@ -518,5 +520,53 @@ struct SpotifyBrowse: View {
                 }
             }
         }.padding(.horizontal, 16)
+    }
+}
+
+
+/// The lyrics card under the Spotify-style player: follows the song, tap to open full screen.
+struct SpLyricsCard: View {
+    @ObservedObject var p = Player.shared
+    @ObservedObject var s = LyricsStore.shared
+    @ObservedObject var th = Theme.shared
+    let open: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Lyrics").font(.headline.bold())
+                Spacer()
+                Image(systemName: "arrow.up.left.and.arrow.down.right").font(.subheadline.weight(.bold))
+                    .frame(width: 32, height: 32).background(.black.opacity(0.25), in: Circle())
+            }
+            content
+        }
+        .foregroundStyle(.white)
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(th.artColor.opacity(0.95), in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: open)
+        .onAppear { if let t = p.current { s.load(t) } }
+        .onChange(of: p.current?.id) { _ in if let t = p.current { s.load(t) } }
+    }
+    @ViewBuilder var content: some View {
+        if s.loading { ProgressView().tint(.white).frame(maxWidth: .infinity, minHeight: 120) }
+        else if let r = s.results.first {
+            if let syn = r.synced, case let lines = LRC.parse(syn), !lines.isEmpty {
+                let cur = lines.lastIndex { $0.t <= p.time + 0.3 } ?? 0
+                let lo = max(0, min(cur - 1, lines.count - 8))
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(lo..<min(lines.count, lo + 8), id: \.self) { i in
+                        Text(lines[i].text.isEmpty ? "♪" : lines[i].text).font(.title3.bold())
+                            .foregroundStyle(i <= cur ? Color.white : Color.black.opacity(0.55))
+                            .multilineTextAlignment(.leading)
+                    }
+                }.animation(.easeInOut(duration: 0.3), value: cur)
+            } else {
+                Text((r.plain ?? "").split(separator: "\n").prefix(8).joined(separator: "\n")).font(.title3.bold()).lineSpacing(6)
+            }
+        } else {
+            Text("No lyrics for this song.").font(.subheadline).foregroundStyle(.white.opacity(0.75))
+        }
     }
 }
