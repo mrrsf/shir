@@ -179,6 +179,7 @@ struct SearchView: View {
             guard searched == query else { return }
             let kept = k.filter(r)
             results = kept
+            Backend.shared.prepare(kept.songs)
             // Kosher versions of hidden songs (covers), like the Kotlin app's KosherSearch.enrich.
             let unfiltered = [KosherSearchSection(title: "Songs", songs: r.songs.map(Kosher.ks))]
             let filtered = kept.songs.isEmpty ? [] : [KosherSearchSection(title: "Songs", songs: kept.songs.map(Kosher.ks))]
@@ -229,7 +230,7 @@ struct ArtistView: View {
         }
         .background(Theme.shared.surface)
         .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
-        .task { if page == nil { do { page = try await Backend.shared.artist(id) } catch { failed = true } } }
+        .task { if page == nil { do { page = try await Backend.shared.artist(id); Backend.shared.prepare(page?.songs.filter(Kosher.shared.ok) ?? []) } catch { failed = true } } }
     }
 }
 
@@ -266,7 +267,7 @@ struct AlbumView: View {
         }
         .background(Theme.shared.surface)
         .navigationBarTitleDisplayMode(.inline)
-        .task { if page == nil { do { page = try await Backend.shared.album(id) } catch { failed = true } } }
+        .task { if page == nil { do { page = try await Backend.shared.album(id); Backend.shared.prepare(page?.songs ?? []) } catch { failed = true } } }
     }
 }
 
@@ -633,28 +634,28 @@ struct HomeView: View {
                             .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
                     }
                     if let h = k.home {
-                        if !h.speedDial.isEmpty { SpeedDial(items: Array(h.speedDial.prefix(9))) }
-                        if !h.quickPicks.isEmpty {
-                            let list = h.quickPicks.map(Kosher.track)
+                        if !h.speedDial.isEmpty { SpeedDial(items: Array(h.speedDial.filter(k.okItem).prefix(9))) }
+                        if !h.quickPicks.filter(k.okSong).isEmpty {
+                            let list = h.quickPicks.filter(k.okSong).map(Kosher.track)
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("Quick picks").font(.title2.weight(.semibold)).foregroundStyle(th.accent).padding(.horizontal)
                                 ForEach(Array(list.prefix(12).enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: list, i: i).id(t.id).padding(.horizontal) }
                             }
                         }
-                        if !h.latestReleases.isEmpty { Shelf(title: "New releases") { ForEach(h.latestReleases.map(Kosher.album)) { AlbumCard(a: $0) } } }
+                        if !h.latestReleases.isEmpty { Shelf(title: "New releases") { ForEach(h.latestReleases.filter(k.okAlbum).map(Kosher.album)) { AlbumCard(a: $0) } } }
                         if !h.topSongs.isEmpty {
-                            let list = h.topSongs.map(Kosher.track)
+                            let list = h.topSongs.filter(k.okSong).map(Kosher.track)
                             Shelf(title: "Top songs") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i).id(t.id) } }
                         }
-                        if !h.featuredAlbums.isEmpty { Shelf(title: "Featured albums") { ForEach(h.featuredAlbums.map(Kosher.album)) { AlbumCard(a: $0) } } }
+                        if !h.featuredAlbums.isEmpty { Shelf(title: "Featured albums") { ForEach(h.featuredAlbums.filter(k.okAlbum).map(Kosher.album)) { AlbumCard(a: $0) } } }
                         ForEach(Array(h.mixes.enumerated()), id: \.offset) { _, m in
-                            let list = m.songs.map(Kosher.track)
+                            let list = m.songs.filter(k.okSong).map(Kosher.track)
                             Shelf(title: m.title) { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i).id(t.id) } }
                         }
                         ForEach(Array(h.sections.enumerated()), id: \.offset) { _, s in
-                            let songs = s.items.compactMap { if case let .song(x) = $0 { return Kosher.track(x) } else { return nil } }
+                            let songs = s.items.filter(k.okItem).compactMap { if case let .song(x) = $0 { return Kosher.track(x) } else { return nil } }
                             Shelf(title: s.title) {
-                                ForEach(s.items, id: \.id) { item in
+                                ForEach(s.items.filter(k.okItem), id: \.id) { item in
                                     switch item {
                                     case let .artist(a): ArtistCard(a: ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? ""))
                                     case let .album(a): AlbumCard(a: Kosher.album(a))
@@ -679,7 +680,7 @@ struct HomeView: View {
             .refreshable { await k.refreshNow() }
             // Shuffle button, like the original's floating shuffle
             if let h = k.home, !h.quickPicks.isEmpty {
-                Button { Player.shared.play(h.quickPicks.map(Kosher.track).shuffled()) } label: {
+                Button { Player.shared.play(h.quickPicks.filter(k.okSong).map(Kosher.track).shuffled()) } label: {
                     Image(systemName: "shuffle").font(.system(size: 24, weight: .bold))
                         .frame(width: 64, height: 64)
                         .background(th.container, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -690,7 +691,8 @@ struct HomeView: View {
         }
         .background(th.surface)
         .navigationTitle("Home")
-        .onAppear { if k.home == nil { k.loadHome() } }
+        .onAppear { if k.home == nil { k.loadHome() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) } }
+        .onChange(of: k.home?.quickPicks.first?.id) { _, _ in if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) } }
     }
 }
 
@@ -742,7 +744,7 @@ struct SpeedDial: View {
     func playRandom() {
         let songs = items.compactMap { if case let .song(s) = $0 { return Kosher.track(s) } else { return nil } }
         if let s = songs.randomElement() { Player.shared.play(s) }
-        else if let q = Kosher.shared.home?.quickPicks.randomElement() { Player.shared.play(Kosher.track(q)) }
+        else if let q = Kosher.shared.home?.quickPicks.filter(Kosher.shared.okSong).randomElement() { Player.shared.play(Kosher.track(q)) }
     }
 }
 
@@ -770,6 +772,7 @@ struct ThemeView: View {
             guard !loaded else { return }
             let r = (try? await Backend.shared.search(query, "song")) ?? SearchResults()
             songs = Kosher.shared.filter(r).songs; loaded = true
+            Backend.shared.prepare(songs)
         }
     }
 }

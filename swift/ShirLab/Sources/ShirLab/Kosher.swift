@@ -13,6 +13,7 @@ final class Kosher: ObservableObject {
     @Published var femaleMusic: Bool { didSet { settings.kosherFemaleMusic = femaleMusic; objectWillChange.send() } }
     @Published var filterEnabled: Bool { didSet { settings.kosherFilterEnabled = filterEnabled } }
     @Published var adminUnlocked = false
+    @Published var rulesVersion = 0   // bumps when rules change, so screens re-filter
 
     init() {
         whitelist = KosherWhitelist(settings: settings)
@@ -28,7 +29,13 @@ final class Kosher: ObservableObject {
                 albums: r.albums.map { Kosher.ka($0) })
         }
         feed.onChanged = { [weak self] in Task { @MainActor in self?.offer(self?.feed.content()) } }
-        Task { await whitelist.refresh() }
+        // Admin rules (blocked / trusted / extra artists) first, then the store catalogue; re-filter everything after each.
+        Task {
+            await whitelist.rules.refresh()
+            whitelist.rulesChanged(); rulesVersion += 1
+            await whitelist.refresh()
+            rulesVersion += 1
+        }
     }
 
     nonisolated static func ks(_ t: Track) -> KosherSong {
@@ -46,6 +53,11 @@ final class Kosher: ObservableObject {
     }
 
     func ok(_ t: Track) -> Bool { whitelist.allowsSong(Kosher.ks(t)) }
+    func okSong(_ s: KosherSong) -> Bool { whitelist.allowsSong(s) }
+    func okAlbum(_ a: KosherAlbum) -> Bool { whitelist.allows(.album(a)) }
+    func okItem(_ i: KosherFeedItem) -> Bool {
+        switch i { case let .song(s): return okSong(s); case let .album(a): return okAlbum(a); case let .artist(a): return whitelist.allows(.artist(name: a.title)) }
+    }
     func ok(_ a: AlbumItem) -> Bool { whitelist.allows(.album(Kosher.ka(a))) }
     func ok(_ a: ArtistItem) -> Bool { whitelist.allows(.artist(name: a.name)) }
     func filter(_ r: SearchResults) -> SearchResults {

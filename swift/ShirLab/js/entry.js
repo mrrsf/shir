@@ -139,9 +139,25 @@ async function playerRequest(videoId, reloadCtx) {
 
 // Downloads one song's audio (AAC) and streams it to Swift as 'chunk' messages tagged with a job id.
 const jobs = new Map();
+// Player responses fetched ahead of a tap (valid for a while), so playback only has to fetch audio.
+const prepared = new Map();
+async function prepare(ids) {
+  for (let i = 0; i < 60 && !minter; i++) await new Promise(r => setTimeout(r, 250));
+  for (const id of ids.slice(0, 6)) {
+    const p = prepared.get(id);
+    if (p && Date.now() - p.at < 30 * 60 * 1000) continue;
+    const entry = { at: Date.now(), info: playerRequest(id) };
+    entry.info.catch(() => prepared.delete(id));
+    prepared.set(id, entry);
+    await entry.info.catch(() => {});
+  }
+  if (prepared.size > 60) [...prepared.keys()].slice(0, prepared.size - 60).forEach(k => prepared.delete(k));
+  return true;
+}
 async function fetchAudio(job, videoId) {
   for (let i = 0; i < 60 && !minter; i++) await new Promise(r => setTimeout(r, 250));
-  const info = await playerRequest(videoId);
+  const pre = prepared.get(videoId); prepared.delete(videoId);
+  const info = (pre && Date.now() - pre.at < 30 * 60 * 1000 ? await pre.info.catch(() => null) : null) || await playerRequest(videoId);
   if (info.playability_status?.status !== 'OK') throw new Error('not playable: ' + info.playability_status?.reason);
   const sd = info.streaming_data;
   const url = await yt.session.player.decipher(sd.server_abr_streaming_url);
@@ -176,7 +192,7 @@ const errText2 = errText;
 window.shir = {
   init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
   ready: () => !!yt,
-  search, artist, album, upNext,
+  search, artist, album, upNext, prepare,
   fetchAudio: (job, id) => fetchAudio(job, id).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
   cancel
 };

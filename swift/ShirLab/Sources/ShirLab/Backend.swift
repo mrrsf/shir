@@ -106,6 +106,12 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     func artist(_ id: String) async throws -> ArtistPage { try await call("artist", [id], as: ArtistPage.self) }
     func album(_ id: String) async throws -> AlbumPage { try await call("album", [id], as: AlbumPage.self) }
     func upNext(_ id: String) async throws -> [Track] { try await call("upNext", [id], as: [Track].self) }
+    /// Gets streaming details for songs the user is likely to tap next (skips ones already cached).
+    func prepare(_ tracks: [Track]) {
+        let ids = tracks.prefix(6).map(\.id).filter { !Library.shared.hasAudio($0) }
+        guard !ids.isEmpty else { return }
+        Task { _ = try? await call("prepare", [ids], as: Bool.self) }
+    }
 
     /// Starts downloading a song's audio (AAC/m4a). The job can be played while it downloads (StreamLoader).
     func startDownload(_ videoId: String, to dest: URL) -> DownloadJob {
