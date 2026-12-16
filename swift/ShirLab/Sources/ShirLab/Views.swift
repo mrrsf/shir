@@ -121,56 +121,74 @@ struct SongCard: View {
 
 struct SearchView: View {
     @ObservedObject var k = Kosher.shared
+    @ObservedObject var th = Theme.shared
     @LabState private var q = ""
     @LabState private var results = SearchResults()
+    @LabState private var extra: [(String, [Track])] = []
     @LabState private var searching = false
     @LabState private var searched = ""
     var body: some View {
-        List {
-            if searched.isEmpty || q != searched {
-                ForEach(k.suggestions(q), id: \.self) { s in
-                    Button { q = s; run() } label: { Label(s, systemImage: "magnifyingglass") }
-                }
-            }
-            if searching { HStack { Spacer(); ProgressView(); Spacer() } }
-            if !results.artists.isEmpty {
-                Section("Artists") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 14) { ForEach(results.artists) { ArtistCard(a: $0) } }
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 18) {
+                if searched.isEmpty || q != searched {
+                    ForEach(k.suggestions(q), id: \.self) { s in
+                        Button { q = s; run() } label: {
+                            Label(s, systemImage: "magnifyingglass").font(.body).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
+                        }.buttonStyle(.plain).padding(.horizontal)
                     }
                 }
-            }
-            if !results.songs.isEmpty {
-                Section("Songs") { ForEach(Array(results.songs.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: results.songs, i: i) } }
-            }
-            if !results.albums.isEmpty {
-                Section("Albums") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 14) { ForEach(results.albums) { AlbumCard(a: $0) } }
-                    }
+                ForEach(Array(extra.enumerated()), id: \.offset) { _, sec in
+                    section(sec.0) { ForEach(Array(sec.1.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: sec.1, i: i).id(t.id) } }
                 }
-            }
-            if !searching && !searched.isEmpty && results.songs.isEmpty && results.albums.isEmpty && results.artists.isEmpty {
-                Text("No kosher results for \"\(searched)\"").foregroundStyle(.secondary)
-            }
+                if !results.albums.isEmpty {
+                    Shelf(title: "Albums") { ForEach(results.albums) { AlbumCard(a: $0) } }
+                }
+                if !results.songs.isEmpty {
+                    section("Songs") { ForEach(Array(results.songs.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: results.songs, i: i).id(t.id) } }
+                }
+                if !results.artists.isEmpty {
+                    Shelf(title: "Artists") { ForEach(results.artists) { ArtistCard(a: $0) } }
+                }
+                if searching { HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 30) }
+                if !searching && !searched.isEmpty && results.songs.isEmpty && results.albums.isEmpty && results.artists.isEmpty && extra.isEmpty {
+                    Text("No kosher results for \"\(searched)\"").foregroundStyle(.secondary).padding()
+                }
+            }.padding(.vertical).padding(.bottom, 80)
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden).background(Theme.shared.surface)
-        .safeAreaPadding(.bottom, 70)
+        .scrollDismissesKeyboard(.immediately)
+        .background(th.surface)
         .navigationTitle("Search")
         .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs, artists, albums")
         .onSubmit(of: .search) { run() }
     }
+    func section<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.title2.weight(.semibold)).foregroundStyle(th.accent)
+            c()
+        }.padding(.horizontal)
+    }
     func run() {
         let query = q.trimmingCharacters(in: .whitespaces); guard !query.isEmpty else { return }
-        searching = true; searched = query; results = SearchResults()
+        searching = true; searched = query; results = SearchResults(); extra = []
         Task {
             async let all = try? Backend.shared.search(query, nil)
             async let songs = try? Backend.shared.search(query, "song")
             var r = await all ?? SearchResults()
             let s = await songs ?? SearchResults()
             let ids = Set(r.songs.map(\.id)); r.songs += s.songs.filter { !ids.contains($0.id) }
-            if searched == query { results = k.filter(r); searching = false }
+            guard searched == query else { return }
+            let kept = k.filter(r)
+            results = kept
+            // Kosher versions of hidden songs (covers), like the Kotlin app's KosherSearch.enrich.
+            let unfiltered = [KosherSearchSection(title: "Songs", songs: r.songs.map(Kosher.ks))]
+            let filtered = kept.songs.isEmpty ? [] : [KosherSearchSection(title: "Songs", songs: kept.songs.map(Kosher.ks))]
+            let secs = await KosherSearch.enrich(query: query, unfiltered: unfiltered, filtered: filtered, whitelist: k.whitelist,
+                                                 quickPicks: k.home?.quickPicks ?? []) { v in
+                try await Backend.shared.search(v, "song").songs.map(Kosher.ks)
+            }
+            guard searched == query else { return }
+            extra = secs.filter { $0.title != "Songs" }.map { ($0.title, $0.songs.map(Kosher.track)) }
+            searching = false
         }
     }
 }
