@@ -23,7 +23,6 @@ final class Player: ObservableObject {
     private var timeObs: Any?
     private var endObs: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
-    private var prefetching: Set<String> = []
     private var artCache: [String: UIImage] = [:]
     private var radioFor: String?
 
@@ -34,7 +33,7 @@ final class Player: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.time = t.seconds.isFinite ? t.seconds : 0
-                if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0 { self.duration = d }
+                if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, abs(d - self.duration) > 0.5 { self.duration = d; self.updateNowPlaying() }
             }
         }
         endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] _ in
@@ -94,19 +93,19 @@ final class Player: ObservableObject {
         guard let t = current else { return }
         loadTask?.cancel()
         player.pause(); player.replaceCurrentItem(with: nil)
-        time = 0; duration = Double(t.duration); error = nil; isPlaying = false; loading = true
+        time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; isPlaying = false; loading = true
         Library.shared.addRecent(t)
         updateNowPlaying()
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let url = try await self.audioFile(t)
+                let item = try await self.makeItem(t)
                 guard !Task.isCancelled, self.current?.id == t.id else { return }
-                try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
-                self.player.replaceCurrentItem(with: AVPlayerItem(url: url))
+                self.player.replaceCurrentItem(with: item)
                 try? AVAudioSession.sharedInstance().setActive(true)
                 self.player.play(); self.isPlaying = true; self.loading = false
                 self.updateNowPlaying()
+                self.watchStream(t, item)
                 self.prefetchAhead()
                 self.fillRadioIfNeeded()
             } catch {
@@ -117,22 +116,50 @@ final class Player: ObservableObject {
         }
     }
 
-    private func audioFile(_ t: Track) async throws -> URL {
-        let lib = Library.shared
-        let dest = lib.fileURL(t.id)
-        if lib.hasAudio(t.id) { return dest }
-        var lastErr: Error?
-        for _ in 0..<2 {
-            do { return try await Backend.shared.download(t.id, to: dest) } catch { lastErr = error }
+    private var streamLoader: StreamLoader?
+
+    /// Safety net: if streaming fails, play the finished download from where it stopped.
+    private func watchStream(_ t: Track, _ item: AVPlayerItem) {
+        Task {
+            for _ in 0..<120 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard current?.id == t.id, player.currentItem === item else { return }
+                if item.status == .failed {
+                    Backend.shared.addLog("stream failed, using file: \(item.error?.localizedDescription ?? "")")
+                    loading = true
+                    guard let url = try? await Library.shared.job(for: t.id).finished(), current?.id == t.id else { loading = false; return }
+                    let at = time
+                    player.replaceCurrentItem(with: AVPlayerItem(url: url))
+                    if at > 1 { player.seek(to: CMTime(seconds: at, preferredTimescale: 600), completionHandler: { _ in }) }
+                    player.play(); isPlaying = true; loading = false
+                    return
+                }
+                if item.status == .readyToPlay, Library.shared.hasAudio(t.id) { return }
+            }
         }
-        throw lastErr ?? NSError(domain: "Shir", code: 3)
+    }
+    private var durations: [String: Double] = [:]
+    /// Cached file if we have it; otherwise stream the download as it arrives.
+    private func makeItem(_ t: Track) async throws -> AVPlayerItem {
+        let lib = Library.shared
+        if lib.hasAudio(t.id) {
+            let url = lib.fileURL(t.id)
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+            return AVPlayerItem(url: url)
+        }
+        var job = lib.job(for: t.id)
+        do { try await job.waitStarted() } catch { job = lib.job(for: t.id); try await job.waitStarted() }   // one retry
+        if job.durationMs > 0, current?.id == t.id { duration = job.durationMs / 1000; durations[t.id] = duration }
+        if job.done { return AVPlayerItem(url: lib.fileURL(t.id)) }
+        let loader = StreamLoader(job: job)
+        streamLoader = loader
+        return AVPlayerItem(asset: loader.asset())
     }
 
     /// Fetches the next two songs in the background so skipping is instant.
     private func prefetchAhead() {
-        for t in queue.dropFirst(index + 1).prefix(2) where !Library.shared.hasAudio(t.id) && !prefetching.contains(t.id) {
-            prefetching.insert(t.id)
-            Task { _ = try? await Backend.shared.download(t.id, to: Library.shared.fileURL(t.id)); prefetching.remove(t.id) }
+        for t in queue.dropFirst(index + 1).prefix(2) where !Library.shared.hasAudio(t.id) {
+            _ = Library.shared.job(for: t.id)
         }
     }
 

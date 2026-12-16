@@ -164,7 +164,7 @@ async function fetchAudio(job, videoId) {
   });
   jobs.set(job, stream);
   const { audioStream, selectedFormats } = stream.start({ enabledTrackTypes: EnabledTrackTypes.AUDIO_ONLY, audioPreferences: { container: 'mp4' } });
-  post('start', { job, videoId, length: Number(selectedFormats.audioFormat.contentLength || 0) });
+  post('start', { job, videoId, length: Number(selectedFormats.audioFormat.contentLength || 0), durationMs: Number(selectedFormats.audioFormat.approxDurationMs || 0) || Number(info.basic_info?.duration || 0) * 1000 });
   const reader = audioStream.getReader(); let got = 0;
   for (;;) { const { done, value } = await reader.read(); if (done) break; got += value.length; post('chunk', { job, data: b64(value) }); }
   jobs.delete(job);

@@ -37,11 +37,11 @@ struct TrackRow: View {
     @ObservedObject var player = Player.shared
     @ObservedObject var lib = Library.shared
     var body: some View {
-        Button { player.play(list, at: i) } label: {
+        Button { player.play(list, at: list.firstIndex { $0.id == t.id } ?? i) } label: {
             HStack(spacing: 12) {
-                Artwork(url: t.thumb)
+                Artwork(url: t.thumb, size: 52)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(t.title).lineLimit(1).foregroundStyle(player.current?.id == t.id ? gold : .primary)
+                    Text(t.title).lineLimit(1).foregroundStyle(player.current?.id == t.id ? Theme.shared.accent : .primary)
                     Text(t.artistLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
@@ -93,7 +93,7 @@ struct Shelf<Content: View>: View {
 struct SongCard: View {
     let t: Track; let list: [Track]; let i: Int
     var body: some View {
-        Button { Player.shared.play(list, at: i) } label: {
+        Button { Player.shared.play(list, at: list.firstIndex { $0.id == t.id } ?? i) } label: {
             VStack(alignment: .leading, spacing: 4) {
                 Artwork(url: t.thumb, size: 140)
                 Text(t.title).font(.subheadline).lineLimit(1)
@@ -120,6 +120,7 @@ struct SongCard: View {
 
 struct RootView: View {
     @ObservedObject var player = Player.shared
+    @ObservedObject var th = Theme.shared
     @LabState private var showPlayer = false
     var body: some View {
         TabView {
@@ -132,7 +133,8 @@ struct RootView: View {
             NavigationStack { SettingsView() }
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
-        .tint(gold)
+        .tint(th.accent)
+        .onChange(of: player.current?.id) { _, _ in th.update(for: player.current) }
         .safeAreaInset(edge: .bottom) {
             if player.current != nil { MiniPlayer { showPlayer = true }.padding(.bottom, 52) }
         }
@@ -147,47 +149,25 @@ struct HiddenWeb: UIViewRepresentable {
     func updateUIView(_ v: UIView, context: Context) {}
 }
 
-struct MiniPlayer: View {
-    @ObservedObject var p = Player.shared
-    let open: () -> Void
-    var body: some View {
-        if let t = p.current {
-            HStack(spacing: 12) {
-                Artwork(url: t.thumb, size: 42)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(t.title).font(.subheadline).lineLimit(1)
-                    Text(p.loading ? "Loading…" : (p.error ?? t.artistLine)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer()
-                if p.loading { ProgressView().padding(.horizontal, 6) } else {
-                    Button { p.toggle() } label: { Image(systemName: p.isPlaying ? "pause.fill" : "play.fill").font(.title3) }
-                }
-                Button { p.next() } label: { Image(systemName: "forward.fill").font(.title3) }
-            }
-            .padding(.horizontal, 12).padding(.vertical, 8)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
-            .padding(.horizontal, 8)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: open)
-            .foregroundStyle(.primary)
-        }
-    }
-}
-
 // MARK: - Home
 
 struct HomeView: View {
     @ObservedObject var k = Kosher.shared
+    @ObservedObject var th = Theme.shared
     @ObservedObject var lib = Library.shared
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                if k.pendingHome != nil {
+                    Button { withAnimation { k.applyPending() } } label: { Label("New picks ready", systemImage: "sparkles") }
+                        .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
+                }
                 if let h = k.home {
                     if !h.quickPicks.isEmpty {
                         let list = h.quickPicks.map(Kosher.track)
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Quick picks").font(.title3.bold()).padding(.horizontal)
-                            ForEach(Array(list.prefix(8).enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: list, i: i).padding(.horizontal) }
+                            ForEach(Array(list.prefix(8).enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: list, i: i).id(t.id).padding(.horizontal) }
                         }
                     }
                     if !h.speedDial.isEmpty {
@@ -204,12 +184,12 @@ struct HomeView: View {
                     if !h.latestReleases.isEmpty { Shelf(title: "New releases") { ForEach(h.latestReleases.map(Kosher.album)) { AlbumCard(a: $0) } } }
                     if !h.topSongs.isEmpty {
                         let list = h.topSongs.map(Kosher.track)
-                        Shelf(title: "Top songs") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i) } }
+                        Shelf(title: "Top songs") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i).id(t.id) } }
                     }
                     if !h.featuredAlbums.isEmpty { Shelf(title: "Featured albums") { ForEach(h.featuredAlbums.map(Kosher.album)) { AlbumCard(a: $0) } } }
                     ForEach(Array(h.mixes.enumerated()), id: \.offset) { _, m in
                         let list = m.songs.map(Kosher.track)
-                        Shelf(title: m.title) { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i) } }
+                        Shelf(title: m.title) { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i).id(t.id) } }
                     }
                     ForEach(Array(h.sections.enumerated()), id: \.offset) { _, s in
                         Shelf(title: s.title) {
@@ -232,12 +212,13 @@ struct HomeView: View {
                 }
                 if !lib.recent.isEmpty {
                     let list = Array(lib.recent.prefix(15))
-                    Shelf(title: "Recently played") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i) } }
+                    Shelf(title: "Recently played") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i).id(t.id) } }
                 }
             }.padding(.vertical).padding(.bottom, 70)
         }
+        .background(LinearGradient(colors: [Theme.shared.container.opacity(0.9), .black], startPoint: .top, endPoint: .center).ignoresSafeArea())
         .navigationTitle("Shir")
-        .refreshable { await Kosher.shared.feed.load(startedAt: 0); k.home = k.feed.content() }
+        .refreshable { await k.refreshNow() }
         .onAppear { if k.home == nil { k.loadHome() } }
     }
 }
@@ -278,11 +259,11 @@ struct SearchView: View {
             if !searching && !searched.isEmpty && results.songs.isEmpty && results.albums.isEmpty && results.artists.isEmpty {
                 Text("No kosher results for \"\(searched)\"").foregroundStyle(.secondary)
             }
-            Color.clear.frame(height: 60).listRowBackground(Color.clear)
         }
         .listStyle(.plain)
+        .safeAreaPadding(.bottom, 70)
         .navigationTitle("Search")
-        .searchable(text: $q, prompt: "Songs, artists, albums")
+        .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: "Songs, artists, albums")
         .onSubmit(of: .search) { run() }
     }
     func run() {
@@ -394,8 +375,8 @@ struct LibraryView: View {
                 .onDelete { idx in idx.map { lib.playlists[$0] }.forEach(lib.deletePlaylist) }
                 Button { newName = ""; askName = true } label: { Label("New playlist", systemImage: "plus") }
             }
-            Color.clear.frame(height: 60).listRowBackground(Color.clear)
         }
+        .safeAreaPadding(.bottom, 70)
         .navigationTitle("Library")
         .alert("New playlist", isPresented: $askName) {
             TextField("Name", text: $newName)
@@ -417,11 +398,10 @@ struct TrackListView: View {
                     Button { Player.shared.play(list.shuffled()) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
                 }
             }
-            ForEach(Array(list.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: list, i: i) }
+            ForEach(Array(list.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: list, i: i).id(t.id) }
             if list.isEmpty { Text("Nothing here yet.").foregroundStyle(.secondary) }
-            Color.clear.frame(height: 60).listRowBackground(Color.clear)
         }
-        .listStyle(.plain).navigationTitle(title)
+        .listStyle(.plain).safeAreaPadding(.bottom, 70).navigationTitle(title)
     }
 }
 
@@ -441,8 +421,7 @@ struct PlaylistView: View {
                 ForEach(Array(p.tracks.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: p.tracks, i: i) }
                     .onDelete { idx in idx.map { p.tracks[$0] }.forEach { lib.remove($0, from: p) } }
                 if p.tracks.isEmpty { Text("Add songs with the … menu on any song.").foregroundStyle(.secondary) }
-                Color.clear.frame(height: 60).listRowBackground(Color.clear)
-            }.listStyle(.plain).navigationTitle(p.name)
+                }.listStyle(.plain).safeAreaPadding(.bottom, 70).navigationTitle(p.name)
         }
     }
 }
@@ -499,66 +478,138 @@ struct LogView: View {
     }
 }
 
-// MARK: - Full player
+// MARK: - Mini + full player (Material You, like the original Shir)
+
+struct MiniPlayer: View {
+    @ObservedObject var p = Player.shared
+    @ObservedObject var th = Theme.shared
+    let open: () -> Void
+    var body: some View {
+        if let t = p.current {
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    Artwork(url: t.thumb, size: 44)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text(p.loading ? "Loading…" : (p.error ?? t.artistLine)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer()
+                    if p.loading { ProgressView().frame(width: 40) } else {
+                        TonalButton(icon: p.isPlaying ? "pause.fill" : "play.fill", size: 40, active: true) { p.toggle() }
+                    }
+                    TonalButton(icon: "forward.fill", size: 40) { p.next() }
+                }
+                .padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 6)
+                GeometryReader { g in
+                    Capsule().fill(th.accent).frame(width: g.size.width * CGFloat(p.duration > 0 ? min(1, p.time / p.duration) : 0), height: 3)
+                }.frame(height: 3).padding(.horizontal, 14).padding(.bottom, 6)
+            }
+            .background(th.container, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .padding(.horizontal, 8)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: open)
+        }
+    }
+}
 
 struct PlayerView: View {
     @ObservedObject var p = Player.shared
     @ObservedObject var lib = Library.shared
+    @ObservedObject var th = Theme.shared
     @LabState private var showQueue = false
-    @LabState private var scrub: Double?
     func fmt(_ s: Double) -> String { let s = Int(max(0, s)); return String(format: "%d:%02d", s / 60, s % 60) }
     var body: some View {
-        VStack(spacing: 18) {
-            Capsule().fill(.secondary).frame(width: 40, height: 5).padding(.top, 8)
-            if showQueue {
-                Text("Up next").font(.headline)
+        GeometryReader { g in
+            let art = min(g.size.width - 48, g.size.height * 0.42)
+            VStack(spacing: 20) {
+                Capsule().fill(.white.opacity(0.3)).frame(width: 40, height: 5).padding(.top, 8)
+                if showQueue {
+                    queueList
+                } else if let t = p.current {
+                    Spacer(minLength: 0)
+                    Artwork(url: t.thumb, size: art).shadow(color: .black.opacity(0.5), radius: 24, y: 10)
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(t.title).font(.title2.bold()).lineLimit(1)
+                            Text(t.artistLine).font(.title3).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer()
+                        ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) {
+                            Image(systemName: "square.and.arrow.up").font(.system(size: 20, weight: .semibold))
+                                .frame(width: 52, height: 52).background(th.container, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .foregroundStyle(th.accent)
+                        }
+                        TonalButton(icon: lib.isLiked(t) ? "heart.fill" : "heart", size: 52) { lib.toggleLike(t) }
+                    }
+                    if let e = p.error { Text(e).font(.caption).foregroundStyle(.red) }
+                    VStack(spacing: 6) {
+                        SeekBar(value: p.time, total: max(1, p.duration)) { p.seek($0) }
+                        HStack { Text(fmt(p.time)); Spacer(); Text(fmt(p.duration)) }
+                            .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    HStack(spacing: 14) {
+                        TonalButton(icon: "backward.end.fill", size: 72) { p.previous() }
+                        Button { p.toggle() } label: {
+                            HStack(spacing: 10) {
+                                if p.loading { ProgressView().tint(th.onAccent) } else {
+                                    Image(systemName: p.isPlaying ? "pause.fill" : "play.fill")
+                                }
+                                Text(p.loading ? "Loading" : (p.isPlaying ? "Pause" : "Play"))
+                            }
+                            .font(.title2.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 72)
+                            .background(th.accent, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
+                            .foregroundStyle(th.onAccent)
+                        }.buttonStyle(.plain)
+                        TonalButton(icon: "forward.end.fill", size: 72) { p.next() }
+                    }
+                    HStack(spacing: 8) {
+                        TonalButton(icon: "list.bullet", size: 48) { withAnimation { showQueue = true } }
+                        TonalButton(icon: "shuffle", size: 48, active: p.shuffle) { p.shuffle.toggle() }
+                        TonalButton(icon: "repeat.1", size: 48, active: p.repeatOne) { p.repeatOne.toggle() }
+                        TonalButton(icon: "dot.radiowaves.left.and.right", size: 48, active: p.radio) { p.radio.toggle() }
+                        Spacer()
+                        TonalButton(icon: lib.isDownloaded(t) ? "arrow.down.circle.fill" : "arrow.down.circle", size: 48, active: lib.isDownloaded(t)) {
+                            lib.isDownloaded(t) ? lib.removeDownload(t) : lib.download(t)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.horizontal, 24)
+            .frame(maxWidth: 640)
+            .frame(maxWidth: .infinity)
+        }
+        .background(LinearGradient(colors: [th.container, th.surface], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+
+    var queueList: some View {
+        VStack(spacing: 10) {
+            HStack {
+                Text("Up next").font(.title2.bold())
+                Spacer()
+                TonalButton(icon: "chevron.down", size: 44) { withAnimation { showQueue = false } }
+            }
+            ScrollViewReader { proxy in
                 List {
                     ForEach(Array(p.queue.enumerated()), id: \.offset) { i, t in
                         Button { p.jump(to: i) } label: {
-                            HStack {
-                                Artwork(url: t.thumb, size: 40)
+                            HStack(spacing: 12) {
+                                Artwork(url: t.thumb, size: 46)
                                 VStack(alignment: .leading) {
-                                    Text(t.title).lineLimit(1).foregroundStyle(i == p.index ? gold : .primary)
+                                    Text(t.title).lineLimit(1).foregroundStyle(i == p.index ? th.accent : .primary)
                                     Text(t.artistLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                                 }
+                                Spacer()
+                                if i == p.index { Image(systemName: "speaker.wave.2.fill").foregroundStyle(th.accent) }
                             }
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(.plain).listRowBackground(Color.clear).id(i)
                     }.onDelete { idx in idx.sorted(by: >).forEach(p.removeFromQueue) }
-                }.listStyle(.plain)
-            } else if let t = p.current {
-                Spacer(minLength: 0)
-                Artwork(url: t.thumb, size: 300).shadow(radius: 20)
-                VStack(spacing: 4) {
-                    Text(t.title).font(.title3.bold()).lineLimit(2).multilineTextAlignment(.center)
-                    Text(t.artistLine).foregroundStyle(.secondary).lineLimit(1)
-                }.padding(.horizontal)
-                if let e = p.error { Text(e).font(.caption).foregroundStyle(.red) }
-                VStack(spacing: 2) {
-                    Slider(value: Binding(get: { scrub ?? p.time }, set: { scrub = $0 }), in: 0...max(1, p.duration)) { editing in
-                        if !editing, let s = scrub { p.seek(s); scrub = nil }
-                    }
-                    HStack { Text(fmt(scrub ?? p.time)); Spacer(); Text(fmt(p.duration)) }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                }.padding(.horizontal, 24)
-                HStack(spacing: 40) {
-                    Button { p.previous() } label: { Image(systemName: "backward.fill").font(.title) }
-                    if p.loading { ProgressView().frame(width: 64, height: 64) } else {
-                        Button { p.toggle() } label: { Image(systemName: p.isPlaying ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 64)) }
-                    }
-                    Button { p.next() } label: { Image(systemName: "forward.fill").font(.title) }
-                }.foregroundStyle(gold)
-                HStack(spacing: 34) {
-                    Button { p.shuffle.toggle() } label: { Image(systemName: "shuffle").foregroundStyle(p.shuffle ? gold : .secondary) }
-                    Button { p.repeatOne.toggle() } label: { Image(systemName: "repeat.1").foregroundStyle(p.repeatOne ? gold : .secondary) }
-                    Button { lib.toggleLike(t) } label: { Image(systemName: lib.isLiked(t) ? "heart.fill" : "heart").foregroundStyle(lib.isLiked(t) ? gold : .secondary) }
-                    Button { lib.isDownloaded(t) ? lib.removeDownload(t) : lib.download(t) } label: {
-                        Image(systemName: lib.isDownloaded(t) ? "arrow.down.circle.fill" : "arrow.down.circle").foregroundStyle(lib.isDownloaded(t) ? gold : .secondary) }
-                }.font(.title3)
-                Spacer(minLength: 0)
+                }
+                .listStyle(.plain).scrollContentBackground(.hidden)
+                .onAppear { proxy.scrollTo(p.index, anchor: .center) }
             }
-            Button { showQueue.toggle() } label: { Label(showQueue ? "Now playing" : "Up next", systemImage: showQueue ? "music.note" : "list.bullet") }
-                .padding(.bottom, 12)
         }
-        .preferredColorScheme(.dark)
-        .presentationDragIndicator(.hidden)
     }
 }

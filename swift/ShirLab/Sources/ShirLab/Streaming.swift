@@ -1,0 +1,120 @@
+import Foundation
+import AVFoundation
+
+/// One song's audio download. Bytes go to `<dest>.part`; on completion the file moves to `dest`.
+/// While it's running, StreamLoader serves the bytes to AVPlayer so playback starts almost at once.
+@MainActor
+final class DownloadJob {
+    let id = UUID().uuidString
+    let videoId: String
+    let dest: URL
+    let part: URL
+    private(set) var length = 0          // total size (from the stream's format), 0 until known
+    private(set) var written = 0
+    private(set) var durationMs: Double = 0
+    private(set) var done = false
+    private(set) var error: String?
+    private let writer: FileHandle?
+    private var waiters: [CheckedContinuation<URL, Error>] = []
+    private var startWaiters: [CheckedContinuation<Void, Error>] = []
+    var onUpdate: [() -> Void] = []
+
+    init(videoId: String, dest: URL) {
+        self.videoId = videoId; self.dest = dest
+        part = dest.appendingPathExtension("part")
+        try? FileManager.default.removeItem(at: part)
+        FileManager.default.createFile(atPath: part.path, contents: nil)
+        writer = try? FileHandle(forWritingTo: part)
+    }
+
+    func started(length: Int, durationMs: Double = 0) { self.length = length; self.durationMs = durationMs; startWaiters.forEach { $0.resume() }; startWaiters = []; notify() }
+    func append(_ d: Data) { writer?.write(d); written += d.count; if length == 0 { length = 0 }; notify() }
+    func complete() {
+        try? writer?.close()
+        if length == 0 || length < written { length = written }
+        try? FileManager.default.removeItem(at: dest)
+        try? FileManager.default.moveItem(at: part, to: dest)
+        done = true
+        waiters.forEach { $0.resume(returning: dest) }; waiters = []
+        startWaiters.forEach { $0.resume() }; startWaiters = []
+        notify()
+    }
+    func fail(_ msg: String) {
+        try? writer?.close(); error = msg
+        let e = NSError(domain: "Shir", code: 2, userInfo: [NSLocalizedDescriptionKey: msg])
+        waiters.forEach { $0.resume(throwing: e) }; waiters = []
+        startWaiters.forEach { $0.resume(throwing: e) }; startWaiters = []
+        notify()
+    }
+    private func notify() { onUpdate.forEach { $0() } }
+
+    func finished() async throws -> URL {
+        if done { return dest }
+        if let error { throw NSError(domain: "Shir", code: 2, userInfo: [NSLocalizedDescriptionKey: error]) }
+        return try await withCheckedThrowingContinuation { waiters.append($0) }
+    }
+    /// Waits until the total length is known (the stream started).
+    func waitStarted() async throws {
+        if length > 0 || done { return }
+        if let error { throw NSError(domain: "Shir", code: 2, userInfo: [NSLocalizedDescriptionKey: error]) }
+        try await withCheckedThrowingContinuation { startWaiters.append($0) }
+    }
+}
+
+/// Serves a DownloadJob to AVPlayer through a custom URL scheme, answering byte-range requests as data arrives.
+final class StreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
+    private let job: DownloadJob
+    private let reader: FileHandle?
+    private var pending: [AVAssetResourceLoadingRequest] = []
+    private let lock = NSLock()
+
+    @MainActor init(job: DownloadJob) {
+        self.job = job
+        reader = try? FileHandle(forReadingFrom: job.part)   // stays valid after the file is renamed
+        super.init()
+        job.onUpdate.append { [weak self] in self?.serve() }
+    }
+
+    @MainActor func asset() -> AVURLAsset {
+        let a = AVURLAsset(url: URL(string: "shirstream://\(job.id)/audio.m4a")!)
+        a.resourceLoader.setDelegate(self, queue: .main)
+        return a
+    }
+
+    func resourceLoader(_ r: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource req: AVAssetResourceLoadingRequest) -> Bool {
+        lock.lock(); pending.append(req); lock.unlock()
+        MainActor.assumeIsolated { serve() }
+        return true
+    }
+
+    func resourceLoader(_ r: AVAssetResourceLoader, didCancel req: AVAssetResourceLoadingRequest) {
+        lock.lock(); pending.removeAll { $0 === req }; lock.unlock()
+    }
+
+    @MainActor private func serve() {
+        lock.lock(); let reqs = pending; lock.unlock()
+        var finished: [AVAssetResourceLoadingRequest] = []
+        for req in reqs {
+            if let e = job.error { req.finishLoading(with: NSError(domain: "Shir", code: 2, userInfo: [NSLocalizedDescriptionKey: e])); finished.append(req); continue }
+            if let info = req.contentInformationRequest {
+                guard job.length > 0 else { continue }
+                info.contentType = AVFileType.mp4.rawValue
+                info.contentLength = Int64(job.length)
+                info.isByteRangeAccessSupported = true
+            }
+            guard let dr = req.dataRequest else { req.finishLoading(); finished.append(req); continue }
+            let start = Int(dr.currentOffset)
+            let end = dr.requestsAllDataToEndOfResource ? job.length : Int(dr.requestedOffset) + dr.requestedLength
+            let available = job.written
+            if start < available, start < end {
+                let n = min(available, end) - start
+                if let reader { try? reader.seek(toOffset: UInt64(start)); if let d = try? reader.read(upToCount: n), !d.isEmpty { dr.respond(with: d) } }
+            }
+            let target = end > 0 ? end : job.length
+            if Int(dr.currentOffset) >= target && target > 0 || (job.done && Int(dr.currentOffset) >= job.written) {
+                req.finishLoading(); finished.append(req)
+            }
+        }
+        if !finished.isEmpty { lock.lock(); pending.removeAll { r in finished.contains { $0 === r } }; lock.unlock() }
+    }
+}

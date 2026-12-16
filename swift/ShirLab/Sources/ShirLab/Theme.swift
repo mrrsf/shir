@@ -1,0 +1,84 @@
+import SwiftUI
+import UIKit
+import CoreImage
+
+/// Material You–style dynamic colour: a palette taken from the current song's artwork (like the original Shir).
+@MainActor
+final class Theme: ObservableObject {
+    static let shared = Theme()
+    @Published var accent = Color(red: 0.88, green: 0.75, blue: 0.53)          // primary
+    @Published var onAccent = Color(red: 0.22, green: 0.16, blue: 0.08)        // text on primary
+    @Published var container = Color(red: 0.20, green: 0.17, blue: 0.12)      // tonal surface
+    @Published var surface = Color(red: 0.09, green: 0.08, blue: 0.06)         // background tint
+    private var lastId: String?
+    private let ctx = CIContext(options: [.workingColorSpace: NSNull()])
+
+    func update(for t: Track?) {
+        guard let t, t.id != lastId, let url = artURL(t.thumb, 120) else { return }
+        lastId = t.id
+        Task {
+            guard let (d, _) = try? await URLSession.shared.data(from: url), let img = UIImage(data: d),
+                  let rgb = averageColor(img) else { return }
+            apply(rgb)
+        }
+    }
+
+    private func averageColor(_ img: UIImage) -> (CGFloat, CGFloat, CGFloat)? {
+        guard let ci = CIImage(image: img) else { return nil }
+        let f = CIFilter(name: "CIAreaAverage", parameters: [kCIInputImageKey: ci, kCIInputExtentKey: CIVector(cgRect: ci.extent)])
+        guard let out = f?.outputImage else { return nil }
+        var px = [UInt8](repeating: 0, count: 4)
+        ctx.render(out, toBitmap: &px, rowBytes: 4, bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
+        return (CGFloat(px[0]) / 255, CGFloat(px[1]) / 255, CGFloat(px[2]) / 255)
+    }
+
+    /// Tonal palette from one seed colour: keep its hue, set saturation/brightness per role.
+    private func apply(_ rgb: (CGFloat, CGFloat, CGFloat)) {
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        let sat = s < 0.12 ? 0.10 : min(0.55, max(0.30, s))     // greys stay muted, colours get Material-like chroma
+        withAnimation(.easeInOut(duration: 0.6)) {
+            accent = Color(hue: h, saturation: sat * 0.75, brightness: 0.90)
+            onAccent = Color(hue: h, saturation: sat, brightness: 0.22)
+            container = Color(hue: h, saturation: sat * 0.8, brightness: 0.24)
+            surface = Color(hue: h, saturation: sat * 0.8, brightness: 0.10)
+        }
+    }
+}
+
+/// Round tonal icon button (Material "filled tonal" style).
+struct TonalButton: View {
+    let icon: String; var size: CGFloat = 56; var active = false; let action: () -> Void
+    @ObservedObject var th = Theme.shared
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: size * 0.38, weight: .semibold))
+                .frame(width: size, height: size)
+                .background(active ? th.accent : th.container, in: RoundedRectangle(cornerRadius: size * 0.36, style: .continuous))
+                .foregroundStyle(active ? th.onAccent : th.accent)
+        }.buttonStyle(.plain)
+    }
+}
+
+/// Thick rounded progress bar with a draggable split, like the original app's seek bar.
+struct SeekBar: View {
+    let value: Double; let total: Double; let onSeek: (Double) -> Void
+    @ObservedObject var th = Theme.shared
+    @LabState private var drag: Double?
+    var body: some View {
+        GeometryReader { g in
+            let frac = CGFloat(min(1, max(0, (drag ?? value) / max(1, total))))
+            let w = g.size.width
+            ZStack(alignment: .leading) {
+                Capsule().fill(th.container).frame(height: 16)
+                Capsule().fill(th.accent).frame(width: max(16, w * frac), height: 16)
+                Capsule().fill(th.accent).frame(width: 5, height: 36).offset(x: max(0, min(w - 5, w * frac - 2.5)))
+            }
+            .frame(height: 36)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { drag = Double(max(0, min(1, $0.location.x / w))) * total }
+                .onEnded { _ in if let d = drag { onSeek(d) }; drag = nil })
+        }.frame(height: 36)
+    }
+}

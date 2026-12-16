@@ -60,10 +60,24 @@ final class Library: ObservableObject {
     func hasAudio(_ id: String) -> Bool { FileManager.default.fileExists(atPath: fileURL(id).path) }
     func isDownloaded(_ t: Track) -> Bool { downloads.contains { $0.id == t.id } && hasAudio(t.id) }
 
+    /// In-flight audio downloads, shared by playback, prefetch and offline downloads.
+    private var inflight: [String: DownloadJob] = [:]
+    func job(for id: String) -> DownloadJob {
+        if let j = inflight[id], j.error == nil { return j }
+        let j = Backend.shared.startDownload(id, to: fileURL(id))
+        inflight[id] = j
+        j.onUpdate.append { [weak self, weak j] in
+            guard let self, let j, j.done || j.error != nil else { return }
+            if self.inflight[id] === j { self.inflight[id] = nil }
+            self.objectWillChange.send()
+        }
+        return j
+    }
+
     func download(_ t: Track) {
         if !downloads.contains(where: { $0.id == t.id }) { downloads.insert(t, at: 0) }
         guard !hasAudio(t.id) else { return }
-        Task { _ = try? await Backend.shared.download(t.id, to: fileURL(t.id)); objectWillChange.send() }
+        _ = job(for: t.id)
     }
     func removeDownload(_ t: Track) { downloads.removeAll { $0.id == t.id }; try? FileManager.default.removeItem(at: fileURL(t.id)) }
 

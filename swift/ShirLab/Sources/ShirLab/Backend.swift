@@ -57,10 +57,8 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     }()
     private var readyWaiters: [CheckedContinuation<Void, Never>] = []
 
-    // Audio download jobs.
-    private struct Job { var file: FileHandle; var url: URL; var cont: CheckedContinuation<URL, Error>; var bytes = 0 }
-    private var jobs: [String: Job] = [:]
-    var onProgress: ((String, Int) -> Void)?
+    // Audio download jobs (see DownloadJob).
+    private var jobs: [String: DownloadJob] = [:]
 
     override init() {
         let cfg = WKWebViewConfiguration()
@@ -109,22 +107,21 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     func album(_ id: String) async throws -> AlbumPage { try await call("album", [id], as: AlbumPage.self) }
     func upNext(_ id: String) async throws -> [Track] { try await call("upNext", [id], as: [Track].self) }
 
-    /// Downloads a song's audio (AAC/m4a) to `dest` and returns it when complete.
-    func download(_ videoId: String, to dest: URL) async throws -> URL {
-        await waitReady()
-        let job = UUID().uuidString
-        let tmp = dest.appendingPathExtension("part")
-        try? FileManager.default.removeItem(at: tmp)
-        FileManager.default.createFile(atPath: tmp.path, contents: nil)
-        let fh = try FileHandle(forWritingTo: tmp)
-        let url: URL = try await withCheckedThrowingContinuation { cont in
-            jobs[job] = Job(file: fh, url: tmp, cont: cont)
-            let a = String(data: try! JSONSerialization.data(withJSONObject: [job, videoId]), encoding: .utf8)!
-            webView.evaluateJavaScript("shir.fetchAudio(...\(a))")
+    /// Starts downloading a song's audio (AAC/m4a). The job can be played while it downloads (StreamLoader).
+    func startDownload(_ videoId: String, to dest: URL) -> DownloadJob {
+        let job = DownloadJob(videoId: videoId, dest: dest)
+        jobs[job.id] = job
+        Task {
+            await waitReady()
+            let a = String(data: try! JSONSerialization.data(withJSONObject: [job.id, videoId]), encoding: .utf8)!
+            webView.evaluateJavaScript("shir.fetchAudio(...\(a)); 0", completionHandler: nil)
         }
-        try? FileManager.default.removeItem(at: dest)
-        try FileManager.default.moveItem(at: url, to: dest)
-        return dest
+        return job
+    }
+
+    /// Downloads a song's audio to `dest` and returns it when complete.
+    func download(_ videoId: String, to dest: URL) async throws -> URL {
+        try await startDownload(videoId, to: dest).finished()
     }
 
     // Messages from JS.
@@ -137,17 +134,14 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
             addLog(t)
             if t == "innertube ready" { ready = true; readyWaiters.forEach { $0.resume() }; readyWaiters = [] }
         case "error": addLog("ERROR " + (d["text"] as? String ?? ""))
+        case "start": jobs[job]?.started(length: d["length"] as? Int ?? 0, durationMs: d["durationMs"] as? Double ?? 0)
         case "chunk":
-            if let s = d["data"] as? String, let data = Data(base64Encoded: s), var j = jobs[job] {
-                j.file.write(data); j.bytes += data.count; jobs[job] = j
-                onProgress?(job, j.bytes)
-            }
-        case "done":
-            if let j = jobs.removeValue(forKey: job) { try? j.file.close(); j.cont.resume(returning: j.url) }
+            if let s = d["data"] as? String, let data = Data(base64Encoded: s) { jobs[job]?.append(data) }
+        case "done": jobs.removeValue(forKey: job)?.complete()
         case "failed":
             let t = d["text"] as? String ?? "failed"
             addLog("download failed: " + t)
-            if let j = jobs.removeValue(forKey: job) { try? j.file.close(); j.cont.resume(throwing: NSError(domain: "Shir", code: 2, userInfo: [NSLocalizedDescriptionKey: t])) }
+            jobs.removeValue(forKey: job)?.fail(t)
         default: break
         }
     }

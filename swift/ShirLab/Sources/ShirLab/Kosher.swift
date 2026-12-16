@@ -9,6 +9,7 @@ final class Kosher: ObservableObject {
     let whitelist: KosherWhitelist
     let feed: KosherHomeFeed
     @Published var home: KosherHomeFeed.Content?
+    @Published var pendingHome: KosherHomeFeed.Content?   // fresh feed waiting; never swapped in under the user's finger
     @Published var femaleMusic: Bool { didSet { settings.kosherFemaleMusic = femaleMusic; objectWillChange.send() } }
     @Published var filterEnabled: Bool { didSet { settings.kosherFilterEnabled = filterEnabled } }
     @Published var adminUnlocked = false
@@ -26,7 +27,7 @@ final class Kosher: ObservableObject {
                 songs: r.songs.map { Kosher.ks($0) },
                 albums: r.albums.map { Kosher.ka($0) })
         }
-        feed.onChanged = { [weak self] in Task { @MainActor in self?.home = self?.feed.content() } }
+        feed.onChanged = { [weak self] in Task { @MainActor in self?.offer(self?.feed.content()) } }
         Task { await whitelist.refresh() }
     }
 
@@ -53,8 +54,15 @@ final class Kosher: ObservableObject {
 
     func loadHome() {
         home = feed.content()
-        Task { await feed.load(startedAt: nowMillis()); home = feed.content() }
+        Task { await feed.load(startedAt: nowMillis()); offer(feed.content()) }
     }
+    /// First feed shows straight away; later ones wait behind a "New picks" button.
+    func offer(_ c: KosherHomeFeed.Content?) {
+        guard let c, c != home else { return }
+        if home == nil { home = c } else { pendingHome = c }
+    }
+    func applyPending() { if let p = pendingHome { home = p; pendingHome = nil } }
+    func refreshNow() async { await feed.load(startedAt: 0); if let c = feed.content() { home = c }; pendingHome = nil }
 
     func suggestions(_ q: String) -> [String] { KosherSearch.artistSuggestions(q, whitelist: whitelist) }
 
