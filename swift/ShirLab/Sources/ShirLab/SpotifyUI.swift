@@ -540,7 +540,7 @@ struct SpotifyRail: View {
     var sel: Int { items.firstIndex { $0.0 == tab } ?? 0 }
     func index(_ y: CGFloat, _ h: CGFloat) -> Int { max(0, min(items.count - 1, Int(y / h))) }
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(alignment: .center, spacing: 12) {
             ZStack(alignment: .top) {
                 Capsule().fill(.white.opacity(held ? 0.24 : 0.17))
                     .frame(width: width - 12, height: itemH - 6).padding(3)

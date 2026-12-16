@@ -607,9 +607,12 @@ struct RootView: View {
                         .background(th.container.opacity(0.5), in: RoundedRectangle(cornerRadius: 28))
                         .padding(10)
                         .offset(y: max(0, panelDrag))
-                        .gesture(DragGesture(minimumDistance: 20)
-                            .onChanged { v in if v.translation.height > 0 && abs(v.translation.height) > abs(v.translation.width) { panelDrag = v.translation.height } }
+                        .scaleEffect(1 - min(0.06, max(0, panelDrag) / 4000), anchor: .bottom)
+                        // Pull down from the top half of the panel (works alongside its own scrolling)
+                        .simultaneousGesture(DragGesture(minimumDistance: 14)
+                            .onChanged { v in if v.startLocation.y < g.size.height * 0.55 && v.translation.height > 0 && abs(v.translation.height) > abs(v.translation.width) { panelDrag = v.translation.height } }
                             .onEnded { v in
+                                guard panelDrag > 0 else { return }
                                 if v.translation.height > 140 || v.predictedEndTranslation.height > 320 {
                                     withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { showPlayer = false; panelDrag = 0 }
                                 } else { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { panelDrag = 0 } }
@@ -640,14 +643,15 @@ struct RootView: View {
                 stack(.settings) { SettingsView() }
             }
             .safeAreaInset(edge: .bottom) {
-                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { showPlayer = true } }.padding(railLeft ? .leading : .trailing, th.style == .spotify && spRail ? 62 : 0).padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
+                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { showPlayer = true } }.padding(railLeft ? .leading : .trailing, th.style == .spotify && spRail ? 90 : 0).padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
             }
             if th.style != .spotify { NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing) }
             else if !spRail { SpotifyNavBar(tab: $tab) }
         }
         .overlay(alignment: railLeft ? .bottomLeading : .bottomTrailing) {
             if th.style == .spotify && spRail {
-                SpotifyRail(tab: $tab).padding(railLeft ? .leading : .trailing, 6).padding(.bottom, 4)
+                // A fixed-width slot, so the pill grows equally to both sides; sits a little in from the edge
+                SpotifyRail(tab: $tab).frame(width: 90).padding(railLeft ? .leading : .trailing, 4).padding(.bottom, 4)
                     .ignoresSafeArea(.container, edges: railLeft ? .leading : .trailing)
             }
         }
