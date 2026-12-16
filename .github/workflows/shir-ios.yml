@@ -29,6 +29,7 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: maxim-lobanov/setup-xcode@v1
         with:
@@ -58,6 +59,15 @@ jobs:
       # The free runner has 3 cores and 7 GB. Run Kotlin/Native in its own JVM so the Gradle daemon
       # and the compiler never hold two big heaps at once (that pushed the runner into swap).
       # User-level gradle.properties overrides the repo's Mac-sized defaults for this runner only.
+      # Crash-report tag = last commit that changed Kotlin inputs (not the current commit), so a
+      # commit that only touches Swift, the workflow or the install page reuses the cached Kotlin
+      # compile + 2-hour link instead of redoing them. Applies to every Gradle call, Xcode's included.
+      - name: Kotlin source revision
+        run: |
+          REV="$(git log -1 --format=%H -- shared gradle gradle.properties settings.gradle.kts build.gradle.kts)"
+          echo "ORG_GRADLE_PROJECT_metrolist.sourceRevision=$REV" >> "$GITHUB_ENV"
+          echo "Kotlin revision: $REV"
+
       - name: Size Gradle and Kotlin/Native for the runner
         run: |
           mkdir -p ~/.gradle
@@ -69,7 +79,9 @@ jobs:
           # G1 + periodic GC hands unused Kotlin heap back to macOS during the long LLVM phases
           # (run 13 swapped up to ~7 GB there because the old ParallelGC heap stayed committed).
           # Run 11 ran out of heap in DevirtualizationAnalysis (see shared/build.gradle.kts).
-          shir.ios.disablePhases=DevirtualizationAnalysis
+          # EscapeAnalysis (~16 min) and RemoveRedundantCallsToStaticInitializers (~10 min) are skipped
+          # for build time; both only trim small runtime costs (a few heap allocations / init checks).
+          shir.ios.disablePhases=DevirtualizationAnalysis,EscapeAnalysis,RemoveRedundantCallsToStaticInitializersPhase
           shir.ios.profilePhases=true
           GP
           sysctl -n hw.ncpu hw.memsize
