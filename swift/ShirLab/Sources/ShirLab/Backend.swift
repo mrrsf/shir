@@ -131,16 +131,34 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         return job
     }
 
-    static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+    static let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
     private func rangeGet(_ url: URL, _ from: Int, _ to: Int) async throws -> (Int, Data) {
         var r = URLRequest(url: url)
         r.setValue("bytes=\(from)-\(to)", forHTTPHeaderField: "Range")
         r.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
-        r.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
-        r.setValue("https://www.youtube.com/", forHTTPHeaderField: "Referer")
         let (d, resp) = try await URLSession.shared.data(for: r)
         return ((resp as? HTTPURLResponse)?.statusCode ?? 0, d)
     }
+    /// Streams the first ~1 MB of a plain link into a throwaway job (for the instant start).
+    func startPreview(_ videoId: String, url: URL, length: Int, durationMs: Double) -> DownloadJob {
+        let dest = FileManager.default.temporaryDirectory.appendingPathComponent("\(videoId)-preview.m4a")
+        let job = DownloadJob(videoId: videoId, dest: dest)
+        job.started(length: length, durationMs: durationMs)
+        Task {
+            var r = URLRequest(url: url)
+            r.setValue("bytes=0-\(min(length, 1_048_576) - 1)", forHTTPHeaderField: "Range")
+            do {
+                let (bytes, resp) = try await URLSession.shared.bytes(for: r)
+                guard let h = resp as? HTTPURLResponse, h.statusCode == 206 || h.statusCode == 200 else { job.fail("preview \((resp as? HTTPURLResponse)?.statusCode ?? 0)"); return }
+                var buf = Data(); buf.reserveCapacity(65_536)
+                for try await b in bytes { buf.append(b); if buf.count >= 65_536 { job.append(buf); buf.removeAll(keepingCapacity: true) } }
+                if !buf.isEmpty { job.append(buf) }
+                // Not complete(): the rest of the song comes from the main stream.
+            } catch { job.fail(error.localizedDescription) }
+        }
+        return job
+    }
+
     /// Plain range download of a direct link. Before writing anything it checks that YouTube serves past the
     /// first megabyte (links without a valid token stop there); if not, it falls back to the SABR stream.
     private func directDownload(_ job: DownloadJob, url: URL, length: Int, durationMs: Double) {
@@ -198,6 +216,10 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
             addLog(t)
             if t == "innertube ready" { ready = true; readyWaiters.forEach { $0.resume() }; readyWaiters = [] }
         case "error": addLog("ERROR " + (d["text"] as? String ?? ""))
+        case "preview":
+            if let j = jobs[job], let u = d["url"] as? String, let url = URL(string: u) {
+                j.setPreview(url, length: d["length"] as? Int ?? 0, durationMs: d["durationMs"] as? Double ?? 0)
+            }
         case "direct":
             if let j = jobs[job], let u = d["url"] as? String, let url = URL(string: u) {
                 directDownload(j, url: url, length: d["length"] as? Int ?? 0, durationMs: d["durationMs"] as? Double ?? 0)

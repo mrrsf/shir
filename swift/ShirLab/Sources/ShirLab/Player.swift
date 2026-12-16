@@ -154,6 +154,22 @@ final class Player: ObservableObject {
         }
     }
     private var durations: [String: Double] = [:]
+    private var previewLoader: StreamLoader?
+    /// When the full song has downloaded, switch from the preview to it at the same spot.
+    private func swapWhenReady(_ t: Track, main: DownloadJob, preview: AVPlayerItem) {
+        Task {
+            guard let url = try? await main.finished() else { return }
+            guard current?.id == t.id, player.currentItem === preview else { return }
+            let at = player.currentTime().seconds
+            let wasPlaying = isPlaying
+            let item = AVPlayerItem(url: url)
+            player.replaceCurrentItem(with: item)
+            await player.seek(to: CMTime(seconds: at + 0.05, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            if wasPlaying { player.play() }
+            previewLoader = nil
+            Backend.shared.addLog(String(format: "timing \(t.id): switched to full song at %.1fs", at))
+        }
+    }
     /// Cached file if we have it; otherwise stream the download as it arrives.
     private func makeItem(_ t: Track) async throws -> AVPlayerItem {
         let lib = Library.shared

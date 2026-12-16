@@ -18,6 +18,21 @@ final class DownloadJob {
     private var waiters: [CheckedContinuation<URL, Error>] = []
     private var startWaiters: [CheckedContinuation<Void, Error>] = []
     var onUpdate: [() -> Void] = []
+    /// Plain link to the first ~1 MB of the song, for an instant start (see Player).
+    private(set) var preview: (url: URL, length: Int, durationMs: Double)?
+    private var previewWaiters: [CheckedContinuation<Void, Never>] = []
+    func setPreview(_ url: URL, length: Int, durationMs: Double) {
+        preview = (url, length, durationMs); previewWaiters.forEach { $0.resume() }; previewWaiters = []
+    }
+    /// Waits up to `timeout` seconds for the preview link (nil if it didn't come or real audio already flows).
+    func waitPreview(timeout: Double) async -> (url: URL, length: Int, durationMs: Double)? {
+        if preview == nil && !done && error == nil {
+            let t = Task { @MainActor [weak self] in try? await Task.sleep(nanoseconds: UInt64(timeout * 1e9)); self?.previewWaiters.forEach { $0.resume() }; self?.previewWaiters = [] }
+            await withCheckedContinuation { previewWaiters.append($0) }
+            t.cancel()
+        }
+        return done ? nil : preview
+    }
 
     init(videoId: String, dest: URL) {
         self.videoId = videoId; self.dest = dest

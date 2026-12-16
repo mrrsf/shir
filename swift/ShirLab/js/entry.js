@@ -238,12 +238,34 @@ async function playerRequest(videoId, reloadCtx) {
 const jobs = new Map();
 // Player responses fetched ahead of a tap (valid for a while), so playback only has to fetch audio.
 const prepared = new Map();
+// Same as the original app (InnerTubeX VISIONOS_0_1): with the watch page's visitor ID this client returns
+// a plain, complete audio link that needs no token and has no forced wait.
+const VISION_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15';
+async function visionLink(videoId) {
+  if (!pageVisitor) return null;
+  try {
+    const body = { videoId, context: { client: { clientName: 'VISIONOS', clientVersion: '0.1', deviceMake: 'Apple', deviceModel: 'RealityDevice14,1', osName: 'VISION_OS', osVersion: '1.3', platform: 'MOBILE', hl: 'en', gl: 'US', visitorData: pageVisitor } }, contentCheckOk: true, racyCheckOk: true };
+    const r = await netFetch('https://music.youtube.com/youtubei/v1/player?prettyPrint=false', { method: 'POST', body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', 'User-Agent': VISION_UA, 'X-YouTube-Client-Name': '101', 'X-YouTube-Client-Version': '0.1', 'X-Goog-Visitor-Id': pageVisitor, Origin: 'https://music.youtube.com', Referer: 'https://music.youtube.com/' } });
+    const j = await r.json();
+    if (j.playabilityStatus?.status !== 'OK') { log('vision ' + videoId + ': ' + (j.playabilityStatus?.status || r.status) + ' ' + (j.playabilityStatus?.reason || '')); return null; }
+    const f = (j.streamingData?.adaptiveFormats || []).filter(x => (x.mimeType || '').startsWith('audio/mp4') && x.url).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+    return f ? { url: f.url, length: Number(f.contentLength || 0), durationMs: Number(f.approxDurationMs || 0) } : null;
+  } catch (e) { log('vision failed: ' + errText(e)); return null; }
+}
+async function previewLink(videoId) {
+  try {
+    const info = await yt.getBasicInfo(videoId, { client: 'ANDROID_VR' });
+    const f = (info.streaming_data?.adaptive_formats || []).filter(x => (x.mime_type || '').startsWith('audio/mp4')).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+    return f?.url ? { url: f.url, length: Number(f.content_length || 0), durationMs: Number(f.approx_duration_ms || 0) } : null;
+  } catch (e) { log('preview link failed: ' + errText(e)); return null; }
+}
 async function prepare(ids) {
   for (let i = 0; i < 60 && !minter; i++) await new Promise(r => setTimeout(r, 250));
   for (const id of ids.slice(0, 6)) {
     const p = prepared.get(id);
     if (p && Date.now() - p.at < 30 * 60 * 1000) continue;
-    const entry = { at: Date.now(), info: playerRequest(id), token: minter.mint(id).catch(() => null) };
+    const entry = { at: Date.now(), info: playerRequest(id), token: minter.mint(id).catch(() => null), vision: visionLink(id) };
     entry.info.catch(() => prepared.delete(id));
     prepared.set(id, entry);
     await entry.info.catch(() => {});
@@ -254,6 +276,10 @@ async function prepare(ids) {
 async function fetchAudio(job, videoId, sabrOnly) {
   for (let i = 0; i < 60 && !minter; i++) await new Promise(r => setTimeout(r, 250));
   const tA = Date.now(); const pre = prepared.get(videoId); prepared.delete(videoId);
+  if (!sabrOnly) {
+    const v = await ((pre && Date.now() - pre.at < 4 * 3600 * 1000 && pre.vision) || visionLink(videoId));
+    if (v && v.length > 0) { log('timing ' + videoId + ': vision link ' + (Date.now() - tA) + 'ms' + (pre ? ' (prepared)' : '')); post('direct', { job, videoId, ...v }); return; }
+  }
   // Mint the stream token while the player request is in flight.
   const tokenP = (pre?.token) || (minter ? minter.mint(videoId).catch(() => null) : Promise.resolve(null));
   const info = (pre && Date.now() - pre.at < 30 * 60 * 1000 ? await pre.info.catch(() => null) : null) || await playerRequest(videoId);
@@ -261,20 +287,6 @@ async function fetchAudio(job, videoId, sabrOnly) {
   const sd = info.streaming_data;
   const url = await yt.session.player.decipher(sd.server_abr_streaming_url);
   log('timing ' + videoId + ': player info ' + (Date.now() - tA) + 'ms' + (pre ? ' (prepared)' : ''));
-  // Fast path: a plain download link (no SABR, so no forced wait). Swift checks it and falls back to SABR if refused.
-  if (!sabrOnly) {
-    try {
-      const f = (sd.adaptive_formats || []).filter(x => (x.mime_type || '').startsWith('audio/mp4')).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
-      if (f) {
-        let durl = await f.decipher(yt.session.player);
-        const pot = visitorPo ? await visitorPo.catch(() => null) : null;
-        if (pot) durl += '&pot=' + encodeURIComponent(pot);
-        post('direct', { job, videoId, url: durl, length: Number(f.content_length || 0), durationMs: Number(f.approx_duration_ms || 0) });
-        log('timing ' + videoId + ': direct link ' + (Date.now() - tA) + 'ms');
-        return;
-      }
-    } catch (e) { log('direct link failed: ' + errText(e)); }
-  }
   const ustreamer = info.player_config?.media_common_config?.media_ustreamer_request_config?.video_playback_ustreamer_config;
   const cold = createColdStartToken(videoId);
   const urlb64 = (t) => unb64(t.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((t.length + 3) % 4));
