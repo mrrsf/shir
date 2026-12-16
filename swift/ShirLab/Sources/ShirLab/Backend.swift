@@ -53,6 +53,11 @@ func artURL(_ s: String, _ size: Int = 544) -> URL? {
 @MainActor
 final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
     static let shared = Backend()
+    #if SWIFT_PACKAGE
+    static let resourceBundle = Bundle.module      // xtool / SwiftPM build on the Pi
+    #else
+    static let resourceBundle = Bundle.main        // Xcode build on GitHub
+    #endif
     @Published var ready = false
     @Published var log: [String] = []
     let webView: WKWebView
@@ -82,7 +87,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     func addLog(_ s: String) { log.append(s); if log.count > 200 { log.removeFirst(log.count - 200) } }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        guard let url = Bundle.module.url(forResource: "shir", withExtension: "js"),
+        guard let url = Self.resourceBundle.url(forResource: "shir", withExtension: "js"),
               let js = try? String(contentsOf: url, encoding: .utf8) else { addLog("shir.js missing"); return }
         webView.evaluateJavaScript(js) { [weak self] _, err in
             if let err { self?.addLog("JS load error: \(err)"); return }

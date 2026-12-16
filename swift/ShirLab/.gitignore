@@ -5,3 +5,5 @@ js/node_modules/
 .bsp/
 js/node_modules
 build.log
+build/
+*.xcodeproj/
