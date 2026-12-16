@@ -562,12 +562,12 @@ struct RootView: View {
                 stack(.settings) { SettingsView() }
             }
             .safeAreaInset(edge: .bottom) {
-                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation { showPlayer = true } }.padding(.trailing, th.style == .spotify ? 74 : 0).padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
+                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation { showPlayer = true } }.padding(.trailing, th.style == .spotify ? 66 : 0).padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
             }
             if th.style != .spotify { NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing) }
         }
         .overlay(alignment: .bottomTrailing) {
-            if th.style == .spotify { SpotifyRail(tab: $tab).padding(.trailing, 10).padding(.bottom, 4) }
+            if th.style == .spotify { SpotifyRail(tab: $tab).padding(.trailing, 6).padding(.bottom, 4).ignoresSafeArea(.container, edges: .trailing) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenSettings"))) { _ in tab = .settings }
     }

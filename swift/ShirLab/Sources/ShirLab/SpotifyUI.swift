@@ -453,32 +453,46 @@ struct SpotifyNewRelease: View {
     }
 }
 
-/// Floating vertical tab pill + round button, like Spotify on the iPhone Duo's narrow screen.
+/// Floating vertical tab pill in Liquid Glass, like Spotify on iOS 26: the selected bubble glides between tabs.
 struct SpotifyRail: View {
     @Binding var tab: AppTab
+    @Namespace private var ns
     var body: some View {
         VStack(spacing: 14) {
-            VStack(spacing: 6) {
+            VStack(spacing: 4) {
                 item(.home, "house"); item(.search, "magnifyingglass"); item(.library, "books.vertical")
             }
             .padding(6)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().stroke(.white.opacity(0.12)))
-            Button { tab = .settings } label: {
-                Image(systemName: "gearshape").font(.system(size: 22)).foregroundStyle(.white)
-                    .frame(width: 58, height: 58)
-                    .background(.ultraThinMaterial, in: Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.12)))
+            .modifier(Glass(shape: Capsule()))
+            Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = .settings } } label: {
+                Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 22)).foregroundStyle(.white)
+                    .frame(width: 60, height: 60)
+                    .modifier(Glass(shape: Circle()))
             }.buttonStyle(.plain)
         }
     }
     func item(_ t: AppTab, _ icon: String) -> some View {
-        Button { tab = t } label: {
+        Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = t } } label: {
             Image(systemName: tab == t && t != .search ? icon + ".fill" : icon).font(.system(size: 22, weight: tab == t ? .bold : .regular))
                 .foregroundStyle(.white)
-                .frame(width: 52, height: 52)
-                .background(tab == t ? Color.white.opacity(0.14) : .clear, in: Circle())
+                .frame(width: 54, height: 54)
+                .background {
+                    if tab == t { Circle().fill(.white.opacity(0.16)).matchedGeometryEffect(id: "sel", in: ns) }
+                }
+                .contentShape(Circle())
         }.buttonStyle(.plain)
+    }
+}
+
+/// Liquid Glass on iOS 26+, frosted material before that.
+struct Glass<S: Shape>: ViewModifier {
+    let shape: S
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: shape)
+        } else {
+            content.background(.ultraThinMaterial, in: shape).overlay(shape.stroke(.white.opacity(0.12)))
+        }
     }
 }
 
