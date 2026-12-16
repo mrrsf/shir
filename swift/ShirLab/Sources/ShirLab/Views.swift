@@ -276,9 +276,13 @@ struct AlbumView: View {
 
 struct LibraryView: View {
     @ObservedObject var lib = Library.shared
+    @ObservedObject var th = Theme.shared
     @LabState private var newName = ""
     @LabState private var askName = false
     var body: some View {
+        if th.style == .spotify { SpotifyLibrary() } else { classic }
+    }
+    var classic: some View {
         List {
             Section {
                 NavigationLink(value: Route.liked) { Label("Liked songs (\(lib.liked.count))", systemImage: "heart.fill") }

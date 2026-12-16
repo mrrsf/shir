@@ -21,7 +21,10 @@ let spGray = Color(red: 0.70, green: 0.70, blue: 0.70)       // #B3B3B3
 struct SpotifyHome: View {
     @ObservedObject var k = Kosher.shared
     @ObservedObject var lib = Library.shared
-    @LabState private var chip = 0
+    @LabState private var chip: Int?
+    @LabState private var chipSongs: [Track] = []
+    @LabState private var chipAlbums: [AlbumItem] = []
+    @LabState private var chipBusy = false
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
@@ -29,15 +32,25 @@ struct SpotifyHome: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         SpProfileDot()
-                        ForEach(Array(KosherHomeFeed.themes.enumerated()), id: \.offset) { _, t in
-                            NavigationLink(value: Route.theme(t.title, t.query)) {
+                        ForEach(Array(KosherHomeFeed.themes.enumerated()), id: \.offset) { i, t in
+                            Button { pick(i, t.query) } label: {
                                 Text(t.title).font(.subheadline).padding(.horizontal, 14).padding(.vertical, 8)
-                                    .background(spCard, in: Capsule()).foregroundStyle(.white)
+                                    .background(chip == i ? spGreen : spCard, in: Capsule())
+                                    .foregroundStyle(chip == i ? .black : .white)
                             }.buttonStyle(.plain)
                         }
                     }.padding(.horizontal, 16)
                 }
-                if let h = k.home {
+                if chip != nil {
+                    if chipBusy { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
+                    if !chipAlbums.isEmpty { SpShelf(title: "Albums") { ForEach(chipAlbums) { SpAlbumCard(a: $0) } } }
+                    if !chipSongs.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Songs").font(.title2.bold()).foregroundStyle(.white)
+                            ForEach(Array(chipSongs.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: chipSongs, i: i).id(t.id) }
+                        }.padding(.horizontal, 16)
+                    }
+                } else if let h = k.home {
                     // 2-column grid of recent / speed dial items
                     let tiles = Array(h.speedDial.filter(k.okItem).prefix(8))
                     if !tiles.isEmpty {
@@ -85,6 +98,20 @@ struct SpotifyHome: View {
         .background(spBase)
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { if k.home == nil { k.loadHome() }; if k.pendingHome != nil { k.applyPending() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) } }
+    }
+    func pick(_ i: Int, _ q: String) {
+        if chip == i { withAnimation { chip = nil }; return }
+        withAnimation { chip = i }; chipSongs = []; chipAlbums = []; chipBusy = true
+        Task {
+            let r = (try? await Backend.shared.search(q, nil)) ?? SearchResults()
+            guard chip == i else { return }
+            let more = (try? await Backend.shared.search(q, "song")) ?? SearchResults()
+            var seen = Set<String>()
+            chipSongs = (r.songs + more.songs).filter { k.ok($0) && seen.insert($0.id).inserted }
+            chipAlbums = r.albums.filter(k.ok)
+            chipBusy = false
+            Backend.shared.prepare(chipSongs)
+        }
     }
     func spChip(_ t: String, _ i: Int) -> some View {
         Button { chip = i } label: {
@@ -484,53 +511,64 @@ struct SpotifyRail: View {
     @Binding var tab: AppTab
     @LabState private var held = false
     @LabState private var fingerY: CGFloat = 0
+    @LabState private var downAt = Date()
+    @LabState private var hold: Task<Void, Never>?
     let items: [(AppTab, String, String)] = [(.home, "house", "Home"), (.search, "magnifyingglass", "Search"), (.library, "books.vertical", "Library")]
-    var itemH: CGFloat { held ? 76 : 60 }
-    var width: CGFloat { held ? 86 : 62 }
+    var itemH: CGFloat { held ? 62 : 50 }
+    var width: CGFloat { held ? 72 : 52 }
     var sel: Int { items.firstIndex { $0.0 == tab } ?? 0 }
+    func index(_ y: CGFloat, _ h: CGFloat) -> Int { max(0, min(items.count - 1, Int(y / h))) }
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 12) {
             ZStack(alignment: .top) {
-                // The glass bubble: sits on the current tab, follows the finger while held
-                Capsule().fill(.white.opacity(held ? 0.22 : 0.16))
-                    .frame(width: width - 8, height: itemH)
-                    .overlay(Capsule().stroke(.white.opacity(held ? 0.35 : 0), lineWidth: 1))
-                    .scaleEffect(held ? 1.08 : 1)
+                Circle().fill(.white.opacity(held ? 0.24 : 0.17))
+                    .frame(width: itemH - 6, height: itemH - 6).padding(3)
+                    .overlay(Circle().stroke(.white.opacity(held ? 0.35 : 0), lineWidth: 1).padding(3))
                     .offset(y: held ? min(max(0, fingerY - itemH / 2), itemH * CGFloat(items.count - 1)) : itemH * CGFloat(sel))
                 VStack(spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.offset) { i, it in
-                        let on = held ? hoverIndex == i : sel == i
-                        VStack(spacing: 3) {
-                            Image(systemName: on && it.0 != .search ? it.1 + ".fill" : it.1).font(.system(size: 22, weight: on ? .bold : .regular))
-                            if held { Text(it.2).font(.system(size: 11, weight: .semibold)).transition(.opacity.combined(with: .scale(scale: 0.8))) }
+                        let on = held ? index(fingerY, itemH) == i : sel == i
+                        VStack(spacing: 2) {
+                            Image(systemName: on && it.0 != .search ? it.1 + ".fill" : it.1).font(.system(size: held ? 20 : 19, weight: on ? .semibold : .regular))
+                            if held { Text(it.2).font(.system(size: 10, weight: .semibold)).transition(.opacity) }
                         }
                         .foregroundStyle(.white)
-                        .frame(width: width - 8, height: itemH)
+                        .frame(width: width - 6, height: itemH)
                     }
                 }
             }
-            .padding(4)
+            .padding(3)
             .frame(width: width)
             .contentShape(Capsule())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { v in
-                    if !held { withAnimation(.spring(response: 0.32, dampingFraction: 0.8)) { held = true } }
-                    fingerY = v.location.y - 4
+                    let y = v.location.y - 3
+                    if hold == nil && !held {
+                        downAt = Date()
+                        hold = Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 280_000_000)
+                            if !Task.isCancelled { withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { held = true } }
+                        }
+                    }
+                    if !held && abs(v.translation.height) > 10 { hold?.cancel(); withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { held = true } }
+                    // keep the finger position in the expanded scale once grown
+                    fingerY = held ? y * (62.0 / 50.0) : y
                 }
-                .onEnded { _ in
-                    let t = items[hoverIndex].0
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) { tab = t; held = false }
+                .onEnded { v in
+                    hold?.cancel(); hold = nil
+                    let t: AppTab
+                    if held { t = items[index(fingerY, itemH)].0 } else { t = items[index(v.location.y - 3, itemH)].0 }   // a tap: straight to it
+                    withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { tab = t; held = false }
                 })
             .modifier(Glass(shape: Capsule()))
-            .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.86), value: fingerY)
-            Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = .settings } } label: {
-                Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 22)).foregroundStyle(.white)
-                    .frame(width: 60, height: 60)
+            .animation(.interactiveSpring(response: 0.2, dampingFraction: 0.88), value: fingerY)
+            Button { withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { tab = .settings } } label: {
+                Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 19)).foregroundStyle(.white)
+                    .frame(width: 52, height: 52)
                     .modifier(Glass(shape: Circle()))
             }.buttonStyle(.plain)
         }
     }
-    var hoverIndex: Int { max(0, min(items.count - 1, Int(fingerY / itemH))) }
 }
 
 /// Liquid Glass on iOS 26+, frosted material before that.
@@ -614,6 +652,126 @@ struct SpLyricsCard: View {
             }
         } else {
             Text("No lyrics for this song.").font(.subheadline).foregroundStyle(.white.opacity(0.75))
+        }
+    }
+}
+
+
+struct SpotifyLibrary: View {
+    @ObservedObject var lib = Library.shared
+    @LabState private var filter: Int?          // 0 playlists, 1 artists, 2 downloaded
+    @LabState private var grid = true
+    @LabState private var searching = false
+    @LabState private var q = ""
+    enum Entry: Identifiable { case liked, downloads, playlist(Playlist), artist(ArtistItem)
+        var id: String { switch self { case .liked: return "liked"; case .downloads: return "dl"; case let .playlist(p): return p.id; case let .artist(a): return a.id } }
+        var title: String { switch self { case .liked: return "Liked Songs"; case .downloads: return "Downloaded"; case let .playlist(p): return p.name; case let .artist(a): return a.name } }
+    }
+    var entries: [Entry] {
+        var e: [Entry] = []
+        if filter == nil || filter == 0 { e.append(.liked) }
+        if filter == nil || filter == 2 { e.append(.downloads) }
+        if filter == nil || filter == 0 { e += lib.playlists.map { .playlist($0) } }
+        if filter == nil || filter == 1 { e += lib.followed.map { .artist($0) } }
+        return q.isEmpty ? e : e.filter { $0.title.localizedCaseInsensitiveContains(q) }
+    }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(spacing: 12) {
+                    SpProfileDot()
+                    Text("Library").font(.title.bold())
+                    Spacer()
+                    Button { withAnimation { searching.toggle(); if !searching { q = "" } } } label: { Image(systemName: "magnifyingglass").font(.title2) }
+                    Button { let p = lib.newPlaylist("My Playlist #\(lib.playlists.count + 1)"); Nav.shared.open(.playlist(p.id)) } label: { Image(systemName: "plus").font(.title2) }
+                }.foregroundStyle(.white).padding(.horizontal, 16)
+                if searching {
+                    TextField("Search in Library", text: $q).textFieldStyle(.plain).padding(10)
+                        .background(spCard, in: RoundedRectangle(cornerRadius: 6)).padding(.horizontal, 16)
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        if filter != nil {
+                            Button { withAnimation { filter = nil } } label: { Image(systemName: "xmark").font(.subheadline.bold()).frame(width: 34, height: 34).background(spCard, in: Circle()) }.buttonStyle(.plain)
+                        }
+                        ForEach(Array(["Playlists", "Artists", "Downloaded"].enumerated()), id: \.offset) { i, t in
+                            if filter == nil || filter == i {
+                                Button { withAnimation { filter = filter == i ? nil : i } } label: {
+                                    Text(t).font(.subheadline).padding(.horizontal, 14).padding(.vertical, 8)
+                                        .background(filter == i ? spGreen : spCard, in: Capsule()).foregroundStyle(filter == i ? .black : .white)
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }.padding(.horizontal, 16)
+                }.foregroundStyle(.white)
+                HStack {
+                    Label("Recents", systemImage: "arrow.up.arrow.down").font(.subheadline)
+                    Spacer()
+                    Button { withAnimation { grid.toggle() } } label: { Image(systemName: grid ? "list.bullet" : "square.grid.2x2") }
+                }.foregroundStyle(.white).padding(.horizontal, 16)
+                if grid {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 14, alignment: .top)], spacing: 18) {
+                        ForEach(entries) { e in NavigationLink(value: route(e)) { cell(e, big: true) }.buttonStyle(.plain) }
+                    }.padding(.horizontal, 16)
+                } else {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(entries) { e in NavigationLink(value: route(e)) { cell(e, big: false) }.buttonStyle(.plain) }
+                    }.padding(.horizontal, 16)
+                }
+            }.padding(.top, 8).padding(.bottom, 110)
+        }
+        .background(spBase)
+        .toolbar(.hidden, for: .navigationBar)
+    }
+    func route(_ e: Entry) -> Route {
+        switch e { case .liked: return .liked; case .downloads: return .downloads; case let .playlist(p): return .playlist(p.id); case let .artist(a): return .artist(a.id, a.name) }
+    }
+    func subtitle(_ e: Entry) -> String {
+        switch e {
+        case .liked: return "Playlist • \(lib.liked.count) songs"
+        case .downloads: return "\(lib.downloads.count) songs"
+        case let .playlist(p): return "Playlist • \(p.tracks.count) songs"
+        case .artist: return "Artist"
+        }
+    }
+    @ViewBuilder func art(_ e: Entry, _ size: CGFloat) -> some View {
+        switch e {
+        case .liked:
+            LinearGradient(colors: [Color(red: 0.27, green: 0.13, blue: 0.95), Color(red: 0.6, green: 0.75, blue: 0.95)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .overlay(Image(systemName: "heart.fill").font(.system(size: size * 0.32)).foregroundStyle(.white)).frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: 4))
+        case .downloads:
+            LinearGradient(colors: [Color(red: 0.05, green: 0.45, blue: 0.3), spGreen], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .overlay(Image(systemName: "arrow.down.circle.fill").font(.system(size: size * 0.32)).foregroundStyle(.white)).frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: 4))
+        case let .playlist(p):
+            let arts = Array(p.tracks.map(\.thumb).prefix(4))
+            if arts.count >= 4 {
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) { Artwork(url: arts[0], size: size / 2); Artwork(url: arts[1], size: size / 2) }
+                    HStack(spacing: 0) { Artwork(url: arts[2], size: size / 2); Artwork(url: arts[3], size: size / 2) }
+                }.frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: 4))
+            } else if let a = arts.first { Artwork(url: a, size: size).clipShape(RoundedRectangle(cornerRadius: 4)) }
+            else { spCard.overlay(Image(systemName: "music.note").font(.system(size: size * 0.3)).foregroundStyle(spGray)).frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: 4)) }
+        case let .artist(a): Artwork(url: a.thumb, size: size, round: true)
+        }
+    }
+    @ViewBuilder func cell(_ e: Entry, big: Bool) -> some View {
+        if big {
+            GeometryReader { g in
+                VStack(alignment: .leading, spacing: 6) {
+                    art(e, g.size.width)
+                    Text(e.title).font(.subheadline).foregroundStyle(.white).lineLimit(1)
+                    Text(subtitle(e)).font(.caption).foregroundStyle(spGray).lineLimit(1)
+                }
+            }.aspectRatio(0.72, contentMode: .fit)
+        } else {
+            HStack(spacing: 12) {
+                art(e, 64)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(e.title).font(.body).foregroundStyle(.white).lineLimit(1)
+                    Text(subtitle(e)).font(.caption).foregroundStyle(spGray).lineLimit(1)
+                }
+                Spacer()
+            }.contentShape(Rectangle())
         }
     }
 }
