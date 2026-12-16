@@ -223,13 +223,15 @@ struct ArtistView: View {
     @LabState private var page: ArtistPage?
     @LabState private var failed = false
     @LabState private var showAll = false
+    @LabState private var allSongs = false
     var body: some View {
         ScrollView {
             if let p = page {
                 let songs = p.songs.filter(k.ok)
-                let albums = p.albums.filter(k.ok)
-                let related = p.artists.filter { $0.id != id && k.ok($0) }
                 let me = ArtistItem(id: id, name: p.name.isEmpty ? name : p.name, thumb: p.thumb)
+                // Albums on an artist page come without artist names; they are this artist's.
+                let albums = p.albums.map { a -> AlbumItem in var a = a; if a.artists.isEmpty { a.artists = [ArtistRef(name: me.name, id: id)] }; return a }.filter(k.ok)
+                let related = p.artists.filter { $0.id != id && k.ok($0) }
                 VStack(alignment: .leading, spacing: 22) {
                     // Big photo header fading into the page, name on top (Spotify-style)
                     GeometryReader { g in
@@ -288,7 +290,18 @@ struct ArtistView: View {
                     if songs.count > 15 {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("All songs").font(.title2.bold())
-                            ForEach(Array(songs.dropFirst(15).enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: songs, i: i + 15).id(t.id) }
+                            let rest = Array(songs.dropFirst(15))
+                            ForEach(Array(rest.prefix(allSongs ? rest.count : 8).enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: songs, i: i + 15).id(t.id) }
+                            if rest.count > 8 {
+                                Button { withAnimation { allSongs.toggle() } } label: {
+                                    HStack(spacing: 6) {
+                                        Text(allSongs ? "Show less" : "Show all \(rest.count) songs")
+                                        Image(systemName: allSongs ? "chevron.up" : "chevron.down")
+                                    }.font(.subheadline.weight(.semibold)).foregroundStyle(th.accent)
+                                    .padding(.horizontal, 16).padding(.vertical, 8)
+                                    .overlay(Capsule().stroke(th.accent.opacity(0.6), lineWidth: 1))
+                                }.buttonStyle(.plain).frame(maxWidth: .infinity).padding(.top, 6)
+                            }
                         }.padding(.horizontal, 20)
                     }
                 }.padding(.bottom, 90)
