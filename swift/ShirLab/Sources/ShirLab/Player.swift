@@ -96,16 +96,19 @@ final class Player: ObservableObject {
         time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; isPlaying = false; loading = true
         Library.shared.addRecent(t)
         updateNowPlaying()
+        let t0 = Date()
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
                 let item = try await self.makeItem(t)
+                Backend.shared.addLog(String(format: "timing \(t.id): stream ready %.2fs", Date().timeIntervalSince(t0)))
                 guard !Task.isCancelled, self.current?.id == t.id else { return }
                 self.player.replaceCurrentItem(with: item)
                 try? AVAudioSession.sharedInstance().setActive(true)
                 self.player.play(); self.isPlaying = true; self.loading = false
                 self.updateNowPlaying()
                 self.watchStream(t, item)
+                self.logFirstAudio(t, item, t0)
                 self.prefetchAhead()
                 self.fillRadioIfNeeded()
             } catch {
@@ -117,6 +120,18 @@ final class Player: ObservableObject {
     }
 
     private var streamLoader: StreamLoader?
+
+    private func logFirstAudio(_ t: Track, _ item: AVPlayerItem, _ t0: Date) {
+        Task {
+            for _ in 0..<100 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                if player.currentItem !== item { return }
+                if player.currentTime().seconds > 0.05 {
+                    Backend.shared.addLog(String(format: "timing \(t.id): sound after %.2fs", Date().timeIntervalSince(t0))); return
+                }
+            }
+        }
+    }
 
     /// Safety net: if streaming fails, play the finished download from where it stopped.
     private func watchStream(_ t: Track, _ item: AVPlayerItem) {

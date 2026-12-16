@@ -155,6 +155,7 @@ struct SearchView: View {
                 }
             }.padding(.vertical).padding(.bottom, 80)
         }
+        .ignoresSafeArea(.container, edges: .trailing)
         .scrollDismissesKeyboard(.immediately)
         .background(th.surface)
         .navigationTitle("Search")
@@ -183,7 +184,9 @@ struct SearchView: View {
             // Kosher versions of hidden songs (covers), like the Kotlin app's KosherSearch.enrich.
             let unfiltered = [KosherSearchSection(title: "Songs", songs: r.songs.map(Kosher.ks))]
             let filtered = kept.songs.isEmpty ? [] : [KosherSearchSection(title: "Songs", songs: kept.songs.map(Kosher.ks))]
-            let secs = await KosherSearch.enrich(query: query, unfiltered: unfiltered, filtered: filtered, whitelist: k.whitelist,
+            let qn = KosherWhitelist.normalize(query)
+            let searchedHiddenArtist = r.songs.contains { t in t.artists.contains { KosherWhitelist.normalize($0.name) == qn } } && kept.songs.isEmpty
+            let secs = searchedHiddenArtist ? [] : await KosherSearch.enrich(query: query, unfiltered: unfiltered, filtered: filtered, whitelist: k.whitelist,
                                                  quickPicks: k.home?.quickPicks ?? []) { v in
                 try await Backend.shared.search(v, "song").songs.map(Kosher.ks)
             }
@@ -521,9 +524,9 @@ struct RootView: View {
                 stack(.settings) { SettingsView() }
             }
             .safeAreaInset(edge: .bottom) {
-                if player.current != nil { MiniPlayer { showPlayer = true }.padding(.bottom, 6) }
+                if player.current != nil { MiniPlayer { showPlayer = true }.padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
             }
-            NavBar(tab: $tab)
+            NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing)
         }
         .background(th.surface.ignoresSafeArea())
         .tint(th.accent)
@@ -634,7 +637,7 @@ struct HomeView: View {
                             .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
                     }
                     if let h = k.home {
-                        if !h.speedDial.isEmpty { SpeedDial(items: Array(h.speedDial.filter(k.okItem).prefix(9))) }
+                        if !h.speedDial.isEmpty { SpeedDial(items: Array(h.speedDial.filter(k.okItem).prefix(12))) }
                         if !h.quickPicks.filter(k.okSong).isEmpty {
                             let list = h.quickPicks.filter(k.okSong).map(Kosher.track)
                             VStack(alignment: .leading, spacing: 10) {
@@ -677,6 +680,7 @@ struct HomeView: View {
                     }
                 }.padding(.vertical).padding(.bottom, 90)
             }
+            .ignoresSafeArea(.container, edges: .trailing)
             .refreshable { await k.refreshNow() }
             // Shuffle button, like the original's floating shuffle
             if let h = k.home, !h.quickPicks.isEmpty {
@@ -703,13 +707,13 @@ struct SpeedDial: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Speed dial").font(.title.weight(.semibold)).foregroundStyle(th.accent).padding(.horizontal)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 3), spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 120, maximum: 190), spacing: 12)], spacing: 12) {
                 Button { playRandom() } label: {
                     RoundedRectangle(cornerRadius: 22, style: .continuous).fill(th.container)
                         .aspectRatio(1, contentMode: .fit)
                         .overlay(Image(systemName: "dice.fill").font(.system(size: 44)).foregroundStyle(th.accent))
                 }.buttonStyle(.plain)
-                ForEach(Array(items.prefix(8).enumerated()), id: \.offset) { i, item in tile(item, i) }
+                ForEach(Array(items.prefix(11).enumerated()), id: \.offset) { i, item in tile(item, i) }
             }.padding(.horizontal)
         }
     }
@@ -729,17 +733,16 @@ struct SpeedDial: View {
     func tileBody(_ thumb: String, _ title: String, chevron: Bool, _ shape: AnyShape) -> some View {
         Color.clear.aspectRatio(1, contentMode: .fit)
             .overlay(AsyncImage(url: artURL(thumb, 400)) { $0.resizable().scaledToFill() } placeholder: { th.container })
+            .overlay(LinearGradient(colors: [.clear, .clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom))
+            .clipShape(shape)
             .overlay(alignment: .bottomLeading) {
                 HStack(spacing: 4) {
                     Text(title).font(.headline).lineLimit(1)
                     if chevron { Image(systemName: "chevron.right").font(.caption.bold()) }
                 }
-                .foregroundStyle(.white).shadow(color: .black.opacity(0.8), radius: 4)
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(LinearGradient(colors: [.clear, .black.opacity(0.55)], startPoint: .top, endPoint: .bottom))
+                .foregroundStyle(.white).shadow(color: .black.opacity(0.9), radius: 4)
+                .padding(.horizontal, 10).padding(.bottom, 10)
             }
-            .clipShape(shape)
     }
     func playRandom() {
         let songs = items.compactMap { if case let .song(s) = $0 { return Kosher.track(s) } else { return nil } }

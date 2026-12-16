@@ -156,11 +156,12 @@ async function prepare(ids) {
 }
 async function fetchAudio(job, videoId) {
   for (let i = 0; i < 60 && !minter; i++) await new Promise(r => setTimeout(r, 250));
-  const pre = prepared.get(videoId); prepared.delete(videoId);
+  const tA = Date.now(); const pre = prepared.get(videoId); prepared.delete(videoId);
   const info = (pre && Date.now() - pre.at < 30 * 60 * 1000 ? await pre.info.catch(() => null) : null) || await playerRequest(videoId);
   if (info.playability_status?.status !== 'OK') throw new Error('not playable: ' + info.playability_status?.reason);
   const sd = info.streaming_data;
   const url = await yt.session.player.decipher(sd.server_abr_streaming_url);
+  log('timing ' + videoId + ': player info ' + (Date.now() - tA) + 'ms' + (pre ? ' (prepared)' : ''));
   const ustreamer = info.player_config?.media_common_config?.media_ustreamer_request_config?.video_playback_ustreamer_config;
   const cold = createColdStartToken(videoId);
   const urlb64 = (t) => unb64(t.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((t.length + 3) % 4));
@@ -182,7 +183,7 @@ async function fetchAudio(job, videoId) {
   const { audioStream, selectedFormats } = stream.start({ enabledTrackTypes: EnabledTrackTypes.AUDIO_ONLY, audioPreferences: { container: 'mp4' } });
   post('start', { job, videoId, length: Number(selectedFormats.audioFormat.contentLength || 0), durationMs: Number(selectedFormats.audioFormat.approxDurationMs || 0) || Number(info.basic_info?.duration || 0) * 1000 });
   const reader = audioStream.getReader(); let got = 0;
-  for (;;) { const { done, value } = await reader.read(); if (done) break; got += value.length; post('chunk', { job, data: b64(value) }); }
+  for (;;) { const { done, value } = await reader.read(); if (done) break; if (!got) log('timing ' + videoId + ': first audio ' + (Date.now() - tA) + 'ms'); got += value.length; post('chunk', { job, data: b64(value) }); }
   jobs.delete(job);
   post('done', { job, bytes: got });
 }
