@@ -38,7 +38,7 @@ async function netFetch2(input, init = {}) {
 
 Platform.shim.eval = async (data) => new Function(data.output)();
 
-let yt, minter, coldToken;
+let yt, minter, coldToken, visitorPo;
 // Same flow as the Kotlin Shir (PageBoundPoTokenMinter): a real watch page gives the visitor ID
 // and the BotGuard challenge, so tokens and Innertube all share one identity.
 let pageVisitor;
@@ -228,7 +228,8 @@ async function playerRequest(videoId, reloadCtx) {
   if (reloadCtx) pc.reloadPlaybackContext = reloadCtx;
   const args = { videoId, contentCheckOk: true, racyCheckOk: true, client: 'WEB', playbackContext: pc };
   const visitor = yt.session.context.client.visitorData;
-  if (minter && visitor) args.serviceIntegrityDimensions = { poToken: await minter.mintAsWebsafeString(visitor) };
+  // The visitor token is the same for every song: mint it once.
+  if (minter && visitor) { visitorPo ||= minter.mintAsWebsafeString(visitor).catch(e => { visitorPo = null; throw e; }); args.serviceIntegrityDimensions = { poToken: await visitorPo }; }
   const raw = await yt.actions.execute('/player', args);
   return new YT.VideoInfo([raw], yt.actions, Utils.generateRandomString(16));
 }
@@ -242,7 +243,7 @@ async function prepare(ids) {
   for (const id of ids.slice(0, 6)) {
     const p = prepared.get(id);
     if (p && Date.now() - p.at < 30 * 60 * 1000) continue;
-    const entry = { at: Date.now(), info: playerRequest(id) };
+    const entry = { at: Date.now(), info: playerRequest(id), token: minter.mint(id).catch(() => null) };
     entry.info.catch(() => prepared.delete(id));
     prepared.set(id, entry);
     await entry.info.catch(() => {});
@@ -253,6 +254,8 @@ async function prepare(ids) {
 async function fetchAudio(job, videoId) {
   for (let i = 0; i < 60 && !minter; i++) await new Promise(r => setTimeout(r, 250));
   const tA = Date.now(); const pre = prepared.get(videoId); prepared.delete(videoId);
+  // Mint the stream token while the player request is in flight.
+  const tokenP = (pre?.token) || (minter ? minter.mint(videoId).catch(() => null) : Promise.resolve(null));
   const info = (pre && Date.now() - pre.at < 30 * 60 * 1000 ? await pre.info.catch(() => null) : null) || await playerRequest(videoId);
   if (info.playability_status?.status !== 'OK') throw new Error('not playable: ' + info.playability_status?.reason);
   const sd = info.streaming_data;
@@ -261,13 +264,13 @@ async function fetchAudio(job, videoId) {
   const ustreamer = info.player_config?.media_common_config?.media_ustreamer_request_config?.video_playback_ustreamer_config;
   const cold = createColdStartToken(videoId);
   const urlb64 = (t) => unb64(t.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((t.length + 3) % 4));
-  let token;
+  let token, tokenLogged = 0;
   const stream = new SabrStream({
     videoId, formats: sd.adaptive_formats.map(buildSabrFormat), serverAbrStreamingUrl: url, videoPlaybackUstreamerConfig: ustreamer,
     clientInfo: { clientName: parseInt(Constants.CLIENT_NAME_IDS[yt.session.context.client.clientName]), clientVersion: yt.session.context.client.clientVersion },
     fetchFunction: netFetch,
     callbacks: {
-      onMintPoToken: async () => { if (!token && minter) token = await minter.mint(videoId); return token || urlb64(cold); },
+      onMintPoToken: async () => { if (!token) token = await tokenP; if (!token && minter) token = await minter.mint(videoId); if (!tokenLogged) { tokenLogged = 1; log('timing ' + videoId + ': token ' + (Date.now() - tA) + 'ms'); } return token || urlb64(cold); },
       onReloadPlayerResponse: async (ctx) => {
         const r = await playerRequest(videoId, ctx);
         return { serverAbrStreamingUrl: await yt.session.player.decipher(r.streaming_data.server_abr_streaming_url),

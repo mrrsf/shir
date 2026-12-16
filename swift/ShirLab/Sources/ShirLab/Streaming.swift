@@ -67,6 +67,7 @@ final class StreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Se
     private let reader: FileHandle?
     private var pending: [AVAssetResourceLoadingRequest] = []
     private let lock = NSLock()
+    private var logged = 0
 
     @MainActor init(job: DownloadJob) {
         self.job = job
@@ -82,7 +83,11 @@ final class StreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Se
     }
 
     func resourceLoader(_ r: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource req: AVAssetResourceLoadingRequest) -> Bool {
-        lock.lock(); pending.append(req); lock.unlock()
+        lock.lock(); pending.append(req); let n = logged; logged += 1; lock.unlock()
+        if n < 6, let dr = req.dataRequest {
+            let msg = "timing \(job.id): AV asks \(dr.requestedOffset)+\(dr.requestsAllDataToEndOfResource ? "end" : String(dr.requestedLength)) have \(job.written)/\(job.length)"
+            MainActor.assumeIsolated { Backend.shared.addLog(msg) }
+        }
         MainActor.assumeIsolated { serve() }
         return true
     }

@@ -121,6 +121,8 @@ struct ArtistView: View {
     @LabState private var failed = false
     @LabState private var more = false
     @LabState private var rel = ReleaseFilter.all
+    @Environment(\.horizontalSizeClass) private var hsc
+    var headerH: CGFloat { hsc == .regular ? 460 : 380 }
 
     var body: some View {
         ScrollView {
@@ -153,15 +155,18 @@ struct ArtistView: View {
         VStack(alignment: .leading, spacing: 26) {
             GeometryReader { g in
                 let pull = max(0, g.frame(in: .named("artistScroll")).minY)
-                AsyncImage(url: artURL(p.thumb, 1080)) { $0.resizable().scaledToFill() } placeholder: { th.container }
-                    .frame(width: g.size.width, height: 340 + pull).clipped()
+                AsyncImage(url: artURL(p.thumb, 1080)) { img in
+                    // Keep the top of the photo (where the face is) instead of the middle.
+                    img.resizable().scaledToFill().frame(width: g.size.width, height: headerH + pull, alignment: .top)
+                } placeholder: { th.container }
+                    .frame(width: g.size.width, height: headerH + pull, alignment: .top).clipped()
                     .overlay(LinearGradient(colors: [.clear, th.surface.opacity(0.35), th.surface], startPoint: .center, endPoint: .bottom))
                     .overlay(alignment: .bottomLeading) {
                         Text(me.name).font(.system(size: 44, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.6)
                             .shadow(color: .black.opacity(0.5), radius: 8).padding(.horizontal, 20).padding(.bottom, 10)
                     }
                     .offset(y: -pull)
-            }.frame(height: 340)
+            }.frame(height: headerH)
 
             HStack(spacing: 14) {
                 Button { lib.toggleFollow(me) } label: {
