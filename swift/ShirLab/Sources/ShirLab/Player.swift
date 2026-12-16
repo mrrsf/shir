@@ -50,12 +50,12 @@ final class Player: ObservableObject {
                 guard let self else { return }
                 self.time = t.seconds.isFinite ? t.seconds : 0
                 // The audio can be longer than the song (a video's outro or silence): stop at the song's real length.
-                if let cur = self.current, cur.duration > 20, self.time >= Double(cur.duration) + 0.5,
-                   let d = self.player.currentItem?.duration.seconds, d.isFinite, d > Double(cur.duration) + 8 {
+                if let cur = self.current, let real = self.realLength(cur), self.time >= real + 0.5,
+                   let d = self.player.currentItem?.duration.seconds, d.isFinite, d > real + 3 {
                     self.trackEnded(); return
                 }
                 self.saveTick += 1; if self.saveTick % 10 == 0 { self.saveSession() }
-                if var d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0 { if let c = self.current, c.duration > 20, d > Double(c.duration) + 8 { d = Double(c.duration) }; if abs(d - self.duration) > 0.5 { self.duration = d; self.updateNowPlaying() } }
+                if var d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, let c = self.current { if let real = self.realLength(c), d > real + 3 { d = real }; if abs(d - self.duration) > 0.5 { self.duration = d; self.updateNowPlaying() } }
             }
         }
         endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] _ in
@@ -186,6 +186,11 @@ final class Player: ObservableObject {
         }
     }
     private var durations: [String: Double] = [:]
+    /// The song's true length: from the stream itself, else the listing.
+    func realLength(_ t: Track) -> Double? {
+        if let d = durations[t.id], d > 20 { return d }
+        return t.duration > 20 ? Double(t.duration) : nil
+    }
     private var previewLoader: StreamLoader?
     /// When the full song has downloaded, switch from the preview to it at the same spot.
     private func swapWhenReady(_ t: Track, main: DownloadJob, preview: AVPlayerItem) {
@@ -224,7 +229,7 @@ final class Player: ObservableObject {
         }
         var job = lib.job(for: t.id)
         do { try await job.waitStarted() } catch { job = lib.job(for: t.id); try await job.waitStarted() }   // one retry
-        if job.durationMs > 0, current?.id == t0.id { duration = job.durationMs / 1000; if t0.duration > 20, duration > Double(t0.duration) + 8 { duration = Double(t0.duration) }; durations[t.id] = duration }
+        if job.durationMs > 0, current?.id == t0.id { duration = job.durationMs / 1000; if t0.duration > 20, duration > Double(t0.duration) + 8 { duration = Double(t0.duration) }; durations[t.id] = duration; durations[t0.id] = duration }
         if job.done { return AVPlayerItem(url: lib.fileURL(t.id)) }
         let loader = StreamLoader(job: job)
         streamLoader = loader

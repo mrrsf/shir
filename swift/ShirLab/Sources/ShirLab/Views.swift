@@ -147,6 +147,7 @@ struct SearchView: View {
     @LabState private var extra: [(String, [Track])] = []
     @LabState private var searching = false
     @LabState private var searched = ""
+    @LabState private var typing: Task<Void, Never>?
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
@@ -198,7 +199,14 @@ struct SearchView: View {
         .background(th.surface)
         .navigationTitle("Search")
         .searchable(text: $q, placement: .navigationBarDrawer(displayMode: .always), prompt: th.style == .spotify ? "What do you want to listen to?" : "Songs, artists, albums")
-        .onSubmit(of: .search) { run() }
+        .onSubmit(of: .search) { typing?.cancel(); run() }
+        // Search while typing (short pause so every keystroke doesn't fire a search)
+        .onChange(of: q) { _, v in
+            typing?.cancel()
+            let t = v.trimmingCharacters(in: .whitespaces)
+            guard t.count >= 2, t != searched else { return }
+            typing = Task { @MainActor in try? await Task.sleep(nanoseconds: 350_000_000); if !Task.isCancelled { run() } }
+        }
     }
     func section<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -208,7 +216,7 @@ struct SearchView: View {
     }
     func run() {
         let query = q.trimmingCharacters(in: .whitespaces); guard !query.isEmpty else { return }
-        searching = true; searched = query; results = SearchResults(); extra = []
+        searching = true; searched = query   // keep showing the last results until the new ones arrive
         Task {
             async let all = try? Backend.shared.search(query, nil)
             async let songs = try? Backend.shared.search(query, "song")
