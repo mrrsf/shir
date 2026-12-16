@@ -131,6 +131,58 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         return job
     }
 
+    static let ua = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
+    private func rangeGet(_ url: URL, _ from: Int, _ to: Int) async throws -> (Int, Data) {
+        var r = URLRequest(url: url)
+        r.setValue("bytes=\(from)-\(to)", forHTTPHeaderField: "Range")
+        r.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
+        r.setValue("https://www.youtube.com", forHTTPHeaderField: "Origin")
+        r.setValue("https://www.youtube.com/", forHTTPHeaderField: "Referer")
+        let (d, resp) = try await URLSession.shared.data(for: r)
+        return ((resp as? HTTPURLResponse)?.statusCode ?? 0, d)
+    }
+    /// Plain range download of a direct link. Before writing anything it checks that YouTube serves past the
+    /// first megabyte (links without a valid token stop there); if not, it falls back to the SABR stream.
+    private func directDownload(_ job: DownloadJob, url: URL, length: Int, durationMs: Double) {
+        Task {
+            let t0 = Date()
+            do {
+                async let head = rangeGet(url, 0, min(length, 262_144) - 1)
+                async let probe: (Int, Data)? = length > 1_200_000 ? rangeGet(url, 1_100_000, 1_100_001) : nil
+                let (hs, hd) = try await head
+                let p = try await probe
+                guard hs == 206 || hs == 200, p == nil || p!.0 == 206 else {
+                    throw NSError(domain: "Shir", code: 3, userInfo: [NSLocalizedDescriptionKey: "direct refused \(hs)/\(p?.0 ?? 0)"])
+                }
+                addLog(String(format: "timing \(job.videoId): direct first bytes %.2fs", Date().timeIntervalSince(t0)))
+                job.started(length: length, durationMs: durationMs)
+                job.append(hd)
+                var off = hd.count, step = 1_048_576
+                while off < length {
+                    let end = min(length, off + step) - 1
+                    var tries = 0
+                    while true {
+                        let (st, d) = try await rangeGet(url, off, end)
+                        if (st == 206 || st == 200) && !d.isEmpty { job.append(d); off += d.count; break }
+                        tries += 1
+                        if tries >= 3 { throw NSError(domain: "Shir", code: 4, userInfo: [NSLocalizedDescriptionKey: "direct \(st) at \(off)"]) }
+                    }
+                    step = 2_097_152
+                }
+                jobs.removeValue(forKey: job.id)?.complete()
+            } catch {
+                if job.written == 0 {
+                    addLog("direct off for \(job.videoId): \(error.localizedDescription) – using SABR")
+                    let a = String(data: try! JSONSerialization.data(withJSONObject: [job.id, job.videoId, true]), encoding: .utf8)!
+                    webView.evaluateJavaScript("shir.fetchAudio(...\(a)); 0", completionHandler: nil)
+                } else {
+                    addLog("direct broke for \(job.videoId): \(error.localizedDescription)")
+                    jobs.removeValue(forKey: job.id)?.fail(error.localizedDescription)
+                }
+            }
+        }
+    }
+
     /// Downloads a song's audio to `dest` and returns it when complete.
     func download(_ videoId: String, to dest: URL) async throws -> URL {
         try await startDownload(videoId, to: dest).finished()
@@ -146,6 +198,10 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
             addLog(t)
             if t == "innertube ready" { ready = true; readyWaiters.forEach { $0.resume() }; readyWaiters = [] }
         case "error": addLog("ERROR " + (d["text"] as? String ?? ""))
+        case "direct":
+            if let j = jobs[job], let u = d["url"] as? String, let url = URL(string: u) {
+                directDownload(j, url: url, length: d["length"] as? Int ?? 0, durationMs: d["durationMs"] as? Double ?? 0)
+            }
         case "start": jobs[job]?.started(length: d["length"] as? Int ?? 0, durationMs: d["durationMs"] as? Double ?? 0)
         case "chunk":
             if let s = d["data"] as? String, let data = Data(base64Encoded: s) { jobs[job]?.append(data) }

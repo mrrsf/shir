@@ -251,7 +251,7 @@ async function prepare(ids) {
   if (prepared.size > 60) [...prepared.keys()].slice(0, prepared.size - 60).forEach(k => prepared.delete(k));
   return true;
 }
-async function fetchAudio(job, videoId) {
+async function fetchAudio(job, videoId, sabrOnly) {
   for (let i = 0; i < 60 && !minter; i++) await new Promise(r => setTimeout(r, 250));
   const tA = Date.now(); const pre = prepared.get(videoId); prepared.delete(videoId);
   // Mint the stream token while the player request is in flight.
@@ -261,6 +261,20 @@ async function fetchAudio(job, videoId) {
   const sd = info.streaming_data;
   const url = await yt.session.player.decipher(sd.server_abr_streaming_url);
   log('timing ' + videoId + ': player info ' + (Date.now() - tA) + 'ms' + (pre ? ' (prepared)' : ''));
+  // Fast path: a plain download link (no SABR, so no forced wait). Swift checks it and falls back to SABR if refused.
+  if (!sabrOnly) {
+    try {
+      const f = (sd.adaptive_formats || []).filter(x => (x.mime_type || '').startsWith('audio/mp4')).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+      if (f) {
+        let durl = await f.decipher(yt.session.player);
+        const pot = visitorPo ? await visitorPo.catch(() => null) : null;
+        if (pot) durl += '&pot=' + encodeURIComponent(pot);
+        post('direct', { job, videoId, url: durl, length: Number(f.content_length || 0), durationMs: Number(f.approx_duration_ms || 0) });
+        log('timing ' + videoId + ': direct link ' + (Date.now() - tA) + 'ms');
+        return;
+      }
+    } catch (e) { log('direct link failed: ' + errText(e)); }
+  }
   const ustreamer = info.player_config?.media_common_config?.media_ustreamer_request_config?.video_playback_ustreamer_config;
   const cold = createColdStartToken(videoId);
   const urlb64 = (t) => unb64(t.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((t.length + 3) % 4));
@@ -297,7 +311,7 @@ window.shir = {
   init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
   ready: () => !!yt,
   search, artist, album, upNext, prepare, lyrics,
-  fetchAudio: (job, id) => fetchAudio(job, id).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
+  fetchAudio: (job, id, sabrOnly) => fetchAudio(job, id, sabrOnly).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
   cancel
 };
 post('loaded', {});
