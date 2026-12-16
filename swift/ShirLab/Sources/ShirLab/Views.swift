@@ -529,7 +529,10 @@ struct RootView: View {
             let _ = updateWide(wide)
             HStack(spacing: 0) {
                 if wide && showPlayer && player.current != nil {
-                    PlayerView(onClose: { withAnimation { showPlayer = false } })
+                    Group {
+                        if th.style == .spotify { SpotifyPlayer(onClose: { withAnimation { showPlayer = false } }).clipShape(RoundedRectangle(cornerRadius: 28)) }
+                        else { PlayerView(onClose: { withAnimation { showPlayer = false } }) }
+                    }
                         .frame(width: max(340, min(440, g.size.width * 0.42)))
                         .background(th.container.opacity(0.5), in: RoundedRectangle(cornerRadius: 28))
                         .padding(10)
@@ -537,7 +540,7 @@ struct RootView: View {
                 }
                 main
             }
-            .sheet(isPresented: Binding(get: { showPlayer && !wide }, set: { showPlayer = $0 })) { PlayerView() }
+            .sheet(isPresented: Binding(get: { showPlayer && !wide }, set: { showPlayer = $0 })) { if th.style == .spotify { SpotifyPlayer() } else { PlayerView() } }
         }
         .background(th.surface.ignoresSafeArea())
         .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }
@@ -555,10 +558,13 @@ struct RootView: View {
                 stack(.settings) { SettingsView() }
             }
             .safeAreaInset(edge: .bottom) {
-                if player.current != nil && !(showPlayer && sideWide) { MiniPlayer { withAnimation { showPlayer = true } }.padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
+                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation { showPlayer = true } }.padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
             }
-            NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing)
+            Group { if th.style == .spotify { SpotifyNavBar(tab: $tab) } else { NavBar(tab: $tab) } }.ignoresSafeArea(.container, edges: .trailing)
         }
+    }
+    @ViewBuilder func miniBar(_ open: @escaping () -> Void) -> some View {
+        if th.style == .spotify { SpotifyMini(open: open) } else { MiniPlayer(open: open) }
     }
     @ViewBuilder func stack<V: View>(_ t: AppTab, @ViewBuilder _ v: () -> V) -> some View {
         NavigationStack { v().navigationDestination(for: Route.self, destination: destination) }
@@ -643,6 +649,9 @@ struct HomeView: View {
     @ObservedObject var lib = Library.shared
     @ObservedObject var th = Theme.shared
     var body: some View {
+        if th.style == .spotify { SpotifyHome() } else { classic }
+    }
+    var classic: some View {
         ZStack(alignment: .bottomTrailing) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {

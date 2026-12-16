@@ -198,8 +198,20 @@ final class Player: ObservableObject {
         }
     }
     /// Cached file if we have it; otherwise stream the download as it arrives.
-    private func makeItem(_ t: Track) async throws -> AVPlayerItem {
+    private var songIds: [String: String] = [:]
+    private func makeItem(_ t0: Track) async throws -> AVPlayerItem {
         let lib = Library.shared
+        var t = t0
+        // Music video → play the studio song version instead, if YouTube has one.
+        if t.videoType == "video", !lib.hasAudio(t.id) {
+            let sid: String?
+            if let c = songIds[t.id] { sid = c.isEmpty ? nil : c }
+            else {
+                sid = try? await Backend.shared.call("songVersion", [t.id, t.title, t.artists.first?.name ?? ""], as: String?.self)
+                songIds[t.id] = sid ?? ""
+            }
+            if let sid { Backend.shared.addLog("song version \(t.id) → \(sid)"); t.id = sid }
+        }
         if lib.hasAudio(t.id) {
             let url = lib.fileURL(t.id)
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
@@ -207,7 +219,7 @@ final class Player: ObservableObject {
         }
         var job = lib.job(for: t.id)
         do { try await job.waitStarted() } catch { job = lib.job(for: t.id); try await job.waitStarted() }   // one retry
-        if job.durationMs > 0, current?.id == t.id { duration = job.durationMs / 1000; durations[t.id] = duration }
+        if job.durationMs > 0, current?.id == t0.id { duration = job.durationMs / 1000; durations[t.id] = duration }
         if job.done { return AVPlayerItem(url: lib.fileURL(t.id)) }
         let loader = StreamLoader(job: job)
         streamLoader = loader

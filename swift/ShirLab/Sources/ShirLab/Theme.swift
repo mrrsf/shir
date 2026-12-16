@@ -13,6 +13,8 @@ final class Theme: ObservableObject {
     private var lastId: String?
     private let ctx = CIContext(options: [.workingColorSpace: NSNull()])
     private var lastRGB: (CGFloat, CGFloat, CGFloat)?
+    /// Deep colour from the current artwork (used by the Spotify-style player and mini player).
+    @Published var artColor = Color(red: 0.25, green: 0.22, blue: 0.2)
 
     enum Style: String, CaseIterable { case materialYou = "Material You", spotify = "Spotify", appleMusic = "Apple Music", youtubeMusic = "YouTube Music" }
     @Published var style: Style = Style(rawValue: UserDefaults.standard.string(forKey: "themeStyle") ?? "") ?? .materialYou
@@ -36,7 +38,7 @@ final class Theme: ObservableObject {
     }
 
     func update(for t: Track?) {
-        if style != .materialYou { applyFixed(); return }
+        if style != .materialYou { applyFixed() }
         guard let t, t.id != lastId, let url = artURL(t.art, 120) else { return }
         lastId = t.id
         Task {
@@ -58,9 +60,10 @@ final class Theme: ObservableObject {
     /// Tonal palette from one seed colour: keep its hue, set saturation/brightness per role.
     private func apply(_ rgb: (CGFloat, CGFloat, CGFloat)) {
         lastRGB = rgb
-        guard style == .materialYou else { return }
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         UIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        withAnimation(.easeInOut(duration: 0.6)) { artColor = Color(hue: h, saturation: min(0.7, max(0.15, s)), brightness: min(0.5, max(0.28, b * 0.8))) }
+        guard style == .materialYou else { return }
         let sat = s < 0.12 ? 0.10 : min(0.55, max(0.30, s))     // greys stay muted, colours get Material-like chroma
         withAnimation(.easeInOut(duration: 0.6)) {
             accent = Color(hue: h, saturation: sat * 0.75, brightness: 0.90)

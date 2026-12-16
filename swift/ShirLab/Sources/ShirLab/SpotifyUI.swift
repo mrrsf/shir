@@ -1,0 +1,403 @@
+import SwiftUI
+import ShirKosher
+
+// Spotify-style layouts, used when Settings → Theme is "Spotify".
+let spGreen = Color(red: 0.11, green: 0.73, blue: 0.33)
+let spBase = Color(red: 0.07, green: 0.07, blue: 0.07)       // #121212
+let spCard = Color(red: 0.16, green: 0.16, blue: 0.16)       // #282828
+let spGray = Color(red: 0.70, green: 0.70, blue: 0.70)       // #B3B3B3
+
+// MARK: Home
+
+struct SpotifyHome: View {
+    @ObservedObject var k = Kosher.shared
+    @ObservedObject var lib = Library.shared
+    @LabState private var chip = 0
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                // Profile dot + filter chips
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        Text("S").font(.headline.weight(.bold)).foregroundStyle(.black)
+                            .frame(width: 34, height: 34).background(spGreen, in: Circle())
+                        spChip("All", 0); spChip("Music", 1)
+                        ForEach(Array(KosherHomeFeed.themes.enumerated()), id: \.offset) { _, t in
+                            NavigationLink(value: Route.theme(t.title, t.query)) {
+                                Text(t.title).font(.subheadline).padding(.horizontal, 14).padding(.vertical, 8)
+                                    .background(spCard, in: Capsule()).foregroundStyle(.white)
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(.horizontal, 16)
+                }
+                if k.pendingHome != nil {
+                    Button { withAnimation { k.applyPending() } } label: { Label("New picks ready", systemImage: "sparkles").font(.subheadline.weight(.bold)) }
+                        .buttonStyle(.borderedProminent).tint(spGreen).foregroundStyle(.black).frame(maxWidth: .infinity)
+                }
+                if let h = k.home {
+                    // 2-column grid of recent / speed dial items
+                    let tiles = Array(h.speedDial.filter(k.okItem).prefix(8))
+                    if !tiles.isEmpty {
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                            ForEach(tiles, id: \.id) { SpotifyTile(item: $0) }
+                        }.padding(.horizontal, 16)
+                    }
+                    let picks = h.quickPicks.filter(k.okSong).map(Kosher.track)
+                    if let first = picks.first { SpotifyFeature(t: first, list: picks) }
+                    if !h.latestReleases.isEmpty { SpShelf(title: "New releases for you") { ForEach(h.latestReleases.filter(k.okAlbum).map(Kosher.album)) { SpAlbumCard(a: $0) } } }
+                    if !lib.recent.isEmpty {
+                        let list = Array(lib.recent.prefix(15))
+                        SpShelf(title: "Jump back in") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: list, i: i) } }
+                    }
+                    if picks.count > 1 { SpShelf(title: "Made for you") { ForEach(Array(picks.prefix(15).enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: picks, i: i) } } }
+                    if !h.topSongs.isEmpty {
+                        let list = h.topSongs.filter(k.okSong).map(Kosher.track)
+                        SpShelf(title: "Top songs") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: list, i: i) } }
+                    }
+                    if !h.featuredAlbums.isEmpty { SpShelf(title: "Popular albums") { ForEach(h.featuredAlbums.filter(k.okAlbum).map(Kosher.album)) { SpAlbumCard(a: $0) } } }
+                    ForEach(Array(h.mixes.enumerated()), id: \.offset) { _, m in
+                        let list = m.songs.filter(k.okSong).map(Kosher.track)
+                        SpShelf(title: m.title) { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: list, i: i) } }
+                    }
+                    ForEach(Array(h.sections.enumerated()), id: \.offset) { _, s in
+                        let songs = s.items.filter(k.okItem).compactMap { if case let .song(x) = $0 { return Kosher.track(x) } else { return nil } }
+                        SpShelf(title: s.title) {
+                            ForEach(s.items.filter(k.okItem), id: \.id) { item in
+                                switch item {
+                                case let .artist(a): SpArtistCard(a: ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? ""))
+                                case let .album(a): SpAlbumCard(a: Kosher.album(a))
+                                case let .song(x): SpSongCard(t: Kosher.track(x), list: songs, i: songs.firstIndex { $0.id == x.id } ?? 0)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    VStack(spacing: 12) { ProgressView(); Text("Building your kosher home page…").foregroundStyle(spGray) }
+                        .frame(maxWidth: .infinity).padding(.top, 60)
+                }
+            }.padding(.vertical, 8).padding(.bottom, 100)
+        }
+        .refreshable { await k.refreshNow() }
+        .background(spBase)
+        .toolbar(.hidden, for: .navigationBar)
+        .onAppear { if k.home == nil { k.loadHome() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) } }
+    }
+    func spChip(_ t: String, _ i: Int) -> some View {
+        Button { chip = i } label: {
+            Text(t).font(.subheadline).padding(.horizontal, 14).padding(.vertical, 8)
+                .background(chip == i ? spGreen : spCard, in: Capsule())
+                .foregroundStyle(chip == i ? .black : .white)
+        }.buttonStyle(.plain)
+    }
+}
+
+struct SpotifyTile: View {
+    let item: KosherFeedItem
+    var body: some View {
+        let (title, art): (String, String) = {
+            switch item {
+            case let .song(s): let t = Kosher.track(s); return (t.title, t.thumb)
+            case let .album(a): let x = Kosher.album(a); return (x.title, x.thumb)
+            case let .artist(a): return (a.title, a.thumbnail ?? "")
+            }
+        }()
+        let label = HStack(spacing: 8) {
+            Artwork(url: art, size: 56).clipShape(RoundedRectangle(cornerRadius: 4))
+            Text(title).font(.subheadline.weight(.bold)).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+        }
+        .frame(height: 56).background(spCard, in: RoundedRectangle(cornerRadius: 4)).clipShape(RoundedRectangle(cornerRadius: 4))
+        switch item {
+        case let .song(s): Button { Player.shared.play(Kosher.track(s)) } label: { label }.buttonStyle(.plain)
+        case let .album(a): NavigationLink(value: Route.album(a.id)) { label }.buttonStyle(.plain)
+        case let .artist(a): NavigationLink(value: Route.artist(a.id, a.title)) { label }.buttonStyle(.plain)
+        }
+    }
+}
+
+/// "New release from …"-style feature card.
+struct SpotifyFeature: View {
+    let t: Track; let list: [Track]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Picked for you").font(.subheadline).foregroundStyle(spGray).padding(.horizontal, 16)
+            Text(t.artistLine).font(.title2.bold()).foregroundStyle(.white).lineLimit(1).padding(.horizontal, 16)
+            Button { Player.shared.play(list, at: 0) } label: {
+                HStack(alignment: .top, spacing: 0) {
+                    Artwork(url: t.thumb, size: 150)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Song").font(.subheadline).foregroundStyle(spGray)
+                        Text(t.title).font(.headline).foregroundStyle(.white).lineLimit(2)
+                        Text(t.artistLine).font(.subheadline).foregroundStyle(spGray).lineLimit(1)
+                        Spacer()
+                        HStack {
+                            Image(systemName: "plus.circle").font(.title2).foregroundStyle(spGray)
+                            Spacer()
+                            Image(systemName: "play.fill").font(.title3).foregroundStyle(.black)
+                                .frame(width: 44, height: 44).background(.white, in: Circle())
+                        }
+                    }.padding(14)
+                }
+                .frame(height: 150)
+                .background(spCard, in: RoundedRectangle(cornerRadius: 8)).clipShape(RoundedRectangle(cornerRadius: 8))
+            }.buttonStyle(.plain).padding(.horizontal, 16)
+        }
+    }
+}
+
+struct SpShelf<Content: View>: View {
+    let title: String; @ViewBuilder let content: Content
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.title2.bold()).foregroundStyle(.white).padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) { LazyHStack(alignment: .top, spacing: 14) { content }.padding(.horizontal, 16) }
+        }
+    }
+}
+struct SpSongCard: View {
+    let t: Track; let list: [Track]; let i: Int
+    var body: some View {
+        Button { Player.shared.play(list, at: i) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Artwork(url: t.thumb, size: 150)
+                Text(t.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                Text(t.artistLine).font(.caption).foregroundStyle(spGray).lineLimit(2)
+            }.frame(width: 150, alignment: .leading)
+        }.buttonStyle(.plain)
+    }
+}
+struct SpAlbumCard: View {
+    let a: AlbumItem
+    var body: some View {
+        NavigationLink(value: Route.album(a.id)) {
+            VStack(alignment: .leading, spacing: 6) {
+                Artwork(url: a.thumb, size: 150)
+                Text(a.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                Text(a.artists.map(\.name).joined(separator: ", ")).font(.caption).foregroundStyle(spGray).lineLimit(2)
+            }.frame(width: 150, alignment: .leading)
+        }.buttonStyle(.plain)
+    }
+}
+struct SpArtistCard: View {
+    let a: ArtistItem
+    var body: some View {
+        NavigationLink(value: Route.artist(a.id, a.name)) {
+            VStack(spacing: 8) {
+                Artwork(url: a.thumb, size: 150, round: true)
+                Text(a.name).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                Text("Artist").font(.caption).foregroundStyle(spGray)
+            }.frame(width: 150)
+        }.buttonStyle(.plain)
+    }
+}
+
+// MARK: Bottom bar + mini player
+
+struct SpotifyNavBar: View {
+    @Binding var tab: AppTab
+    var body: some View {
+        HStack {
+            ForEach(AppTab.allCases, id: \.rawValue) { t in
+                Button { tab = t } label: {
+                    VStack(spacing: 4) {
+                        Image(systemName: icon(t, tab == t)).font(.system(size: 22, weight: tab == t ? .bold : .regular))
+                        Text(label(t)).font(.system(size: 10, weight: .medium))
+                    }
+                    .foregroundStyle(tab == t ? Color.white : spGray)
+                    .frame(maxWidth: .infinity)
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(.top, 8).padding(.bottom, 2)
+        .background(LinearGradient(colors: [.black.opacity(0), .black.opacity(0.92), .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .bottom))
+    }
+    func icon(_ t: AppTab, _ on: Bool) -> String {
+        switch t {
+        case .home: return on ? "house.fill" : "house"
+        case .search: return "magnifyingglass"
+        case .library: return "books.vertical" + (on ? ".fill" : "")
+        case .settings: return on ? "gearshape.fill" : "gearshape"
+        }
+    }
+    func label(_ t: AppTab) -> String { t == .library ? "Your Library" : t.title }
+}
+
+struct SpotifyMini: View {
+    @ObservedObject var p = Player.shared
+    @ObservedObject var lib = Library.shared
+    @ObservedObject var th = Theme.shared
+    let open: () -> Void
+    var body: some View {
+        if let t = p.current {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    Artwork(url: t.art, size: 40).clipShape(RoundedRectangle(cornerRadius: 4))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(t.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                        Text(p.loading ? "Loading…" : (p.error ?? t.artistLine)).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Button { lib.toggleLike(t) } label: {
+                        Image(systemName: lib.isLiked(t) ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 24))
+                            .foregroundStyle(lib.isLiked(t) ? spGreen : .white)
+                    }.buttonStyle(.plain)
+                    Button { p.toggle() } label: {
+                        Image(systemName: p.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 24)).foregroundStyle(.white).frame(width: 40, height: 40)
+                    }.buttonStyle(.plain)
+                }
+                .padding(.horizontal, 8).padding(.vertical, 8)
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.25))
+                        Capsule().fill(.white).frame(width: g.size.width * CGFloat(p.duration > 0 ? min(1, p.time / p.duration) : 0))
+                    }
+                }.frame(height: 2).padding(.horizontal, 8).padding(.bottom, 2)
+            }
+            .background(th.artColor.opacity(0.95), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 8)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: open)
+        }
+    }
+}
+
+// MARK: Now playing
+
+struct SpotifyPlayer: View {
+    var onClose: (() -> Void)? = nil
+    @ObservedObject var p = Player.shared
+    @ObservedObject var lib = Library.shared
+    @ObservedObject var th = Theme.shared
+    @Environment(\.dismiss) private var dismiss
+    @LabState private var showQueue = false
+    @LabState private var showLyrics = false
+    @LabState private var dragging: Double?
+    func fmt(_ s: Double) -> String { let s = Int(max(0, s)); return String(format: "%d:%02d", s / 60, s % 60) }
+    var body: some View {
+        GeometryReader { g in
+            let w = g.size.width
+            let art = min(w - 48, g.size.height * 0.45)
+            VStack(spacing: 0) {
+                HStack {
+                    Button { if let onClose { onClose() } else { dismiss() } } label: { Image(systemName: "chevron.down").font(.system(size: 20, weight: .semibold)) }
+                    Spacer()
+                    VStack(spacing: 1) {
+                        Text("PLAYING FROM ARTIST").font(.system(size: 10, weight: .semibold)).tracking(1).foregroundStyle(.white.opacity(0.8))
+                        Text(p.current?.artists.first?.name ?? "").font(.subheadline.weight(.bold)).lineLimit(1)
+                    }
+                    Spacer()
+                    Menu {
+                        if let t = p.current {
+                            Button { lib.isDownloaded(t) ? lib.removeDownload(t) : lib.download(t) } label: { Label(lib.isDownloaded(t) ? "Remove download" : "Download", systemImage: "arrow.down.circle") }
+                            Button { p.radio.toggle() } label: { Label(p.radio ? "Autoplay on" : "Autoplay off", systemImage: "dot.radiowaves.left.and.right") }
+                        }
+                    } label: { Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).frame(width: 30, height: 30) }
+                }
+                .foregroundStyle(.white).padding(.top, 14).padding(.bottom, 10)
+
+                if showLyrics {
+                    LyricsView { showLyrics = false }
+                } else if showQueue {
+                    queue
+                } else if let t = p.current {
+                    Spacer(minLength: 0)
+                    Artwork(url: t.art, size: art).clipShape(RoundedRectangle(cornerRadius: 8)).shadow(color: .black.opacity(0.4), radius: 20, y: 8)
+                    Spacer(minLength: 0)
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t.title).font(.title2.bold()).lineLimit(1)
+                            Text(t.artistLine).font(.body).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                        }
+                        Spacer()
+                        Button { lib.toggleLike(t) } label: {
+                            Image(systemName: lib.isLiked(t) ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 28))
+                                .foregroundStyle(lib.isLiked(t) ? spGreen : .white)
+                        }.buttonStyle(.plain)
+                    }.foregroundStyle(.white).padding(.top, 22)
+                    // Thin seek bar with a dot
+                    VStack(spacing: 4) {
+                        GeometryReader { sg in
+                            let total = max(1, p.duration), cur = dragging ?? p.time
+                            let x = sg.size.width * CGFloat(min(1, cur / total))
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(.white.opacity(0.3)).frame(height: 4)
+                                Capsule().fill(.white).frame(width: x, height: 4)
+                                Circle().fill(.white).frame(width: 12, height: 12).offset(x: x - 6)
+                            }
+                            .frame(maxHeight: .infinity)
+                            .contentShape(Rectangle())
+                            .gesture(DragGesture(minimumDistance: 0)
+                                .onChanged { v in dragging = Double(max(0, min(1, v.location.x / sg.size.width))) * total }
+                                .onEnded { _ in if let d = dragging { p.seek(d) }; dragging = nil })
+                        }.frame(height: 20)
+                        HStack { Text(fmt(dragging ?? p.time)); Spacer(); Text("-" + fmt(max(0, p.duration - (dragging ?? p.time)))) }
+                            .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
+                    }.padding(.top, 14)
+                    HStack {
+                        Button { p.shuffle.toggle() } label: { Image(systemName: "shuffle").font(.system(size: 22)).foregroundStyle(p.shuffle ? spGreen : .white) }
+                        Spacer()
+                        Button { p.previous() } label: { Image(systemName: "backward.end.fill").font(.system(size: 30)) }
+                        Spacer()
+                        Button { p.toggle() } label: {
+                            ZStack {
+                                Circle().fill(.white).frame(width: 66, height: 66)
+                                if p.loading { ProgressView().tint(.black) } else {
+                                    Image(systemName: p.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 28)).foregroundStyle(.black)
+                                }
+                            }
+                        }
+                        Spacer()
+                        Button { p.next() } label: { Image(systemName: "forward.end.fill").font(.system(size: 30)) }
+                        Spacer()
+                        Button { p.repeatOne.toggle() } label: { Image(systemName: p.repeatOne ? "repeat.1" : "repeat").font(.system(size: 22)).foregroundStyle(p.repeatOne ? spGreen : .white) }
+                    }.buttonStyle(.plain).foregroundStyle(.white).padding(.top, 10)
+                    HStack(spacing: 24) {
+                        Image(systemName: "hifispeaker").font(.system(size: 18)).foregroundStyle(spGreen)
+                        Spacer()
+                        ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
+                        Button { withAnimation { showQueue = true } } label: { Image(systemName: "list.bullet").font(.system(size: 18)) }.buttonStyle(.plain)
+                    }.foregroundStyle(.white).padding(.top, 18)
+                    // Lyrics card
+                    Button { withAnimation { showLyrics = true } } label: {
+                        HStack {
+                            Text("Lyrics").font(.headline.bold())
+                            Spacer()
+                            Image(systemName: "arrow.up.left.and.arrow.down.right").font(.subheadline)
+                        }
+                        .foregroundStyle(.white).padding(16)
+                        .background(th.artColor.opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
+                    }.buttonStyle(.plain).padding(.top, 18).padding(.bottom, 10)
+                }
+            }
+            .padding(.horizontal, w < 430 ? 16 : 24)
+            .frame(maxWidth: 640).frame(maxWidth: .infinity)
+        }
+        .background(LinearGradient(colors: [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+    var queue: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Queue").font(.title3.bold())
+                Spacer()
+                Button("Done") { withAnimation { showQueue = false } }.font(.subheadline.weight(.bold)).foregroundStyle(.white)
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 10) {
+                    ForEach(Array(p.queue.enumerated()), id: \.offset) { i, t in
+                        Button { p.jump(to: i) } label: {
+                            HStack(spacing: 12) {
+                                Artwork(url: t.thumb, size: 48).clipShape(RoundedRectangle(cornerRadius: 4))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(t.title).font(.subheadline.weight(.semibold)).foregroundStyle(i == p.index ? spGreen : .white).lineLimit(1)
+                                    Text(t.artistLine).font(.caption).foregroundStyle(spGray).lineLimit(1)
+                                }
+                                Spacer()
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }.foregroundStyle(.white)
+    }
+}

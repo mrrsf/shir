@@ -241,17 +241,42 @@ const prepared = new Map();
 // Same as the original app (InnerTubeX VISIONOS_0_1): with the watch page's visitor ID this client returns
 // a plain, complete audio link that needs no token and has no forced wait.
 const VISION_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15';
+const VISION_CLIENTS = [
+  { host: 'music.youtube.com', ver: '0.1', ua: VISION_UA, client: { clientName: 'VISIONOS', clientVersion: '0.1', deviceMake: 'Apple', deviceModel: 'RealityDevice14,1', osName: 'VISION_OS', osVersion: '1.3', platform: 'MOBILE' } },
+  { host: 'music.youtube.com', ver: '1.02', ua: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15', client: { clientName: 'VISIONOS', clientVersion: '1.02', deviceMake: 'Apple', deviceModel: 'RealityDevice17,1', osName: 'visionOS', osVersion: '26.5.23O471' } },
+  { host: 'www.youtube.com', ver: '0.1', ua: VISION_UA, client: { clientName: 'VISIONOS', clientVersion: '0.1', deviceMake: 'Apple', deviceModel: 'RealityDevice14,1', osName: 'VISION_OS', osVersion: '1.3', platform: 'MOBILE' } },
+];
+let visionPref = 0;
 async function visionLink(videoId) {
   if (!pageVisitor) return null;
+  let vis = pageVisitor; try { vis = decodeURIComponent(pageVisitor); } catch {}
+  for (let n = 0; n < VISION_CLIENTS.length; n++) {
+    const i = (visionPref + n) % VISION_CLIENTS.length, c = VISION_CLIENTS[i];
+    try {
+      const body = { videoId, context: { client: { ...c.client, hl: 'en', gl: 'US', visitorData: vis } }, contentCheckOk: true, racyCheckOk: true };
+      const r = await netFetch(`https://${c.host}/youtubei/v1/player?prettyPrint=false`, { method: 'POST', body: JSON.stringify(body),
+        headers: { 'Content-Type': 'application/json', 'User-Agent': c.ua, 'X-YouTube-Client-Name': '101', 'X-YouTube-Client-Version': c.ver, 'X-Goog-Visitor-Id': vis } });
+      const txt = await r.text(); let j = {}; try { j = JSON.parse(txt); } catch {}
+      if (j.playabilityStatus?.status !== 'OK') { log('vision ' + i + ' ' + videoId + ': ' + (j.playabilityStatus?.status || r.status) + ' ' + (j.playabilityStatus?.reason || j.error?.message || '').slice(0, 80)); continue; }
+      const f = (j.streamingData?.adaptiveFormats || []).filter(x => (x.mimeType || '').startsWith('audio/mp4') && x.url).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+      if (!f) continue;
+      visionPref = i;
+      return { url: f.url, length: Number(f.contentLength || 0), durationMs: Number(f.approxDurationMs || 0) };
+    } catch (e) { log('vision failed: ' + errText(e)); }
+  }
+  return null;
+}
+// A music video tapped by the user: find the studio "song" version of the same track (like YouTube Music's audio toggle).
+const normT = (t) => cleanT(t).toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
+async function songVersion(videoId, title, artist) {
   try {
-    const body = { videoId, context: { client: { clientName: 'VISIONOS', clientVersion: '0.1', deviceMake: 'Apple', deviceModel: 'RealityDevice14,1', osName: 'VISION_OS', osVersion: '1.3', platform: 'MOBILE', hl: 'en', gl: 'US', visitorData: pageVisitor } }, contentCheckOk: true, racyCheckOk: true };
-    const r = await netFetch('https://music.youtube.com/youtubei/v1/player?prettyPrint=false', { method: 'POST', body: JSON.stringify(body),
-      headers: { 'Content-Type': 'application/json', 'User-Agent': VISION_UA, 'X-YouTube-Client-Name': '101', 'X-YouTube-Client-Version': '0.1', 'X-Goog-Visitor-Id': pageVisitor, Origin: 'https://music.youtube.com', Referer: 'https://music.youtube.com/' } });
-    const j = await r.json();
-    if (j.playabilityStatus?.status !== 'OK') { log('vision ' + videoId + ': ' + (j.playabilityStatus?.status || r.status) + ' ' + (j.playabilityStatus?.reason || '')); return null; }
-    const f = (j.streamingData?.adaptiveFormats || []).filter(x => (x.mimeType || '').startsWith('audio/mp4') && x.url).sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
-    return f ? { url: f.url, length: Number(f.contentLength || 0), durationMs: Number(f.approxDurationMs || 0) } : null;
-  } catch (e) { log('vision failed: ' + errText(e)); return null; }
+    const r = await yt.music.search(cleanT(title) + ' ' + artist, { type: 'song' });
+    const o = bag(); collect(r.contents || r, o);
+    const want = normT(title), a = (artist || '').toLowerCase();
+    const hit = o.songs.find(s => s.id !== videoId && s.videoType === 'song' && (s.artists || []).some(x => (x.name || '').toLowerCase() === a) &&
+      (normT(s.title) === want || normT(s.title).includes(want) || want.includes(normT(s.title))));
+    return hit ? hit.id : null;
+  } catch { return null; }
 }
 async function previewLink(videoId) {
   try {
@@ -322,7 +347,7 @@ const errText2 = errText;
 window.shir = {
   init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
   ready: () => !!yt,
-  search, artist, album, upNext, prepare, lyrics,
+  search, artist, album, upNext, prepare, lyrics, songVersion,
   fetchAudio: (job, id, sabrOnly) => fetchAudio(job, id, sabrOnly).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
   cancel
 };
