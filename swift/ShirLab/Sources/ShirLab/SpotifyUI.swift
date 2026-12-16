@@ -200,7 +200,6 @@ struct SpSongCard: View {
                 Artwork(url: t.thumb, size: 150)
                 Text(t.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
                 Text(t.artistLine).font(.caption).foregroundStyle(spGray).lineLimit(2)
-                    .onTapGesture { Nav.shared.openArtist(of: t) }
             }.frame(width: 150, alignment: .leading)
         }.buttonStyle(.plain)
     }
@@ -524,6 +523,7 @@ struct SpotifyRail: View {
                 Circle().fill(.white.opacity(held ? 0.24 : 0.17))
                     .frame(width: itemH - 6, height: itemH - 6).padding(3)
                     .overlay(Circle().stroke(.white.opacity(held ? 0.35 : 0), lineWidth: 1).padding(3))
+                    .scaleEffect(held ? 1.18 : 1)
                     .offset(y: held ? min(max(0, fingerY - itemH / 2), itemH * CGFloat(items.count - 1)) : itemH * CGFloat(sel))
                 VStack(spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.offset) { i, it in
@@ -547,10 +547,10 @@ struct SpotifyRail: View {
                         downAt = Date()
                         hold = Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 280_000_000)
-                            if !Task.isCancelled { withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { held = true } }
+                            if !Task.isCancelled { withAnimation(.spring(response: 0.42, dampingFraction: 0.55)) { held = true } }
                         }
                     }
-                    if !held && abs(v.translation.height) > 10 { hold?.cancel(); withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { held = true } }
+                    if !held && abs(v.translation.height) > 10 { hold?.cancel(); withAnimation(.spring(response: 0.42, dampingFraction: 0.55)) { held = true } }
                     // keep the finger position in the expanded scale once grown
                     fingerY = held ? y * (62.0 / 50.0) : y
                 }
@@ -558,10 +558,11 @@ struct SpotifyRail: View {
                     hold?.cancel(); hold = nil
                     let t: AppTab
                     if held { t = items[index(fingerY, itemH)].0 } else { t = items[index(v.location.y - 3, itemH)].0 }   // a tap: straight to it
-                    withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { tab = t; held = false }
+                    withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { tab = t; held = false }
                 })
             .modifier(Glass(shape: Capsule()))
-            .animation(.interactiveSpring(response: 0.2, dampingFraction: 0.88), value: fingerY)
+            .scaleEffect(held ? 1.06 : 1, anchor: .trailing)
+            .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.62), value: fingerY)
             Button { withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { tab = .settings } } label: {
                 Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 19)).foregroundStyle(.white)
                     .frame(width: 52, height: 52)

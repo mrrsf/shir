@@ -13,6 +13,8 @@ enum Route: Hashable { case artist(String, String), album(String), playlist(Stri
     func open(_ r: Route) { paths[tab, default: []].append(r) }
     func openArtist(of t: Track) {
         guard let a = t.artists.first(where: { !$0.id.isEmpty }) else { return }
+        // Already on that artist's page: don't stack a second copy of it
+        if case let .artist(id, _)? = paths[tab]?.last, id == a.id { NotificationCenter.default.post(name: .init("shirClosePlayer"), object: nil); return }
         NotificationCenter.default.post(name: .init("shirClosePlayer"), object: nil)
         open(.artist(a.id, a.name))
     }
@@ -36,6 +38,9 @@ struct TrackMenu: View {
         Button { Player.shared.playNext(t) } label: { Label("Play next", systemImage: "text.insert") }
         Button { Player.shared.addToQueue(t) } label: { Label("Add to queue", systemImage: "text.append") }
         Button { lib.toggleLike(t) } label: { Label(lib.isLiked(t) ? "Unlike" : "Like", systemImage: lib.isLiked(t) ? "heart.slash" : "heart") }
+        if t.artists.contains(where: { !$0.id.isEmpty }) {
+            Button { Nav.shared.openArtist(of: t) } label: { Label("Go to artist", systemImage: "person.circle") }
+        }
         Button { lib.isDownloaded(t) ? lib.removeDownload(t) : lib.download(t) } label: {
             Label(lib.isDownloaded(t) ? "Remove download" : "Download", systemImage: lib.isDownloaded(t) ? "trash" : "arrow.down.circle") }
         Menu("Add to playlist") {
@@ -57,7 +62,6 @@ struct TrackRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.title).lineLimit(1).foregroundStyle(now.id == t.id ? Theme.shared.accent : .primary)
                     Text(t.artistLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        .onTapGesture { Nav.shared.openArtist(of: t) }
                 }
                 Spacer()
                 if lib.isDownloaded(t) { Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(.secondary) }
