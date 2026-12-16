@@ -175,18 +175,21 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
                 addLog(String(format: "timing \(job.videoId): direct first bytes %.2fs", Date().timeIntervalSince(t0)))
                 job.started(length: length, durationMs: durationMs)
                 job.append(hd)
-                var off = hd.count, step = 1_048_576
-                while off < length {
-                    let end = min(length, off + step) - 1
-                    var tries = 0
-                    while true {
-                        let (st, d) = try await rangeGet(url, off, end)
-                        if (st == 206 || st == 200) && !d.isEmpty { job.append(d); off += d.count; break }
-                        tries += 1
-                        if tries >= 3 { throw NSError(domain: "Shir", code: 4, userInfo: [NSLocalizedDescriptionKey: "direct \(st) at \(off)"]) }
-                    }
-                    step = 2_097_152
+                // Rest of the song in one continuous request, handed to the player as it arrives.
+                var off = hd.count
+                var r = URLRequest(url: url)
+                r.setValue("bytes=\(off)-\(length - 1)", forHTTPHeaderField: "Range")
+                r.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
+                let (bytes, resp) = try await URLSession.shared.bytes(for: r)
+                let st = (resp as? HTTPURLResponse)?.statusCode ?? 0
+                guard st == 206 || st == 200 else { throw NSError(domain: "Shir", code: 4, userInfo: [NSLocalizedDescriptionKey: "direct \(st) at \(off)"]) }
+                var buf = Data(); buf.reserveCapacity(131_072)
+                for try await b in bytes {
+                    buf.append(b)
+                    if buf.count >= 131_072 { job.append(buf); off += buf.count; buf.removeAll(keepingCapacity: true) }
                 }
+                if !buf.isEmpty { job.append(buf); off += buf.count }
+                guard off >= length else { throw NSError(domain: "Shir", code: 4, userInfo: [NSLocalizedDescriptionKey: "direct cut at \(off)"]) }
                 jobs.removeValue(forKey: job.id)?.complete()
             } catch {
                 if job.written == 0 {
