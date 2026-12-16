@@ -264,8 +264,12 @@ async function fetchAudio(job, videoId) {
   const ustreamer = info.player_config?.media_common_config?.media_ustreamer_request_config?.video_playback_ustreamer_config;
   const cold = createColdStartToken(videoId);
   const urlb64 = (t) => unb64(t.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((t.length + 3) % 4));
-  let token, tokenLogged = 0;
+  // Have the token ready for the very first request; without it YouTube answers "attestation pending" and makes us wait ~5 s.
+  let token = await tokenP, tokenLogged = 0;
+  log('timing ' + videoId + ': token ready ' + (Date.now() - tA) + 'ms');
+  const u8b64 = (u) => { let b = ''; for (let i = 0; i < u.length; i++) b += String.fromCharCode(u[i]); return btoa(b); };
   const stream = new SabrStream({
+    poToken: token ? u8b64(token) : undefined,
     videoId, formats: sd.adaptive_formats.map(buildSabrFormat), serverAbrStreamingUrl: url, videoPlaybackUstreamerConfig: ustreamer,
     clientInfo: { clientName: parseInt(Constants.CLIENT_NAME_IDS[yt.session.context.client.clientName]), clientVersion: yt.session.context.client.clientVersion },
     fetchFunction: netFetch,

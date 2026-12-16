@@ -374,6 +374,7 @@ struct SettingsView: View {
             }
         }
         .scrollContentBackground(.hidden).background(Theme.shared.surface)
+        .contentMargins(.bottom, 110, for: .scrollContent)
         .navigationTitle("Settings")
     }
 }
@@ -399,6 +400,8 @@ struct PlayerView: View {
     var body: some View {
         GeometryReader { g in
             let art = min(g.size.width - 48, g.size.height * 0.42)
+            let c = g.size.width < 430          // narrow side panel on the open phone
+            let big: CGFloat = c ? 56 : 72, small: CGFloat = c ? 40 : 48
             VStack(spacing: 20) {
                 if let onClose {
                     HStack { TonalButton(icon: "chevron.down", size: 40) { onClose() }; Spacer() }.padding(.top, 8)
@@ -420,10 +423,10 @@ struct PlayerView: View {
                         Spacer()
                         ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) {
                             Image(systemName: "square.and.arrow.up").font(.system(size: 20, weight: .semibold))
-                                .frame(width: 52, height: 52).background(th.container, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .frame(width: c ? 44 : 52, height: c ? 44 : 52).background(th.container, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                                 .foregroundStyle(th.accent)
                         }
-                        TonalButton(icon: lib.isLiked(t) ? "heart.fill" : "heart", size: 52) { lib.toggleLike(t) }
+                        TonalButton(icon: lib.isLiked(t) ? "heart.fill" : "heart", size: c ? 44 : 52) { lib.toggleLike(t) }
                     }
                     if let e = p.error { Text(e).font(.caption).foregroundStyle(.red) }
                     VStack(spacing: 6) {
@@ -431,8 +434,8 @@ struct PlayerView: View {
                         HStack { Text(fmt(p.time)); Spacer(); Text(fmt(p.duration)) }
                             .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                     }
-                    HStack(spacing: 14) {
-                        TonalButton(icon: "backward.end.fill", size: 72) { p.previous() }
+                    HStack(spacing: c ? 8 : 14) {
+                        TonalButton(icon: "backward.end.fill", size: big) { p.previous() }
                         Button { p.toggle() } label: {
                             HStack(spacing: 10) {
                                 if p.loading { ProgressView().tint(th.onAccent) } else {
@@ -441,27 +444,27 @@ struct PlayerView: View {
                                 Text(p.loading ? "Loading" : (p.isPlaying ? "Pause" : "Play"))
                             }
                             .font(.title2.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 72)
+                            .frame(maxWidth: .infinity, minHeight: big)
                             .background(th.accent, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
                             .foregroundStyle(th.onAccent)
                         }.buttonStyle(.plain)
-                        TonalButton(icon: "forward.end.fill", size: 72) { p.next() }
+                        TonalButton(icon: "forward.end.fill", size: big) { p.next() }
                     }
-                    HStack(spacing: 8) {
-                        TonalButton(icon: "quote.bubble", size: 48) { withAnimation { showLyrics = true } }
-                        TonalButton(icon: "list.bullet", size: 48) { withAnimation { showQueue = true } }
-                        TonalButton(icon: "shuffle", size: 48, active: p.shuffle) { p.shuffle.toggle() }
-                        TonalButton(icon: "repeat.1", size: 48, active: p.repeatOne) { p.repeatOne.toggle() }
-                        TonalButton(icon: "dot.radiowaves.left.and.right", size: 48, active: p.radio) { p.radio.toggle() }
+                    HStack(spacing: c ? 4 : 8) {
+                        TonalButton(icon: "quote.bubble", size: small) { withAnimation { showLyrics = true } }
+                        TonalButton(icon: "list.bullet", size: small) { withAnimation { showQueue = true } }
+                        TonalButton(icon: "shuffle", size: small, active: p.shuffle) { p.shuffle.toggle() }
+                        TonalButton(icon: "repeat.1", size: small, active: p.repeatOne) { p.repeatOne.toggle() }
+                        TonalButton(icon: "dot.radiowaves.left.and.right", size: small, active: p.radio) { p.radio.toggle() }
                         Spacer()
-                        TonalButton(icon: lib.isDownloaded(t) ? "arrow.down.circle.fill" : "arrow.down.circle", size: 48, active: lib.isDownloaded(t)) {
+                        TonalButton(icon: lib.isDownloaded(t) ? "arrow.down.circle.fill" : "arrow.down.circle", size: small, active: lib.isDownloaded(t)) {
                             lib.isDownloaded(t) ? lib.removeDownload(t) : lib.download(t)
                         }
                     }
                     Spacer(minLength: 0)
                 }
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, c ? 16 : 24)
             .frame(maxWidth: 640)
             .frame(maxWidth: .infinity)
         }
@@ -512,13 +515,16 @@ struct RootView: View {
     @LabState private var tab = AppTab.home
     @LabState private var showPlayer = false
     @ObservedObject var prefs = Prefs.shared
+    @LabState private var sideWide = false
+    func updateWide(_ w: Bool) { if sideWide != w { DispatchQueue.main.async { sideWide = w } } }
     var body: some View {
         GeometryReader { g in
             let wide = g.size.width >= 700
+            let _ = updateWide(wide)
             HStack(spacing: 0) {
                 if wide && showPlayer && player.current != nil {
                     PlayerView(onClose: { withAnimation { showPlayer = false } })
-                        .frame(width: min(440, g.size.width * 0.4))
+                        .frame(width: max(340, min(440, g.size.width * 0.42)))
                         .background(th.container.opacity(0.5), in: RoundedRectangle(cornerRadius: 28))
                         .padding(10)
                         .transition(.move(edge: .leading))
@@ -543,7 +549,7 @@ struct RootView: View {
                 stack(.settings) { SettingsView() }
             }
             .safeAreaInset(edge: .bottom) {
-                if player.current != nil { MiniPlayer { withAnimation { showPlayer = true } }.padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
+                if player.current != nil && !(showPlayer && sideWide) { MiniPlayer { withAnimation { showPlayer = true } }.padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
             }
             NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing)
         }
