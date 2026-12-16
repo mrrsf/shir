@@ -63,7 +63,9 @@ jobs:
           org.gradle.jvmargs=-Xmx3g -XX:MaxMetaspaceSize=1g -XX:+UseG1GC -XX:G1PeriodicGCInterval=15000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -Dfile.encoding=UTF-8
           org.gradle.workers.max=2
           kotlin.native.disableCompilerDaemon=true
-          kotlin.native.jvmArgs=-Xmx5g -XX:+UseParallelGC --enable-native-access=ALL-UNNAMED
+          kotlin.native.jvmArgs=-Xmx5g -XX:+UseG1GC -XX:G1PeriodicGCInterval=20000 -XX:MinHeapFreeRatio=5 -XX:MaxHeapFreeRatio=20 -Xlog:gc:file=/tmp/kn-gc.log:uptime --enable-native-access=ALL-UNNAMED
+          # G1 + periodic GC hands unused Kotlin heap back to macOS during the long LLVM phases
+          # (run 13 swapped up to ~7 GB there because the old ParallelGC heap stayed committed).
           # Run 11 ran out of heap in DevirtualizationAnalysis (see shared/build.gradle.kts).
           shir.ios.disablePhases=DevirtualizationAnalysis
           shir.ios.profilePhases=true
@@ -91,7 +93,11 @@ jobs:
       - name: Kotlin link (iOS release framework)
         env:
           CONFIGURATION: Release
-        run: ./gradlew :shared:linkReleaseFrameworkIosArm64 --profile --stacktrace
+        # Free the Gradle daemon's memory first; the link itself runs in its own Kotlin/Native JVM.
+        run: |
+          ./gradlew --stop
+          ./gradlew -Dorg.gradle.jvmargs="-Xmx2g -XX:MaxMetaspaceSize=768m -XX:+UseG1GC -Dfile.encoding=UTF-8" \
+            :shared:linkReleaseFrameworkIosArm64 --profile --stacktrace
 
       - name: Load signing certificate and App Store Connect key
         env:
@@ -179,6 +185,7 @@ jobs:
           path: |
             build/reports/profile
             ${{ runner.temp }}/mem.log
+            /tmp/kn-gc.log
           retention-days: 14
           if-no-files-found: ignore
 
