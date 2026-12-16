@@ -162,6 +162,7 @@ struct SpSongCard: View {
                 Artwork(url: t.thumb, size: 150)
                 Text(t.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
                 Text(t.artistLine).font(.caption).foregroundStyle(spGray).lineLimit(2)
+                    .onTapGesture { Nav.shared.openArtist(of: t) }
             }.frame(width: 150, alignment: .leading)
         }.buttonStyle(.plain)
     }
@@ -195,21 +196,25 @@ struct SpArtistCard: View {
 
 struct SpotifyNavBar: View {
     @Binding var tab: AppTab
+    @Namespace private var ns
     var body: some View {
-        HStack {
+        HStack(spacing: 0) {
             ForEach(AppTab.allCases, id: \.rawValue) { t in
-                Button { tab = t } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: icon(t, tab == t)).font(.system(size: 22, weight: tab == t ? .bold : .regular))
-                        Text(label(t)).font(.system(size: 10, weight: .medium))
+                Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = t } } label: {
+                    VStack(spacing: 3) {
+                        Image(systemName: icon(t, tab == t)).font(.system(size: 20, weight: tab == t ? .bold : .regular))
+                        Text(label(t)).font(.system(size: 10, weight: .medium)).lineLimit(1)
                     }
                     .foregroundStyle(tab == t ? Color.white : spGray)
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity).padding(.vertical, 7)
+                    .background { if tab == t { Capsule().fill(.white.opacity(0.14)).matchedGeometryEffect(id: "sel", in: ns) } }
+                    .contentShape(Capsule())
                 }.buttonStyle(.plain)
             }
         }
-        .padding(.top, 8).padding(.bottom, 2)
-        .background(LinearGradient(colors: [.black.opacity(0), .black.opacity(0.92), .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea(edges: .bottom))
+        .padding(5)
+        .modifier(Glass(shape: Capsule()))
+        .padding(.horizontal, 14).padding(.bottom, 2)
     }
     func icon(_ t: AppTab, _ on: Bool) -> String {
         switch t {
@@ -286,6 +291,7 @@ struct SpotifyPlayer: View {
                     VStack(spacing: 1) {
                         Text("PLAYING FROM ARTIST").font(.system(size: 10, weight: .semibold)).tracking(1).foregroundStyle(.white.opacity(0.8))
                         Text(p.current?.artists.first?.name ?? "").font(.subheadline.weight(.bold)).lineLimit(1)
+                            .onTapGesture { if let t = p.current { Nav.shared.openArtist(of: t) } }
                     }
                     Spacer()
                     Menu {
@@ -309,6 +315,7 @@ struct SpotifyPlayer: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(t.title).font(.title2.bold()).lineLimit(1)
                             Text(t.artistLine).font(.body).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                                .onTapGesture { Nav.shared.openArtist(of: t) }
                         }
                         Spacer()
                         Button { lib.toggleLike(t) } label: {

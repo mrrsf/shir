@@ -5,6 +5,19 @@ let gold = Color(red: 0.88, green: 0.75, blue: 0.53)
 
 enum Route: Hashable { case artist(String, String), album(String), playlist(String), liked, downloads, recent, theme(String, String) }
 
+/// One navigation path per tab, so anything (player, mini player) can open an artist page.
+@MainActor final class Nav: ObservableObject {
+    static let shared = Nav()
+    @Published var paths: [Int: [Route]] = [:]
+    @Published var tab = 0
+    func open(_ r: Route) { paths[tab, default: []].append(r) }
+    func openArtist(of t: Track) {
+        guard let a = t.artists.first(where: { !$0.id.isEmpty }) else { return }
+        NotificationCenter.default.post(name: .init("shirClosePlayer"), object: nil)
+        open(.artist(a.id, a.name))
+    }
+}
+
 // MARK: - Shared bits
 
 struct Artwork: View {
@@ -43,6 +56,7 @@ struct TrackRow: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.title).lineLimit(1).foregroundStyle(player.current?.id == t.id ? Theme.shared.accent : .primary)
                     Text(t.artistLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        .onTapGesture { Nav.shared.openArtist(of: t) }
                 }
                 Spacer()
                 if lib.isDownloaded(t) { Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(.secondary) }
@@ -429,6 +443,7 @@ struct PlayerView: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(t.title).font(.title2.bold()).lineLimit(1)
                             Text(t.artistLine).font(.title3).foregroundStyle(.secondary).lineLimit(1)
+                                .onTapGesture { Nav.shared.openArtist(of: t) }
                         }
                         Spacer()
                         ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) {
@@ -525,12 +540,16 @@ struct RootView: View {
     @LabState private var tab = AppTab.home
     @LabState private var showPlayer = false
     @ObservedObject var prefs = Prefs.shared
+    @ObservedObject var nav = Nav.shared
     @LabState private var sideWide = false
+    @LabState private var spRail = false
     func updateWide(_ w: Bool) { if sideWide != w { DispatchQueue.main.async { sideWide = w } } }
+    func updateRail(_ r: Bool) { if spRail != r { DispatchQueue.main.async { spRail = r } } }
     var body: some View {
         GeometryReader { g in
             let wide = g.size.width >= 700
             let _ = updateWide(wide)
+            let _ = updateRail(g.size.width >= 450)   // Spotify: side pill on wide screens, bottom bar on a normal iPhone
             HStack(spacing: 0) {
                 if wide && showPlayer && player.current != nil {
                     Group {
@@ -548,6 +567,7 @@ struct RootView: View {
         }
         .background(th.surface.ignoresSafeArea())
         .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }
+        .onReceive(NotificationCenter.default.publisher(for: .init("shirClosePlayer"))) { _ in if !sideWide { showPlayer = false } }
         .tint(th.accent)
         .onChange(of: player.current?.id) { _, _ in th.update(for: player.current) }
         .background(HiddenWeb().frame(width: 1, height: 1).opacity(0.01))
@@ -562,20 +582,24 @@ struct RootView: View {
                 stack(.settings) { SettingsView() }
             }
             .safeAreaInset(edge: .bottom) {
-                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation { showPlayer = true } }.padding(.trailing, th.style == .spotify ? 66 : 0).padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
+                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation { showPlayer = true } }.padding(.trailing, th.style == .spotify && spRail ? 66 : 0).padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
             }
             if th.style != .spotify { NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing) }
+            else if !spRail { SpotifyNavBar(tab: $tab) }
         }
         .overlay(alignment: .bottomTrailing) {
-            if th.style == .spotify { SpotifyRail(tab: $tab).padding(.trailing, 6).padding(.bottom, 4).ignoresSafeArea(.container, edges: .trailing) }
+            if th.style == .spotify && spRail { SpotifyRail(tab: $tab).padding(.trailing, 6).padding(.bottom, 4).ignoresSafeArea(.container, edges: .trailing) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenSettings"))) { _ in tab = .settings }
+        .onChange(of: tab) { _, t in nav.tab = t.rawValue }
     }
     @ViewBuilder func miniBar(_ open: @escaping () -> Void) -> some View {
         if th.style == .spotify { SpotifyMini(open: open) } else { MiniPlayer(open: open) }
     }
     @ViewBuilder func stack<V: View>(_ t: AppTab, @ViewBuilder _ v: () -> V) -> some View {
-        NavigationStack { v().navigationDestination(for: Route.self, destination: destination) }
+        NavigationStack(path: Binding(get: { nav.paths[t.rawValue] ?? [] }, set: { nav.paths[t.rawValue] = $0 })) {
+            v().navigationDestination(for: Route.self, destination: destination)
+        }
             .opacity(tab == t ? 1 : 0).allowsHitTesting(tab == t)
     }
 }
