@@ -1,5 +1,6 @@
 import Foundation
 import WebKit
+import UIKit
 
 // MARK: - Models (plain data from the JavaScript backend)
 
@@ -80,9 +81,45 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         cfg.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "net")
         webView.navigationDelegate = self
         webView.customUserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+        loadPage()
+        // iOS may kill the hidden page while Shir is in the background; check it whenever the app comes back.
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkAlive() }
+        }
+    }
+
+    private func loadPage() {
         webView.loadHTMLString("<!DOCTYPE html><html><head><meta charset=utf-8></head><body></body></html>",
                                baseURL: URL(string: "https://www.youtube.com/"))
     }
+
+    private var restarting = false
+    /// Starts the YouTube engine again from scratch. Downloads that were running fail, so the player retries them.
+    func restartEngine(_ why: String) {
+        guard !restarting else { return }
+        restarting = true
+        addLog("engine restart: " + why)
+        ready = false
+        for (_, j) in jobs { j.fail("engine restarted") }
+        jobs = [:]
+        webView.stopLoading()
+        loadPage()
+    }
+
+    /// The page can be gone (killed in the background) or frozen: ask it a trivial question, restart if no answer.
+    func checkAlive() {
+        guard ready else { return }
+        Task {
+            let ok = await withTaskGroup(of: Bool.self) { g in
+                g.addTask { @MainActor in (try? await self.webView.callAsyncJavaScript("return typeof shir === 'object'", arguments: [:], in: nil, contentWorld: .page)) as? Bool ?? false }
+                g.addTask { try? await Task.sleep(nanoseconds: 2_500_000_000); return false }
+                let first = await g.next() ?? false; g.cancelAll(); return first
+            }
+            if !ok { restartEngine("no answer after coming back") }
+        }
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { restarting = false; restartEngine("page was closed by iOS") }
 
     func addLog(_ s: String) { log.append(s); if log.count > 200 { log.removeFirst(log.count - 200) } }
 
@@ -105,8 +142,19 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         await waitReady()
         let argData = try JSONSerialization.data(withJSONObject: args)
         let argJSON = String(data: argData, encoding: .utf8)!
-        let r = try await webView.callAsyncJavaScript("return JSON.stringify(await shir.\(fn)(...\(argJSON)))",
+        let r: Any?
+        do {
+            r = try await webView.callAsyncJavaScript("return JSON.stringify(await shir.\(fn)(...\(argJSON)))",
                                                       arguments: [:], in: nil, contentWorld: .page)
+        } catch {
+            // The page died or lost its state: restart it and try once more.
+            let ns = error as NSError
+            guard ns.domain == WKError.errorDomain, ns.code == WKError.webContentProcessTerminated.rawValue || ns.code == WKError.javaScriptExceptionOccurred.rawValue && "\(ns.userInfo)".contains("shir") || ns.code == WKError.unknown.rawValue else { throw error }
+            restartEngine("call \(fn) failed")
+            await waitReady()
+            r = try await webView.callAsyncJavaScript("return JSON.stringify(await shir.\(fn)(...\(argJSON)))",
+                                                      arguments: [:], in: nil, contentWorld: .page)
+        }
         guard let s = r as? String, let d = s.data(using: .utf8) else { throw NSError(domain: "Shir", code: 1) }
         return try JSONDecoder().decode(T.self, from: d)
     }
@@ -230,7 +278,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         case "log":
             let t = d["text"] as? String ?? ""
             addLog(t)
-            if t == "innertube ready" { ready = true; readyWaiters.forEach { $0.resume() }; readyWaiters = [] }
+            if t == "innertube ready" { ready = true; restarting = false; readyWaiters.forEach { $0.resume() }; readyWaiters = [] }
         case "error": addLog("ERROR " + (d["text"] as? String ?? ""))
         case "preview":
             if let j = jobs[job], let u = d["url"] as? String, let url = URL(string: u) {
