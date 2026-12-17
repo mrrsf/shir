@@ -7,7 +7,7 @@ except ImportError: import cairocffi as C
 from PIL import Image, ImageFilter
 A = 'iosApp/Assets.xcassets/'
 OUT = 'swift/ShirLab/Sources/ShirLab/Resources/icons/'
-original = Image.open(A + 'AppIcon.appiconset/AppIcon.png').convert('RGB')
+original = Image.open(A + 'Icon-Original.appiconset/AppIcon.png').convert('RGB')
 src = np.asarray(original).astype(np.float32)
 m = np.clip((src[..., 1] - 165) / 80, 0, 1)   # the white mark
 M = m[..., None]
@@ -80,4 +80,17 @@ for n, im in icons.items():
     im.save(d + 'AppIcon.png')
     json.dump({'images': [{'filename': 'AppIcon.png', 'idiom': 'universal', 'platform': 'ios', 'size': '1024x1024'}], 'info': {'author': 'xcode', 'version': 1}}, open(d + 'Contents.json', 'w'), indent=2)
     im.resize((186, 186), Image.LANCZOS).save(OUT + n + '.png')
+
+# The app's own icon: Blend, its dark version when the Home Screen is in dark mode, and a grey one iOS tints.
+grey = lin([(0, '#ffffff'), (1, '#b4b4b4')], (0, 1))
+d = A + 'AppIcon.appiconset/'
+icons['Blend'].save(d + 'AppIcon.png'); icons['BlendDark'].save(d + 'AppIcon-dark.png')
+layer(np.zeros((N, N, 3), np.float32), blend(), grey, grey, 0).convert('L').save(d + 'AppIcon-tinted.png')
+def entry(f, look=None):
+    e = {'filename': f, 'idiom': 'universal', 'platform': 'ios', 'size': '1024x1024'}
+    if look: e['appearances'] = [{'appearance': 'luminosity', 'value': look}]
+    return e
+json.dump({'images': [entry('AppIcon.png'), entry('AppIcon-dark.png', 'dark'), entry('AppIcon-tinted.png', 'tinted')], 'info': {'author': 'xcode', 'version': 1}}, open(d + 'Contents.json', 'w'), indent=2)
+icons['Blend'].resize((384, 384), Image.LANCZOS).save('swift/ShirLab/Sources/ShirLab/Resources/logo.png', optimize=True)
+half = icons['BlendDark'].copy(); half.paste(icons['Blend'].crop((0, 0, N // 2, N)), (0, 0)); half.resize((186, 186), Image.LANCZOS).save(OUT + 'Automatic.png')
 print('made', ', '.join(icons))

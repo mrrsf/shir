@@ -116,13 +116,13 @@ struct VideoFull: View {
 // MARK: - App icon
 
 enum AppIcons {
-    static let all = ["Original", "Dark", "Midnight", "Black", "Light", "Gold", "Emerald", "Ocean", "Blend", "BlendDark", "Ribbon", "RibbonDark"]
+    static let all = ["Automatic", "Original", "Dark", "Midnight", "Black", "Light", "Gold", "Emerald", "Ocean", "Blend", "BlendDark", "Ribbon", "RibbonDark"]
     static func picture(_ n: String) -> UIImage? {
         Backend.resourceBundle.url(forResource: n, withExtension: "png", subdirectory: "icons").flatMap { UIImage(contentsOfFile: $0.path) }
     }
 }
 struct AppIconPicker: View {
-    @LabState private var chosen = UIApplication.shared.alternateIconName?.replacingOccurrences(of: "Icon-", with: "") ?? "Original"
+    @LabState private var chosen = UIApplication.shared.alternateIconName?.replacingOccurrences(of: "Icon-", with: "") ?? "Automatic"
     @LabState private var problem = false
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 72), spacing: 14)], spacing: 16) {
@@ -146,7 +146,7 @@ struct AppIconPicker: View {
     private func pick(_ n: String) {
         guard n != chosen else { return }
         let old = chosen; chosen = n
-        UIApplication.shared.setAlternateIconName(n == "Original" ? nil : "Icon-" + n) { e in
+        UIApplication.shared.setAlternateIconName(n == "Automatic" ? nil : "Icon-" + n) { e in
             if let e { DispatchQueue.main.async { chosen = old; problem = true; Backend.shared.addLog("icon: \(e.localizedDescription)") } }
         }
     }

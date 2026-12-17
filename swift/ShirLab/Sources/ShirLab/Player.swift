@@ -137,14 +137,27 @@ final class Player: ObservableObject {
         nc.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] n in
             let type = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ?? 0
             let opts = n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let why = n.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt ?? 0
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if type == AVAudioSession.InterruptionType.began.rawValue {
-                    if self.isPlaying { self.pause(); self.interrupted = true; Backend.shared.addLog("sound interrupted by iOS") }
+                    // The car or headphones going away is not a pause to come back from: stay paused, like Spotify.
+                    let gone = why == AVAudioSession.InterruptionReason.routeDisconnected.rawValue
+                    if self.isPlaying { self.pause(); self.interrupted = !gone; Backend.shared.addLog("sound interrupted by iOS (\(gone ? "car or headphones disconnected" : "reason \(why)"))") }
                 } else if self.interrupted {
                     self.interrupted = false
-                    if AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume) { self.resume() }
+                    if AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume) { Backend.shared.addLog("sound carries on after the interruption"); self.resume() }
                 }
+            }
+        }
+        // The car, headphones or speaker it was playing through went away: pause, and don't start again by itself.
+        nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: session, queue: .main) { [weak self] n in
+            let why = n.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt ?? 0
+            guard why == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue else { return }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.isPlaying || self.loading { Backend.shared.addLog("output went away: paused"); self.pause() }
+                self.interrupted = false
             }
         }
     }

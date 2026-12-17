@@ -94,6 +94,9 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :keychain-access-groups:0" "$RUNNER_TEMP/check/ent.plist" | grep -qE '^[A-Z0-9]{10}\.\*$'
           [ "$(/usr/libexec/PlistBuddy -c "Print :com.apple.developer.carplay-audio" "$RUNNER_TEMP/check/ent.plist")" = "true" ]
           [ "$(get UIApplicationSceneManifest:UISceneConfigurations:CPTemplateApplicationSceneSessionRoleApplication:0:UISceneDelegateClassName)" = "ShirCarPlaySceneDelegate" ]
+          # The dark icon has to be in the compiled icons, and all the icons from Settings have to be there.
+          xcrun assetutil --info Assets.car | grep -q "UIAppearanceDark"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundleAlternateIcons:Icon-Gold" Info.plist >/dev/null
           echo "All checks passed for Shir $VER"
 
       - uses: google-github-actions/setup-gcloud@v2

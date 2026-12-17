@@ -336,9 +336,14 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
                 let get: (Int) -> Task<Data, Error> = { [weak self] st in
                     Task.detached {
                         guard let self else { throw CancellationError() }
-                        for _ in 0..<3 {
-                            let (code, d) = try await self.rangeGet(url, st, min(length, st + piece) - 1)
-                            if (code == 206 || code == 200) && !d.isEmpty { return d }
+                        // Patchy signal (driving): try this piece again for a while instead of giving up the whole song.
+                        for wait in [0, 0.5, 1, 2, 4, 6] {
+                            if wait > 0 { try await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
+                            do {
+                                let (code, d) = try await self.rangeGet(url, st, min(length, st + piece) - 1)
+                                if (code == 206 || code == 200) && !d.isEmpty { return d }
+                                if code == 403 || code == 410 { break }      // the link itself is no good any more
+                            } catch is CancellationError { throw CancellationError() } catch {}
                         }
                         throw NSError(domain: "Shir", code: 4, userInfo: [NSLocalizedDescriptionKey: "direct piece \(st) refused"])
                     }
