@@ -585,21 +585,12 @@ struct SpotifyRail: View {
     var body: some View {
         VStack(alignment: .center, spacing: 13) {
             ZStack(alignment: .top) {
-                // 1. the pill (glass)
-                Capsule().fill(Color.clear)
-                    .frame(width: width, height: itemH * CGFloat(items.count) + 8)
-                    .modifier(Glass(shape: Capsule()))
-                // dark dot behind the selected tab while resting
+                // 1+2. pill and lens are ONE piece of real Liquid Glass (iOS 26): the lens grows out of the pill,
+                // bends what's behind it and gets its rainbow edge from the system, like Spotify. Dark dot at rest.
+                RailGlass(held: held, width: width, height: itemH * CGFloat(items.count) + 8, lensY: 4 + lensCenter - 85 / 2)
                 Capsule().fill(Color.black.opacity(0.55)).frame(width: 41, height: 54)
                     .offset(y: 4 + lensCenter - 27)
                     .opacity(held ? 0 : 1)
-                // 2. the lens: a clear glass drop, wider than the pill, with a rainbow fringe; grows out of the selected tab
-                SpLens()
-                    .frame(width: 90, height: 85)
-                    .offset(y: 4 + lensCenter - 85 / 2)
-                    .scaleEffect(held ? 1 : 0.6, anchor: .center)
-                    .opacity(held ? 1 : 0)
-                    .allowsHitTesting(false)
                 // 3. the icons, on top so the glass never bends them
                 VStack(spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.offset) { i, it in
@@ -653,25 +644,39 @@ struct SpotifyRail: View {
     @Published var held = false
 }
 
-/// Spotify's lens: an almost-round squircle of clear glass with a thin rainbow fringe and a bright top edge.
-struct SpLens: View {
+/// The tab pill's glass. On iOS 26 the pill and the lens share a GlassEffectContainer, so the lens morphs out of the
+/// pill and refracts the page behind it (the rainbow fringe and shimmer are the real glass reacting to what's under it).
+struct RailGlass: View {
+    let held: Bool; let width: CGFloat; let height: CGFloat; let lensY: CGFloat
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 40, style: .continuous)
-        ZStack {
-            if #available(iOS 26.0, *) {
-                Color.clear.glassEffect(.clear, in: shape)
-            } else {
-                shape.fill(.ultraThinMaterial.opacity(0.5))
-            }
-            // chromatic fringe like real glass: pastel spectrum on the rim, strongest at the sides
-            shape.strokeBorder(AngularGradient(colors: [
-                .white.opacity(0.9), Color(red: 1, green: 0.55, blue: 0.75), Color(red: 1, green: 0.85, blue: 0.4),
-                .white.opacity(0.3), Color(red: 0.45, green: 0.9, blue: 1), Color(red: 0.6, green: 0.55, blue: 1), .white.opacity(0.9)],
-                center: .center), lineWidth: 2.2)
-                .blur(radius: 0.8).opacity(0.85)
-            shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .clear, .white.opacity(0.2)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+        if #available(iOS 26.0, *) { RailGlass26(held: held, width: width, height: height, lensY: lensY) }
+        else {
+            ZStack(alignment: .top) {
+                Capsule().fill(.ultraThinMaterial).frame(width: width, height: height)
+                if held { RoundedRectangle(cornerRadius: 40, style: .continuous).fill(.white.opacity(0.14)).frame(width: 90, height: 85).offset(y: lensY) }
+            }.frame(width: 90, alignment: .top)
         }
-        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+    }
+}
+@available(iOS 26.0, *)
+struct RailGlass26: View {
+    let held: Bool; let width: CGFloat; let height: CGFloat; let lensY: CGFloat
+    @Namespace private var ns
+    var body: some View {
+        GlassEffectContainer(spacing: 18) {
+            ZStack(alignment: .top) {
+                Color.clear.frame(width: width, height: height)
+                    .glassEffect(held ? .clear : .regular, in: Capsule())
+                    .glassEffectID("pill", in: ns)
+                if held {
+                    Color.clear.frame(width: 90, height: 85)
+                        .glassEffect(.clear.interactive(), in: RoundedRectangle(cornerRadius: 40, style: .continuous))
+                        .glassEffectID("lens", in: ns)
+                        .offset(y: lensY)
+                }
+            }
+            .frame(width: 90, height: height, alignment: .top)
+        }
     }
 }
 
