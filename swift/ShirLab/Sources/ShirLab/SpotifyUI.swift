@@ -571,68 +571,86 @@ struct SpotifyRail: View {
     @Binding var tab: AppTab
     @LabState private var held = false
     @LabState private var fingerY: CGFloat = 0
-    @LabState private var downAt = Date()
     @LabState private var hold: Task<Void, Never>?
     let items: [(AppTab, String, String)] = [(.home, "house", "Home"), (.search, "magnifyingglass", "Search"), (.library, "books.vertical", "Library")]
     let itemH: CGFloat = 54
-    var width: CGFloat { held ? 84 : 52 }
-    /// Held: a squarer rounded rectangle like Spotify's; resting: a capsule.
-    var railShape: RoundedRectangle { RoundedRectangle(cornerRadius: held ? 24 : 26, style: .continuous) }
-    var bubbleShape: RoundedRectangle { RoundedRectangle(cornerRadius: held ? 20 : (itemH - 6) / 2, style: .continuous) }
+    /// Spotify: a slim capsule at rest; holding widens it and shows the labels.
+    var width: CGFloat { held ? 78 : 56 }
     var sel: Int { items.firstIndex { $0.0 == tab } ?? 0 }
-    func index(_ y: CGFloat, _ h: CGFloat) -> Int { max(0, min(items.count - 1, Int(y / h))) }
+    func index(_ y: CGFloat) -> Int { max(0, min(items.count - 1, Int(y / itemH))) }
+    var under: Int { held ? index(fingerY) : sel }
+    /// Where the lens sits: follows the finger while held, otherwise the selected tab.
+    var lensY: CGFloat { held ? min(max(0, fingerY - itemH / 2), itemH * CGFloat(items.count - 1)) : itemH * CGFloat(sel) }
     var body: some View {
         VStack(alignment: .center, spacing: 12) {
             ZStack(alignment: .top) {
-                bubbleShape.fill(.white.opacity(held ? 0.24 : 0.17))
-                    .frame(width: width - 12, height: itemH - 6).padding(3)
-                    .overlay(bubbleShape.stroke(.white.opacity(held ? 0.3 : 0), lineWidth: 1).padding(3))
-                    .offset(y: held ? min(max(0, fingerY - itemH / 2), itemH * CGFloat(items.count - 1)) : itemH * CGFloat(sel))
-                VStack(spacing: 0) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { i, it in
-                        let on = held ? index(fingerY, itemH) == i : sel == i
-                        VStack(spacing: held ? 2 : 0) {
-                            Image(systemName: on && it.0 != .search ? it.1 + ".fill" : it.1).font(.system(size: held ? 18 : 19, weight: on ? .semibold : .regular))
-                            if held { Text(it.2).font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize().transition(.opacity.combined(with: .move(edge: .bottom))) }
+                // The pill: glass, icons only at rest, a dark circle behind the selected tab.
+                ZStack(alignment: .top) {
+                    Circle().fill(Color.black.opacity(0.55))
+                        .frame(width: 46, height: 46)
+                        .padding(.top, (itemH - 46) / 2)
+                        .offset(y: itemH * CGFloat(sel))
+                        .opacity(held ? 0 : 1)
+                    VStack(spacing: 0) {
+                        ForEach(Array(items.enumerated()), id: \.offset) { i, it in
+                            let on = i == under
+                            VStack(spacing: 2) {
+                                Image(systemName: on && it.0 != .search ? it.1 + ".fill" : it.1)
+                                    .font(.system(size: 20, weight: on ? .semibold : .regular))
+                                if held { Text(it.2).font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize().transition(.opacity) }
+                            }
+                            .foregroundStyle(.white)
+                            .scaleEffect(held && on ? 1.14 : 1)
+                            .frame(width: width, height: itemH)
                         }
-                        .foregroundStyle(.white)
-                        .frame(width: width - 6, height: itemH)
                     }
                 }
+                .padding(.vertical, 4)
+                .frame(width: width)
+                .modifier(Glass(shape: Capsule()))
+                // The lens: a real Liquid Glass drop bigger than the pill that bends whatever is under it.
+                lens
+                    .frame(width: width + 18, height: itemH + 14)
+                    .offset(y: 4 + lensY - 7)
+                    .scaleEffect(held ? 1 : 0.55)
+                    .opacity(held ? 1 : 0)
+                    .allowsHitTesting(false)
             }
-            .padding(3)
-            .frame(width: width, alignment: .center)
-            .contentShape(railShape)
+            .frame(width: width + 18)
+            .contentShape(Capsule())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { v in
-                    let y = v.location.y - 3
+                    let y = v.location.y - 4
                     if hold == nil && !held {
-                        downAt = Date()
                         hold = Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 140_000_000)
-                            if !Task.isCancelled { withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) { held = true } }
+                            if !Task.isCancelled { withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) { held = true } }
                         }
                     }
-                    if !held && abs(v.translation.height) > 6 { hold?.cancel(); withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) { held = true } }
-                    // keep the finger position in the expanded scale once grown
-                    if held && index(y, itemH) != index(fingerY, itemH) { Haptics.tab() }
+                    if !held && abs(v.translation.height) > 6 { hold?.cancel(); withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) { held = true } }
+                    if held && index(y) != index(fingerY) { Haptics.tab() }
                     fingerY = y
                 }
                 .onEnded { v in
                     hold?.cancel(); hold = nil
-                    let t: AppTab
-                    if held { t = items[index(fingerY, itemH)].0 } else { t = items[index(v.location.y - 3, itemH)].0 }   // a tap: straight to it
-                    if t != tab { Haptics.tab() }
-                    if t == tab { Nav.shared.paths[t.rawValue] = [] }   // tapping the tab you're on goes back to its first page, like Spotify
-                    withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { tab = t; held = false }
+                    let t = items[held ? index(fingerY) : index(v.location.y - 4)].0   // a tap goes straight to it
+                    if t != tab { Haptics.tab() } else { Nav.shared.paths[t.rawValue] = [] }   // tapping the tab you're on goes back to its first page
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.68)) { tab = t; held = false }
                 })
-            .modifier(Glass(shape: railShape))
-            .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.62), value: fingerY)
+            .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.7), value: fingerY)
             Button { withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { tab = .settings } } label: {
-                Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 19)).foregroundStyle(.white)
-                    .frame(width: 52, height: 52)
+                Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 20)).foregroundStyle(.white)
+                    .frame(width: 56, height: 56)
                     .modifier(Glass(shape: Circle()))
             }.buttonStyle(.plain)
+        }
+    }
+    @ViewBuilder var lens: some View {
+        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
+        if #available(iOS 26.0, *) {
+            Color.clear.glassEffect(.clear.interactive(), in: shape)
+        } else {
+            shape.fill(.white.opacity(0.18)).overlay(shape.stroke(.white.opacity(0.35), lineWidth: 1))
         }
     }
 }
