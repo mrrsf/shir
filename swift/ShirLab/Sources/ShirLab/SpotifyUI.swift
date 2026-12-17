@@ -117,19 +117,44 @@ struct SpotifyHome: View {
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { if k.home == nil { k.loadHome() }; if k.pendingHome != nil { k.applyPending() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) } }
     }
+    /// Several searches per category so each chip fills up (dozens of songs, all through the kosher filter),
+    /// shown as they arrive. The home feed's own mix for the category goes first.
+    static let chipQueries: [String: [String]] = [
+        "Shabbos Table": ["shabbos zemiros", "shabbos songs", "zemiros shabbos", "shabbat songs jewish", "kah ribon", "yom zeh mechubad", "shalom aleichem song", "eishes chayil song", "lecha dodi", "shabbos kumzitz"],
+        "Chassidic Classics": ["chassidic songs", "chassidish music", "chassidic classics", "hasidic music", "rebbe niggun", "chassidic wedding songs", "chabad niggunim", "breslov songs", "modzitz", "boyan niggun"],
+        "Kumzitz": ["kumzitz", "kumzitz live", "jewish kumzitz", "kumzitz medley", "acoustic jewish songs", "slow jewish songs", "kumzitz guitar", "kumzitz niggunim", "shlomo carlebach songs", "ein od milvado kumzitz"],
+        "Simcha & Wedding Dance": ["jewish wedding dance", "jewish wedding songs", "simcha dance", "jewish dance music", "chassidic wedding dance", "jewish wedding medley", "freilach", "od yishama", "simcha music live", "jewish party music"],
+        "Acapella": ["jewish acapella", "acapella sefira", "a cappella jewish", "maccabeats", "acapella medley jewish", "sefirah acapella", "acapella kumzitz", "shira chadasha acapella", "acapella shabbos", "jewish vocal harmony"],
+        "Classic Hits": ["classic jewish music", "jewish music classics", "mbd classics", "avraham fried classics", "old jewish songs", "jewish hits", "best jewish songs", "jewish music 90s", "shwekey hits", "jewish oldies"],
+        "Niggunim": ["niggun", "niggunim", "chassidic niggun", "niggun without words", "chabad niggun", "breslov niggun", "niggun medley", "slow niggun", "carlebach niggun", "modzitzer niggun"],
+    ]
     func pick(_ i: Int, _ q: String) {
         if chip == i { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { chip = nil }; return }
         withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { chip = i }; sub = 0; chipSongs = []; chipAlbums = []; chipBusy = true
+        let title = KosherHomeFeed.themes.indices.contains(i) ? KosherHomeFeed.themes[i].title : ""
+        let queries = Self.chipQueries[title] ?? [q, q + " songs", q + " music"]
+        var seen = Set<String>(), seenAlbums = Set<String>()
+        // Start with the home feed's mix for this category (already checked and instant).
+        if let mix = k.home?.mixes.first(where: { $0.title == title }) {
+            chipSongs = mix.songs.filter(k.okSong).map(Kosher.track).filter { seen.insert($0.id).inserted }
+        }
         Task {
-            let r = (try? await Backend.shared.search(q, nil)) ?? SearchResults()
-            guard chip == i else { return }
-            let more = (try? await Backend.shared.search(q, "song")) ?? SearchResults()
-            var seen = Set<String>()
-            withAnimation(.easeOut(duration: 0.25)) {
-                chipSongs = (r.songs + more.songs).filter { k.ok($0) && seen.insert($0.id).inserted }
-                chipAlbums = r.albums.filter(k.ok)
-                chipBusy = false
+            await withTaskGroup(of: (Int, SearchResults).self) { g in
+                for (n, query) in queries.enumerated() {
+                    g.addTask { @MainActor in (n, (try? await Backend.shared.search(query, n == 0 ? nil : "song")) ?? SearchResults()) }
+                }
+                for await (_, r) in g {
+                    guard chip == i else { continue }
+                    let songs = r.songs.filter { k.ok($0) && seen.insert($0.id).inserted }
+                    let albums = r.albums.filter { k.ok($0) && seenAlbums.insert($0.id).inserted }
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        chipSongs += songs; chipAlbums += albums
+                        if !chipSongs.isEmpty { chipBusy = false }
+                    }
+                }
             }
+            guard chip == i else { return }
+            chipBusy = false
             Backend.shared.prepare(chipSongs)
         }
     }
@@ -221,7 +246,8 @@ struct SpShelf<Content: View>: View {
 struct SpSongCard: View {
     let t: Track; let list: [Track]; let i: Int
     var body: some View {
-        Button { Player.shared.play(list, at: i) } label: {
+        // Like Spotify: a song tile opens its single / album page (music videos with no album just play).
+        Button { openAlbum(t) { Player.shared.play(list, at: i) } } label: {
             VStack(alignment: .leading, spacing: 3) {
                 Artwork(url: t.thumb, size: 140).clipShape(RoundedRectangle(cornerRadius: 4))
                 Text(t.videoType == "video" ? "Music video" : "Song").font(.system(size: 12)).foregroundStyle(spGray).padding(.top, 6)
@@ -229,6 +255,7 @@ struct SpSongCard: View {
                 Text(t.artistLine).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(2)
             }.frame(width: 140, alignment: .leading)
         }.buttonStyle(Press())
+        .contextMenu { Button { Player.shared.play(list, at: i) } label: { Label("Play", systemImage: "play.fill") }; TrackMenu(t: t) }
     }
 }
 struct SpAlbumCard: View {
@@ -1237,5 +1264,15 @@ struct SpotifyThemePage: View {
             Backend.shared.prepare(songs)
             if let a = songs.first?.thumb, let c = await Theme.shared.deepColor(a) { withAnimation { tint = c } }
         }
+    }
+}
+
+
+/// Opens the single/album page a song belongs to; runs `orElse` if it has none (e.g. a music video).
+@MainActor func openAlbum(_ t: Track, orElse: @escaping () -> Void) {
+    if let a = t.album, a.id.hasPrefix("MPRE") { Nav.shared.open(.album(a.id)); return }
+    Task {
+        if let id = try? await Backend.shared.call("songAlbum", [t.id], as: String?.self), !id.isEmpty { Nav.shared.open(.album(id)) }
+        else { orElse() }
     }
 }
