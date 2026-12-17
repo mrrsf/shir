@@ -867,20 +867,46 @@ struct SidePlayerPanel: View {
         .scaleEffect(1 - min(0.06, max(0, drag) / 4000), anchor: .bottom)
         .offset(y: show ? max(0, drag) : height + 60)
         .allowsHitTesting(show)
-        // Pull down from the top half of the panel (works alongside its own scrolling)
-        .simultaneousGesture(DragGesture(minimumDistance: 14)
+        // Pull down to close, but only when what's in the panel is scrolled to its top; otherwise the finger just scrolls.
+        .simultaneousGesture(DragGesture(minimumDistance: 14, coordinateSpace: .global)
             .onChanged { v in
-                if v.startLocation.y < height * 0.55 && v.translation.height > 0 && abs(v.translation.height) > abs(v.translation.width) {
-                    var t = Transaction(); t.disablesAnimations = true
-                    withTransaction(t) { drag = v.translation.height }
-                }
+                if pullStart != v.startLocation { pullStart = v.startLocation; pulling = canPull(v) }   // decided once per touch
+                guard pulling else { return }
+                var t = Transaction(); t.disablesAnimations = true
+                withTransaction(t) { drag = max(0, v.translation.height - 14) }
             }
             .onEnded { v in
-                guard drag > 0 else { return }
-                if v.translation.height > 140 || v.predictedEndTranslation.height > 320 {
+                pullStart = nil
+                guard pulling else { return }
+                pulling = false
+                if drag > 0 && (v.translation.height > 140 || v.predictedEndTranslation.height > 320) {
                     withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { show = false; drag = 0 }
                 } else { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { drag = 0 } }
             })
+    }
+    @LabState private var pullStart: CGPoint?
+    @LabState private var pulling = false
+    /// True for a downward pull that starts in the upper part of the panel while the player, lyrics or queue under the
+    /// finger is at its top. Their own scrolling is stopped for this touch, so only the panel moves.
+    private func canPull(_ v: DragGesture.Value) -> Bool {
+        guard v.translation.height > 0, v.translation.height > abs(v.translation.width),
+              let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
+              v.startLocation.y < w.safeAreaInsets.top + height * 0.55 else { return false }
+        var found: [UIScrollView] = []
+        func look(_ view: UIView) {
+            if let sv = view as? UIScrollView, !sv.isHidden {
+                let f = sv.convert(sv.bounds, to: w)
+                if f.contains(v.startLocation) && f.width <= width + 2 && sv.contentSize.height > sv.bounds.height + 1 { found.append(sv) }
+            }
+            view.subviews.forEach(look)
+        }
+        look(w)
+        for sv in found {
+            if sv.contentOffset.y > 1 - sv.adjustedContentInset.top { return false }
+            if (sv as? UICollectionView)?.isEditing == true { return false }   // reordering the queue
+        }
+        for sv in found where sv.panGestureRecognizer.isEnabled { sv.panGestureRecognizer.isEnabled = false; sv.panGestureRecognizer.isEnabled = true }
+        return true
     }
     func close() { withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { show = false } }
 }
