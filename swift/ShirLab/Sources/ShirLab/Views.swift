@@ -506,7 +506,9 @@ struct RootView: View {
             if shape.wide {
                 PanelPicture().ignoresSafeArea().allowsHitTesting(false)
                 if player.current != nil {
-                    SidePlayerPanel(show: $showPlayer, width: panelW, height: shape.size.height).ignoresSafeArea(.container, edges: .vertical)
+                    // Pinned to the real top of the window, whatever the safe areas are.
+                    Color.clear.modifier(FullHeight { SidePlayerPanel(show: $showPlayer, width: panelW, height: shape.size.height) })
+                        .ignoresSafeArea(.container, edges: .vertical)
                 }
             }
         }
@@ -521,7 +523,7 @@ struct RootView: View {
         .background(th.surface.ignoresSafeArea())
         .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }
         .overlay(alignment: .top) { UpdateBanner().animation(.spring(response: 0.4, dampingFraction: 0.8), value: Updater.shared.newVersion) }
-        .onAppear { updateShape(); Updater.shared.check() }
+        .onAppear { updateShape(); Updater.shared.check(); th.update(for: player.current) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in updateShape(); Updater.shared.check() }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirClosePlayer"))) { _ in if !shape.wide { showPlayer = false } }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenSettings"))) { _ in withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) { tab = .settings } }
@@ -569,11 +571,16 @@ struct Chrome: View {
     var body: some View {
         let spotify = th.style == .spotify, side = spotify && shape.rail
         ZStack(alignment: .bottom) {
-            LinearGradient(colors: [th.surface.opacity(0), th.surface.opacity(0.7), th.surface.opacity(0.95)], startPoint: .top, endPoint: .bottom)
-                .frame(height: height + shape.bottom + 50)
+            // A soft fade that reaches the very edge of the screen, black only right at the bottom.
+            Color.clear
+                .modifier(FullHeight(alignment: .bottom) {
+                    LinearGradient(stops: [.init(color: .black.opacity(0), location: 0), .init(color: .black.opacity(0.25), location: 0.4), .init(color: .black.opacity(0.8), location: 1)], startPoint: .top, endPoint: .bottom)
+                        .frame(height: height + shape.bottom + 10)
+                })
+                .ignoresSafeArea()
                 .opacity(spotify && (!side || now.id != nil) ? 1 : 0)
                 .modifier(MiniFade(on: shape.wide))
-                .allowsHitTesting(false).ignoresSafeArea()
+                .allowsHitTesting(false)
             VStack(spacing: 8) {
                 if now.id != nil {
                     mini

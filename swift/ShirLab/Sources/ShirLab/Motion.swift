@@ -136,7 +136,16 @@ struct NavProbe: UIViewRepresentable {
 struct PanelRise: ViewModifier {
     @ObservedObject var m = PanelMotion.shared
     let height: CGFloat
-    func body(content: Content) -> some View { content.offset(y: (1 - m.p) * height) }
+    func body(content: Content) -> some View {
+        content.offset(y: (1 - m.p) * (height + 40)).opacity(m.p == 0 ? 0 : 1)   // fully out of sight when closed
+    }
+}
+
+/// Lays something over a view that fills the window, lined up with the window's own edge.
+struct FullHeight<Over: View>: ViewModifier {
+    var alignment = Alignment.topLeading
+    @ViewBuilder let over: () -> Over
+    func body(content: Content) -> some View { content.overlay(alignment: alignment, content: over) }
 }
 
 /// The small player fades out where it is while the big one comes up, and back in on the way down.
