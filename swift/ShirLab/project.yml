@@ -53,5 +53,5 @@ targets:
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "Icon-Dark Icon-Midnight Icon-Black Icon-Light Icon-Gold Icon-Emerald Icon-Ocean"
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "Icon-Dark Icon-Midnight Icon-Black Icon-Light Icon-Gold Icon-Emerald Icon-Ocean Icon-Blend Icon-BlendDark Icon-Ribbon Icon-RibbonDark"
         GENERATE_INFOPLIST_FILE: NO

@@ -116,7 +116,7 @@ struct VideoFull: View {
 // MARK: - App icon
 
 enum AppIcons {
-    static let all = ["Original", "Dark", "Midnight", "Black", "Light", "Gold", "Emerald", "Ocean"]
+    static let all = ["Original", "Dark", "Midnight", "Black", "Light", "Gold", "Emerald", "Ocean", "Blend", "BlendDark", "Ribbon", "RibbonDark"]
     static func picture(_ n: String) -> UIImage? {
         Backend.resourceBundle.url(forResource: n, withExtension: "png", subdirectory: "icons").flatMap { UIImage(contentsOfFile: $0.path) }
     }
@@ -135,7 +135,7 @@ struct AppIconPicker: View {
                                 .padding(4)
                                 .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(chosen == n ? Theme.shared.accent : .clear, lineWidth: 2.5))
                         }
-                        Text(n).font(.caption.weight(chosen == n ? .bold : .regular)).foregroundStyle(chosen == n ? .primary : .secondary)
+                        Text(n.replacingOccurrences(of: "Dark", with: n == "Dark" ? "Dark" : " dark")).lineLimit(1).font(.caption.weight(chosen == n ? .bold : .regular)).foregroundStyle(chosen == n ? .primary : .secondary)
                     }
                 }.buttonStyle(Press()).accessibilityAddTraits(chosen == n ? .isSelected : [])
             }
