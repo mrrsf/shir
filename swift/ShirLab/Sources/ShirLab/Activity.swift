@@ -127,6 +127,13 @@ final class ShirActivity: ObservableObject {
         Task { await patch(activityURL, fields: fields, mask: mask) }
     }
 
+    /// Tells the admin page what happened to their last "play this" (played, or blocked by the kosher check).
+    func result(_ text: String) {
+        guard enabled else { return }
+        Task { await patch(activityURL, fields: ["cmdResult": sv(String(text.prefix(300))), "cmdResultAt": iv(Int64(Date().timeIntervalSince1970 * 1000))],
+                           mask: ["cmdResult", "cmdResultAt"]) }
+    }
+
     private func clearNow() async {
         await patch(activityURL, fields: [
             "isPlaying": ["booleanValue": false],
@@ -159,7 +166,7 @@ final class ShirActivity: ObservableObject {
         UserDefaults.standard.set(nonce, forKey: "shirCmdNonce")
         let str: (String) -> String = { (fields[$0] as? [String: Any])?["stringValue"] as? String ?? "" }
         let posStr = (fields["posSec"] as? [String: Any])?["integerValue"] as? String
-        Player.shared.remote(action: str("action"), trackId: str("trackId"), title: str("title"),
+        Player.shared.remote(action: str("action"), trackId: str("trackId"), query: str("query"), title: str("title"),
                              artist: str("artist"), posSec: posStr.flatMap { Double($0) })
         report(force: true)   // reflect the change on the admin page right away
     }

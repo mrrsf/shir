@@ -138,7 +138,7 @@ final class Player: ObservableObject {
     }
     func toggle() { isPlaying ? pause() : resume() }
     /// A playback command sent by the admin from the Shir admin page.
-    func remote(action: String, trackId: String, title: String, artist: String, posSec: Double?) {
+    func remote(action: String, trackId: String, query: String, title: String, artist: String, posSec: Double?) {
         switch action {
         case "pause": pause()
         case "resume": resume()
@@ -147,10 +147,35 @@ final class Player: ObservableObject {
         case "prev", "previous": previous()
         case "seek": if let s = posSec { seek(s) }
         case "play", "playTrack":
-            if trackId.isEmpty { resume() }
-            else { play(Track(id: trackId, title: title.isEmpty ? "Track" : title, artists: [ArtistRef(name: artist, id: "")], album: nil, thumb: "", duration: 0, videoType: nil)) }
+            let q = (query.isEmpty ? trackId : query).trimmingCharacters(in: .whitespacesAndNewlines)
+            if q.isEmpty { resume() } else { Task { await remotePlay(q) } }
         default: break
         }
+    }
+    /// Admin "play this" (a song name or a link): finds the song and plays it ONLY if it passes the kosher check,
+    /// whatever this phone's filter switch is set to. The outcome is reported back to the admin page.
+    private func remotePlay(_ text: String) async {
+        let w = Kosher.shared.whitelist
+        func passes(_ t: Track) -> Bool {
+            let names = t.artists.map(\.name).filter { !$0.isEmpty }
+            return !names.isEmpty && !w.isBlockedSong(t.id) && w.artistsAllowed(names)
+        }
+        let (id, isLink) = Self.videoId(in: text)
+        if let id {
+            if let list = try? await Backend.shared.upNext(id), let t = list.first(where: { $0.id == id }) {
+                guard passes(t) else { ShirActivity.shared.result("Blocked: \(t.title) — \(t.artistLine) didn't pass the kosher check"); return }
+                play(t); ShirActivity.shared.result("Playing: \(t.title) — \(t.artistLine)"); return
+            }
+            if isLink { ShirActivity.shared.result("Not played: couldn't look up that link"); return }
+        }
+        guard let r = try? await Backend.shared.search(text, "song") else { ShirActivity.shared.result("Not played: search failed"); return }
+        guard let t = r.songs.first(where: passes) else { ShirActivity.shared.result("Blocked: nothing for \"\(text)\" passed the kosher check"); return }
+        play(t); ShirActivity.shared.result("Playing: \(t.title) — \(t.artistLine)")
+    }
+    /// A YouTube video ID from a link, or the text itself if it looks like a bare ID.
+    static func videoId(in s: String) -> (String?, Bool) {
+        if let r = s.range(of: #"(?:v=|youtu\.be/|shorts/|embed/)[A-Za-z0-9_-]{11}"#, options: .regularExpression) { return (String(s[r].suffix(11)), true) }
+        return (s.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil ? s : nil, false)
     }
     func pause() { player.pause(); isPlaying = false; updateNowPlaying(); saveSession(); ShirActivity.shared.onPlayback() }
     func resume() {
