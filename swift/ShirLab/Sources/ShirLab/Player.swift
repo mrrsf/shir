@@ -186,6 +186,14 @@ final class Player: ObservableObject {
         start()
     }
     func play(_ t: Track) { play([t]) }
+    /// Start a queue at a given song and position (used when playback moves here from another device).
+    func play(_ tracks: [Track], at i: Int, from t: Double, playing: Bool) {
+        guard !tracks.isEmpty else { return }
+        queue = tracks; index = max(0, min(i, tracks.count - 1)); radioFor = nil
+        if t > 1, let c = current { resumeAt = (c.id, t) }
+        start()
+        if !playing { Task { try? await Task.sleep(nanoseconds: 1_500_000_000); self.pause() } }
+    }
     func playNext(_ t: Track) { if queue.isEmpty { play(t) } else { queue.insert(t, at: index + 1) } }
     func addToQueue(_ t: Track) { if queue.isEmpty { play(t) } else { queue.append(t) } }
     func jump(to i: Int) { guard queue.indices.contains(i) else { return }; index = i; start() }

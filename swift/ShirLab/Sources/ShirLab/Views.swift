@@ -527,6 +527,7 @@ struct RootView: View {
         .environment(\.pageEdge, shape.roomy ? 24 : 16)
         .background(th.surface.ignoresSafeArea())
         .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }
+        .overlay { AccountGate() }
         .overlay(alignment: .top) { UpdateBanner().animation(.spring(response: 0.4, dampingFraction: 0.8), value: Updater.shared.newVersion) }
         .onAppear { updateShape(); Updater.shared.check(); th.update(for: player.current) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in updateShape(); Updater.shared.check() }
@@ -587,6 +588,10 @@ struct Chrome: View {
                 .modifier(MiniFade(on: shape.wide))
                 .allowsHitTesting(false)
             VStack(spacing: 8) {
+                // Music playing on another of your phones: control it from here (like Spotify Connect).
+                RemoteBar()
+                    .padding(shape.railLeft ? .leading : .trailing, side && !shape.wide ? 90 : 0)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.85), value: Connect.shared.remote?.id)
                 if now.id != nil {
                     mini
                         // Beside the pill on the Duo's outer screen it moves aside when the pill grows, like Spotify;

@@ -1,84 +1,270 @@
 import SwiftUI
 
-/// Settings → Account: shows who's signed in and sync state, or a button to sign in / create an account.
+// MARK: - Settings → Account
+
 struct AccountSection: View {
     @ObservedObject var acct = Account.shared
-    @LabState private var showSheet = false
+    @LabState private var showDetails = false
     var body: some View {
-        Section(header: Text("Account"), footer: Text(acct.signedIn
-            ? "Your liked songs, playlists, downloads list, recently played and recent searches stay the same on every phone you sign in to."
-            : "Sign in to keep your liked songs, playlists and history on all your devices.")) {
-            if acct.signedIn {
+        Section(header: Text("Account")) {
+            Button { showDetails = true } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "person.crop.circle.fill").font(.system(size: 34)).foregroundStyle(Theme.shared.accent)
+                    AccountAvatar(size: 40)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(acct.email ?? "Signed in").font(.body.weight(.semibold))
-                        Text(acct.syncing ? "Syncing…" : acct.syncError ?? (acct.lastSync.map { "Synced " + $0.formatted(date: .omitted, time: .shortened) } ?? "Synced"))
-                            .font(.caption).foregroundStyle(acct.syncError == nil ? Color.secondary : Color.red)
+                        Text(acct.name ?? acct.email ?? "Account").font(.body.weight(.semibold)).foregroundStyle(.primary)
+                        Text(acct.email ?? "").font(.caption).foregroundStyle(.secondary)
                     }
+                    Spacer()
+                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
                 }
-                if !acct.emailVerified {
-                    Button("Resend verification email") { Task { try? await acct.resendVerification() } }
-                }
-                Button("Sync now") { Task { await acct.push() } }
-                Button("Sign out", role: .destructive) { acct.signOut() }
-            } else {
-                Button { showSheet = true } label: { Label("Sign in or create account", systemImage: "person.crop.circle.badge.plus") }
             }
         }
-        .sheet(isPresented: $showSheet) { AccountSheet() }
+        .sheet(isPresented: $showDetails) { AccountDetails() }
     }
 }
 
-struct AccountSheet: View {
+/// The round initial at the top left of Home (like Spotify). Tap it to see your account.
+struct AccountAvatar: View {
+    @ObservedObject var acct = Account.shared
+    @ObservedObject var th = Theme.shared
+    var size: CGFloat = 32
+    var body: some View {
+        Text(acct.initial)
+            .font(.system(size: size * 0.47, weight: .bold)).foregroundStyle(.black)
+            .frame(width: size, height: size)
+            .background(acct.color, in: Circle())
+    }
+}
+
+// MARK: - Account details (from the avatar or Settings)
+
+struct AccountDetails: View {
     @ObservedObject var acct = Account.shared
     @Environment(\.dismiss) private var dismiss
-    @LabState private var creating = false
-    @LabState private var email = ""
-    @LabState private var password = ""
-    @LabState private var busy = false
-    @LabState private var message: String?
-    @LabState private var isError = false
+    @LabState private var name = ""
+    @LabState private var note: String?
+    @LabState private var confirmOut = false
     var body: some View {
         NavigationStack {
-            Form {
-                Picker("", selection: $creating) { Text("Sign in").tag(false); Text("Create account").tag(true) }
-                    .pickerStyle(.segmented).listRowBackground(Color.clear)
-                Section {
-                    TextField("Email", text: $email).keyboardType(.emailAddress).textContentType(.emailAddress)
-                        .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField("Password", text: $password).textContentType(creating ? .newPassword : .password)
+            ScrollView {
+                VStack(spacing: 22) {
+                    VStack(spacing: 10) {
+                        AccountAvatar(size: 96)
+                        Text(acct.name ?? "Your account").font(.system(size: 26, weight: .bold))
+                        Text(acct.email ?? "").foregroundStyle(.secondary)
+                    }.padding(.top, 12)
+                    card {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("Name").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                            HStack {
+                                TextField("Your name", text: $name).textContentType(.name).font(.system(size: 17))
+                                if name.trimmingCharacters(in: .whitespaces) != (acct.name ?? "") && !name.trimmingCharacters(in: .whitespaces).isEmpty {
+                                    Button("Save") { Task { await acct.setName(name); note = "Saved" } }.bold().foregroundStyle(Theme.shared.accent)
+                                }
+                            }
+                        }
+                    }
+                    card {
+                        VStack(alignment: .leading, spacing: 12) {
+                            info("envelope", "Email", acct.email ?? "")
+                            info(acct.emailVerified ? "checkmark.seal.fill" : "exclamationmark.triangle", "Email verified", acct.emailVerified ? "Yes" : "Not yet")
+                            info("arrow.triangle.2.circlepath", "Sync", acct.syncing ? "Syncing…" : acct.syncError ?? (acct.lastSync.map { "Up to date · " + $0.formatted(date: .omitted, time: .shortened) } ?? "Up to date"))
+                            info("hifispeaker.and.homepod", "Devices", "\(Connect.shared.devices.filter(\.online).count + 1) signed in now")
+                        }
+                    }
+                    Text("Your liked songs, playlists, downloads list, recently played and recent searches are the same on every phone you sign in to.")
+                        .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 20)
+                    VStack(spacing: 12) {
+                        Button { Task { await acct.push(); note = "Synced" } } label: { pill("Sync now", filled: false) }.buttonStyle(.plain)
+                        Button { if let e = acct.email { Task { try? await acct.resetPassword(e); note = "We emailed you a link to change your password." } } } label: { pill("Change password", filled: false) }.buttonStyle(.plain)
+                        Button { confirmOut = true } label: { pill("Log out", filled: true) }.buttonStyle(.plain)
+                    }
+                    if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
                 }
-                if let message { Text(message).font(.footnote).foregroundStyle(isError ? .red : .secondary) }
-                Section {
-                    Button { go() } label: {
-                        HStack { Spacer(); if busy { ProgressView() } else { Text(creating ? "Create account" : "Sign in").bold() }; Spacer() }
-                    }.disabled(busy || email.isEmpty || password.count < 6)
-                    if !creating {
-                        Button("Forgot password?") { forgot() }.disabled(busy || email.isEmpty)
+                .padding(20)
+            }
+            .background(Theme.shared.surface.ignoresSafeArea())
+            .navigationTitle("Account").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .confirmationDialog("Log out of Shir?", isPresented: $confirmOut, titleVisibility: .visible) {
+                Button("Log out", role: .destructive) { acct.signOut(); dismiss() }
+            }
+        }
+        .onAppear { name = acct.name ?? "" }
+        .preferredColorScheme(.dark)
+    }
+    func card<C: View>(@ViewBuilder _ c: () -> C) -> some View {
+        c().frame(maxWidth: .infinity, alignment: .leading).padding(16)
+            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+    func info(_ icon: String, _ title: String, _ value: String) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).frame(width: 24).foregroundStyle(Theme.shared.accent)
+            Text(title)
+            Spacer()
+            Text(value).foregroundStyle(.secondary).lineLimit(1)
+        }.font(.system(size: 15))
+    }
+    func pill(_ t: String, filled: Bool) -> some View {
+        Text(t).font(.system(size: 16, weight: .bold)).frame(maxWidth: .infinity).frame(height: 50)
+            .foregroundStyle(filled ? .black : .white)
+            .background(filled ? AnyShapeStyle(Color.white) : AnyShapeStyle(Color.clear), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(filled ? 0 : 0.5), lineWidth: 1))
+    }
+}
+
+// MARK: - Welcome / sign up / log in (Spotify-style, step by step)
+
+struct AccountSheet: View {
+    var required = false
+    @ObservedObject var acct = Account.shared
+    @ObservedObject var th = Theme.shared
+    @Environment(\.dismiss) private var dismiss
+    enum Step { case welcome, email, password, name, login, forgot }
+    @LabState private var step = Step.welcome
+    @LabState private var email = ""
+    @LabState private var password = ""
+    @LabState private var name = ""
+    @LabState private var busy = false
+    @LabState private var error: String?
+    @LabState private var info: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [th.accent.opacity(0.35), Color(white: 0.06), Color(white: 0.06)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    if step != .welcome {
+                        Button { back() } label: { Image(systemName: "chevron.left").font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44) }
+                    } else if !required {
+                        Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 44) }
+                    }
+                    Spacer()
+                    if step != .welcome { Text(title).font(.system(size: 16, weight: .bold)) ; Spacer(); Color.clear.frame(width: 44, height: 44) }
+                }.padding(.horizontal, 8)
+                Group {
+                    switch step {
+                    case .welcome: welcome
+                    case .email: field("What's your email?", "You'll need to confirm it later.", $email, .emailAddress, next: "Next") { step = .password }
+                    case .password: secure("Create a password", "Use at least 8 characters.", next: "Next", ok: password.count >= 8) { step = .name }
+                    case .name: field("What's your name?", "This appears on your Shir profile.", $name, .name, next: "Create account") { create() }
+                    case .login: login
+                    case .forgot: field("Reset your password", "We'll email you a link to set a new one.", $email, .emailAddress, next: "Send link") { forgot() }
                     }
                 }
+                .padding(.horizontal, 24)
+                .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+                Spacer(minLength: 0)
             }
-            .navigationTitle(creating ? "Create account" : "Sign in").navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+            .foregroundStyle(.white)
+            .animation(.spring(response: 0.38, dampingFraction: 0.9), value: step)
         }
+        .preferredColorScheme(.dark)
+        .interactiveDismissDisabled(required)
     }
-    func go() {
-        busy = true; message = nil
+    var title: String {
+        switch step { case .login: return "Log in"; case .forgot: return "Forgot password"; default: return "Create account" }
+    }
+    func back() {
+        error = nil; info = nil
+        switch step { case .password: step = .email; case .name: step = .password; case .forgot: step = .login; default: step = .welcome }
+    }
+
+    var welcome: some View {
+        VStack(spacing: 14) {
+            Spacer(minLength: 60)
+            Image(systemName: "music.note").font(.system(size: 46, weight: .bold)).foregroundStyle(.black)
+                .frame(width: 92, height: 92).background(th.accent, in: Circle())
+            Text("Kosher music.\nAll in one place.").font(.system(size: 32, weight: .heavy)).multilineTextAlignment(.center).padding(.top, 10)
+            Text("Free on Shir.").font(.system(size: 20, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
+            Spacer(minLength: 40)
+            Button { step = .email } label: { big("Sign up free", filled: true) }.buttonStyle(.plain)
+            Button { step = .login } label: { big("Log in", filled: false) }.buttonStyle(.plain)
+            Spacer(minLength: 30)
+        }.frame(maxWidth: 420).frame(maxWidth: .infinity)
+    }
+
+    var login: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            label("Email")
+            input(TextField("", text: $email).keyboardType(.emailAddress).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled())
+            label("Password")
+            input(SecureField("", text: $password).textContentType(.password))
+            messages
+            Button { go { try await acct.signIn(email.trimmingCharacters(in: .whitespaces), password) } } label: { big(busy ? "…" : "Log in", filled: true) }
+                .buttonStyle(.plain).disabled(busy || email.isEmpty || password.isEmpty).opacity(email.isEmpty || password.isEmpty ? 0.5 : 1).padding(.top, 8)
+            Button("Forgot your password?") { error = nil; step = .forgot }.font(.system(size: 14, weight: .semibold)).frame(maxWidth: .infinity)
+        }.padding(.top, 20).frame(maxWidth: 480)
+    }
+
+    func field(_ q: String, _ hint: String, _ v: Binding<String>, _ type: UITextContentType, next: String, _ go: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(q).font(.system(size: 26, weight: .bold)).padding(.top, 20)
+            input(TextField("", text: v).textContentType(type)
+                .keyboardType(type == .emailAddress ? .emailAddress : .default)
+                .textInputAutocapitalization(type == .name ? .words : .never).autocorrectionDisabled()
+                .focused($focused).submitLabel(.next).onSubmit { if ok(v.wrappedValue, type) { go() } })
+            Text(hint).font(.footnote).foregroundStyle(.white.opacity(0.7))
+            messages
+            Button { go() } label: { big(busy ? "…" : next, filled: true, small: true) }.buttonStyle(.plain)
+                .disabled(busy || !ok(v.wrappedValue, type)).opacity(ok(v.wrappedValue, type) ? 1 : 0.5)
+                .frame(maxWidth: .infinity).padding(.top, 14)
+        }
+        .frame(maxWidth: 480)
+        .onAppear { focused = true }
+    }
+    func secure(_ q: String, _ hint: String, next: String, ok: Bool, _ go: @escaping () -> Void) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(q).font(.system(size: 26, weight: .bold)).padding(.top, 20)
+            input(SecureField("", text: $password).textContentType(.newPassword).focused($focused).submitLabel(.next).onSubmit { if ok { go() } })
+            Text(hint).font(.footnote).foregroundStyle(.white.opacity(0.7))
+            Button { go() } label: { big(next, filled: true, small: true) }.buttonStyle(.plain)
+                .disabled(!ok).opacity(ok ? 1 : 0.5).frame(maxWidth: .infinity).padding(.top, 14)
+        }
+        .frame(maxWidth: 480)
+        .onAppear { focused = true }
+    }
+    func ok(_ v: String, _ type: UITextContentType) -> Bool {
+        let t = v.trimmingCharacters(in: .whitespaces)
+        return type == .emailAddress ? (t.contains("@") && t.contains(".")) : !t.isEmpty
+    }
+    @ViewBuilder var messages: some View {
+        if let error { Text(error).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color(red: 1, green: 0.45, blue: 0.45)) }
+        if let info { Text(info).font(.system(size: 14)).foregroundStyle(.white.opacity(0.85)) }
+    }
+    func label(_ t: String) -> some View { Text(t).font(.system(size: 15, weight: .bold)).padding(.top, 4) }
+    func input<V: View>(_ v: V) -> some View {
+        v.font(.system(size: 17)).padding(.horizontal, 14).frame(height: 52)
+            .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .tint(th.accent)
+    }
+    func big(_ t: String, filled: Bool, small: Bool = false) -> some View {
+        Text(t).font(.system(size: 17, weight: .bold))
+            .frame(maxWidth: small ? 220 : .infinity).frame(height: 52)
+            .foregroundStyle(filled ? .black : .white)
+            .background(filled ? AnyShapeStyle(th.accent) : AnyShapeStyle(Color.clear), in: Capsule())
+            .overlay(Capsule().stroke(.white.opacity(filled ? 0 : 0.6), lineWidth: 1))
+    }
+
+    func go(_ op: @escaping () async throws -> Void) {
+        busy = true; error = nil; info = nil
         Task {
-            do {
-                if creating { try await acct.signUp(email.trimmingCharacters(in: .whitespaces), password) }
-                else { try await acct.signIn(email.trimmingCharacters(in: .whitespaces), password) }
-                dismiss()
-            } catch { message = error.localizedDescription; isError = true }
+            do { try await op(); if !required { dismiss() } } catch { self.error = error.localizedDescription }
             busy = false
         }
     }
+    func create() {
+        go {
+            try await acct.signUp(email.trimmingCharacters(in: .whitespaces), password)
+            await acct.setName(name)
+        }
+    }
     func forgot() {
-        busy = true
+        busy = true; error = nil
         Task {
-            do { try await acct.resetPassword(email.trimmingCharacters(in: .whitespaces)); message = "Check your email for a link to reset your password (look in junk too)."; isError = false }
-            catch { message = error.localizedDescription; isError = true }
+            do { try await acct.resetPassword(email.trimmingCharacters(in: .whitespaces)); info = "Check your email for a link (look in junk too). Then log in with your new password." }
+            catch { self.error = error.localizedDescription }
             busy = false
         }
     }

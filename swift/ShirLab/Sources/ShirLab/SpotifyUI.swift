@@ -436,7 +436,7 @@ struct SpotifyPlayer: View {
                         Button { p.repeatOne.toggle() } label: { Image(systemName: p.repeatOne ? "repeat.1" : "repeat").font(.system(size: 22)).foregroundStyle(p.repeatOne ? spGreen : .white) }
                     }.buttonStyle(Press()).foregroundStyle(.white).padding(.top, 10)
                     HStack(spacing: 24) {
-                        AirPlayButton().frame(width: 30, height: 30)
+                        HStack(spacing: 18) { AirPlayButton().frame(width: 30, height: 30); DevicesButton() }
                         Spacer()
                         ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
                         Button { withAnimation { showQueue = true } } label: { Image(systemName: "list.bullet").font(.system(size: 18)) }.buttonStyle(Press())
@@ -499,12 +499,12 @@ struct SpotifyPlayer: View {
 }
 
 
+/// Your account's initial at the top left (like Spotify); tap it for your account.
 struct SpProfileDot: View {
+    @LabState private var show = false
     var body: some View {
-        Button { NotificationCenter.default.post(name: .init("shirOpenSettings"), object: nil) } label: {
-            Text("S").font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
-                .frame(width: 32, height: 32).background(spGreen, in: Circle())
-        }.buttonStyle(Press())
+        Button { show = true } label: { AccountAvatar(size: 32) }.buttonStyle(Press())
+            .sheet(isPresented: $show) { AccountDetails() }
     }
 }
 

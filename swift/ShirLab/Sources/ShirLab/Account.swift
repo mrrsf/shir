@@ -1,6 +1,7 @@
 import Foundation
 import Security
 import UIKit
+import SwiftUI
 
 /// Shir accounts (Firebase Authentication, email + password) and library sync (Firestore users/{uid}).
 /// Everything goes through the plain REST APIs, so no Firebase SDK is needed. Each account can only read and
@@ -12,6 +13,16 @@ final class Account: ObservableObject {
     private let docBase = "https://firestore.googleapis.com/v1/projects/shir-admin/databases/(default)/documents/users/"
 
     @Published private(set) var email: String?
+    @Published private(set) var name: String? = UserDefaults.standard.string(forKey: "acctName")
+    /// First letter for the round avatar (name, else email).
+    var initial: String { String((name?.trimmingCharacters(in: .whitespaces).first ?? email?.first ?? "S")).uppercased() }
+    /// A steady colour per account, like Spotify's avatars.
+    var color: Color {
+        let palette: [Color] = [Color(red: 0.11, green: 0.73, blue: 0.33), Color(red: 0.98, green: 0.55, blue: 0.2), Color(red: 0.55, green: 0.45, blue: 0.95),
+                                Color(red: 0.95, green: 0.4, blue: 0.6), Color(red: 0.25, green: 0.7, blue: 0.95), Color(red: 0.95, green: 0.8, blue: 0.25)]
+        let h = (uid ?? email ?? "s").unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xffff }
+        return palette[h % palette.count]
+    }
     @Published private(set) var uid: String?
     @Published private(set) var emailVerified = false
     @Published private(set) var syncing = false
@@ -72,12 +83,22 @@ final class Account: ObservableObject {
         let j = try await authCall("signUp", ["email": email, "password": password, "returnSecureToken": true])
         try store(j)
         _ = try? await authCall("sendOobCode", ["requestType": "VERIFY_EMAIL", "idToken": idToken ?? ""])
+        emailVerified = false; UserDefaults.standard.set(false, forKey: "acctVerified")
         await firstSync()
+        Connect.shared.start()
     }
     func signIn(_ email: String, _ password: String) async throws {
         let j = try await authCall("signInWithPassword", ["email": email, "password": password, "returnSecureToken": true])
         try store(j)
+        if let t = idToken { await lookup(t) }
         await firstSync()
+        Connect.shared.start()
+    }
+    /// Saves the name on the account (shown on the profile).
+    func setName(_ n: String) async {
+        let v = n.trimmingCharacters(in: .whitespaces); guard !v.isEmpty else { return }
+        name = v; UserDefaults.standard.set(v, forKey: "acctName")
+        if let t = try? await token() { _ = try? await authCall("update", ["idToken": t, "displayName": v, "returnSecureToken": false]) }
     }
     func resetPassword(_ email: String) async throws {
         _ = try await authCall("sendOobCode", ["requestType": "PASSWORD_RESET", "email": email])
@@ -88,8 +109,10 @@ final class Account: ObservableObject {
     }
     func signOut() {
         pushTask?.cancel()
+        Connect.shared.stop()
         uid = nil; email = nil; idToken = nil; emailVerified = false; lastSync = nil
-        for k in ["acctEmail", "acctUid", "acctVerified", "acctLastRemoteStamp"] { UserDefaults.standard.removeObject(forKey: k) }
+        name = nil
+        for k in ["acctEmail", "acctUid", "acctVerified", "acctLastRemoteStamp", "acctName"] { UserDefaults.standard.removeObject(forKey: k) }
         Keychain.delete("shirRefreshToken")
         lastRemoteStamp = 0
     }
@@ -117,12 +140,18 @@ final class Account: ObservableObject {
         idToken = t
         tokenExpiry = Date().addingTimeInterval((Double(j["expires_in"] as? String ?? "3600") ?? 3600) - 120)
         if let n = j["refresh_token"] as? String { Keychain.set(n, "shirRefreshToken") }
+        await lookup(t)
+        return t
+    }
+    private func lookup(_ t: String) async {
         if let info = try? await authCall("lookup", ["idToken": t]), let u = (info["users"] as? [[String: Any]])?.first {
+            if let n = u["displayName"] as? String, !n.isEmpty { name = n; UserDefaults.standard.set(n, forKey: "acctName") }
             emailVerified = u["emailVerified"] as? Bool ?? false
             UserDefaults.standard.set(emailVerified, forKey: "acctVerified")
         }
-        return t
     }
+    /// Asks Firebase again whether the email link has been tapped.
+    func refreshVerified() async { if let t = try? await token() { await lookup(t) } }
 
     // MARK: Library sync
 
