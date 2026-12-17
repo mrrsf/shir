@@ -103,7 +103,8 @@ struct AccountGate: View {
     @LabState private var checking = false
     @LabState private var note: String?
     var body: some View {
-        if !acct.signedIn {
+        if Lab.on { EmptyView() }
+        else if !acct.signedIn {
             AccountSheet(required: true).transition(.opacity)
         } else if !acct.emailVerified {
             VStack(spacing: 18) {

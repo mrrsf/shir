@@ -16,6 +16,10 @@ final class DownloadJob {
     private(set) var error: String?
     /// Downloaded by the app itself, so it carries on when the hidden page restarts.
     var native = false
+    /// The direct link and the file's first bytes, for LongSong.
+    var link: URL?, head: Data?
+    /// The song is already playing from the link: fetch the rest in small steps, so it doesn't compete with the sound.
+    var gentle = false
     private let writer: FileHandle?
     private var waiters: [CheckedContinuation<URL, Error>] = []
     private var startWaiters: [CheckedContinuation<Void, Error>] = []

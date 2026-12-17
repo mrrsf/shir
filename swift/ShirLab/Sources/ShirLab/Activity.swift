@@ -92,7 +92,7 @@ final class ShirActivity: ObservableObject {
         report(force: true, includeRecent: true)
     }
 
-    func onPlayback() { report(force: false); Connect.shared.playbackChanged() }
+    func onPlayback() { report(force: false); Connect.shared.playbackChanged(); WatchLink.shared.changed() }
 
     private func report(force: Bool, includeRecent: Bool = false) {
         guard enabled else { return }

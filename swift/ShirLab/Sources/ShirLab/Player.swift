@@ -186,9 +186,9 @@ final class Player: ObservableObject {
                 }
                 total += 1; quiet += 1
                 if let job, job.written != bytes { bytes = job.written; quiet = 0 }
-                guard quiet >= (self.videoOn ? 200 : 80) || total >= 300 else { continue }      // a video needs longer to get going
+                guard quiet >= (self.videoOn ? 200 : 80) || total >= (self.longId == t.id ? 80 : 300) else { continue }      // a video needs longer to get going
                 self.logPlayerState(t, item, job)
-                if quiet >= 80, let job, !job.done { job.fail("download stuck") }   // the retry starts a new one
+                if quiet >= 80, self.longId != t.id, let job, !job.done { job.fail("download stuck") }   // the retry starts a new one
                 self.recover(t, at: from)
                 return
             }
@@ -197,6 +197,11 @@ final class Player: ObservableObject {
     private func recover(_ t: Track, at: Double) {
         installPlayer()
         resumeAt = (t.id, at)
+        if longId == t.id {
+            Backend.shared.addLog("long song \(t.id): didn't start, using the normal way")
+            noLong.insert(t.id); longId = nil; longSong = nil; streamJob?.gentle = false
+            start(again: true); return
+        }
         if retriedId != t.id {
             retriedId = t.id
             Backend.shared.addLog("no sound \(t.id): trying again with a new player")
@@ -473,6 +478,9 @@ final class Player: ObservableObject {
     }
 
     private var streamLoader: StreamLoader?
+    private var longSong: LongSong?
+    private var longId: String?                  // the song playing that way now
+    private var noLong = Set<String>()           // songs it didn't work for: the normal way
 
     /// Safety net: if streaming fails, play the finished download from where it stopped.
     private func watchStream(_ t: Track, _ item: AVPlayerItem) {
@@ -482,6 +490,7 @@ final class Player: ObservableObject {
                 guard current?.id == t.id, player.currentItem === item else { return }
                 if item.status == .failed {
                     Backend.shared.addLog("stream failed, using file: \(item.error?.localizedDescription ?? "")")
+                    if longId == t.id { recover(t, at: time); return }
                     loading = true
                     guard let url = try? await Library.shared.job(for: t.id).finished(), current?.id == t.id else {
                         if current?.id == t.id, player.currentItem === item { recover(t, at: time) }
@@ -534,7 +543,7 @@ final class Player: ObservableObject {
     private func makeItem(_ t0: Track) async throws -> AVPlayerItem {
         let lib = Library.shared
         let t = t0
-        streamJob = nil
+        streamJob = nil; longId = nil; longSong = nil
         if lib.hasAudio(t.id) {
             let url = lib.fileURL(t.id)
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
@@ -546,6 +555,13 @@ final class Player: ObservableObject {
         if durations[t0.id] == nil && t0.duration <= 20 && job.durationMs <= 0 { fetchTrueLength(t0, audioId: t.id) }
         if job.durationMs > 0, current?.id == t0.id { duration = job.durationMs / 1000; if t0.duration > 20, duration > Double(t0.duration) + 8 { duration = Double(t0.duration) }; durations[t.id] = duration; durations[t0.id] = duration }
         if job.done { return AVPlayerItem(url: lib.fileURL(t.id)) }
+        if job.length > LongSong.from, job.written < job.length / 2, !noLong.contains(t0.id), current?.id == t0.id,
+           let link = job.link, let head = job.head, let long = LongSong.make(head, link, length: job.length) {
+            longSong = long.loader; longId = t0.id; streamJob = job; job.gentle = true
+            player.automaticallyWaitsToMinimizeStalling = true
+            Backend.shared.addLog("long song \(t0.id): starting before it's downloaded")
+            return long.item
+        }
         let loader = StreamLoader(job: job)
         streamLoader = loader
         if current?.id == t0.id { streamJob = job }

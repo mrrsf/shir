@@ -1,0 +1,56 @@
+name: Shir tests (simulators)
+# Builds the iPhone and Watch apps for the simulators, runs them and keeps the log and screenshots. Publishes nothing.
+on:
+  push:
+    branches: [lab]
+permissions:
+  contents: read
+concurrency: { group: shir-lab, cancel-in-progress: true }
+jobs:
+  test:
+    if: github.repository_owner == github.actor
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: "27.2" }
+      - run: brew install xcodegen
+      - name: Build
+        run: |
+          set -o pipefail
+          cd swift/ShirLab && xcodegen generate --spec project.yml
+          xcrun simctl list runtimes | tail -8; xcrun simctl list pairs | head -20
+          xcodebuild build -project ShirSwift.xcodeproj -scheme Shir -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO MARKETING_VERSION=0.1 CURRENT_PROJECT_VERSION=1 2>&1 | tee "$RUNNER_TEMP/build.txt" | grep -E "error:|warning: .*(Watch|LongSong)|BUILD" | sort -u | head -60
+          ls "$RUNNER_TEMP/dd/Build/Products" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Shir.app/Watch"
+      - name: Run
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"; O="$RUNNER_TEMP/out"; P="$RUNNER_TEMP/dd/Build/Products"
+          python3 - > "$RUNNER_TEMP/ids" <<'PY'
+          import json,subprocess
+          d=json.loads(subprocess.check_output(['xcrun','simctl','list','-j','devices','available']))['devices']
+          ph=[x for r,l in sorted(d.items()) if 'iOS' in r for x in l if 'iPhone' in x['name']]
+          wa=[x for r,l in sorted(d.items()) if 'watchOS' in r for x in l]
+          p=next((x for x in ph if 'Duo' in x['name']),ph[-1]) if ph else None
+          w=wa[-1] if wa else None; s=wa[0] if wa else None
+          print(p['udid'] if p else '', w['udid'] if w else '', s['udid'] if s else ''); import sys; print([x['name'] for x in ph],[x['name'] for x in wa],file=sys.stderr)
+          PY
+          read PH W1 W2 < "$RUNNER_TEMP/ids"
+          if [ -n "$PH" ]; then
+            xcrun simctl boot "$PH"; xcrun simctl bootstatus "$PH" -b >/dev/null
+            xcrun simctl install "$PH" "$P/Debug-iphonesimulator/Shir.app"
+            xcrun simctl launch "$PH" com.shirmusic.app; sleep 12; xcrun simctl io "$PH" screenshot "$O/phone-signin.png"; xcrun simctl terminate "$PH" com.shirmusic.app
+            (xcrun simctl launch --console-pty "$PH" com.shirmusic.app -lab > "$O/phone.txt" 2>&1 &) ; sleep 75; xcrun simctl io "$PH" screenshot "$O/phone-player.png"; xcrun simctl shutdown "$PH" || true
+          fi
+          for W in $W1 $W2; do
+            xcrun simctl boot "$W" || true; xcrun simctl bootstatus "$W" -b >/dev/null
+            xcrun simctl install "$W" "$P/Debug-watchsimulator/ShirWatch.app"
+            for G in player more library list; do
+              xcrun simctl launch "$W" com.shirmusic.app.watchkitapp -demo -page=$G; sleep 9; xcrun simctl io "$W" screenshot "$O/watch-$G-${W:0:4}.png"; xcrun simctl terminate "$W" com.shirmusic.app.watchkitapp || true
+            done
+            xcrun simctl launch "$W" com.shirmusic.app.watchkitapp; sleep 6; xcrun simctl io "$W" screenshot "$O/watch-fresh-${W:0:4}.png"; xcrun simctl shutdown "$W" || true
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: lab, path: "${{ runner.temp }}/out" }

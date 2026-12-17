@@ -325,6 +325,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
                     throw NSError(domain: "Shir", code: 3, userInfo: [NSLocalizedDescriptionKey: "direct refused \(hs)/\(p?.0 ?? 0)"])
                 }
                 addLog(String(format: "timing \(job.videoId): direct first bytes %.2fs", Date().timeIntervalSince(t0)))
+                job.link = url; job.head = hd
                 job.started(length: length, durationMs: durationMs)
                 job.append(hd)
                 // Rest of the song: 512 KB pieces, 4 downloading at once, handed to the player in order.
@@ -349,7 +350,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
                     }
                 }
                 for (i, st) in starts.enumerated() {
-                    var k = i; while k < min(starts.count, i + 4) { if tasks[k] == nil { tasks[k] = get(starts[k]) }; k += 1 }
+                    var k = i; while k < min(starts.count, i + (job.gentle ? 1 : 4)) { if tasks[k] == nil { tasks[k] = get(starts[k]) }; k += 1 }
                     let d = try await tasks[i]!.value
                     tasks[i] = nil
                     job.append(d); off = st + d.count
