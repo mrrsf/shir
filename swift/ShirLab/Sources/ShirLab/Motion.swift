@@ -191,7 +191,8 @@ extension View { func pageEdge() -> some View { modifier(PageEdge()) } }
 /// Buttons, cards and rows sink slightly while pressed.
 struct Press: ButtonStyle {
     func makeBody(configuration c: Configuration) -> some View {
-        c.label.scaleEffect(c.isPressed ? 0.96 : 1).opacity(c.isPressed ? 0.7 : 1)
+        c.label.contentShape(Rectangle())   // the whole button takes taps, also where it's only an outline
+            .scaleEffect(c.isPressed ? 0.96 : 1).opacity(c.isPressed ? 0.7 : 1)
             .animation(c.isPressed ? .easeOut(duration: 0.08) : .spring(response: 0.3, dampingFraction: 0.7), value: c.isPressed)
     }
 }

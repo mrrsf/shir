@@ -47,7 +47,7 @@ struct DevicesSheet: View {
                 Spacer()
                 if on { Image(systemName: "speaker.wave.2.fill").foregroundStyle(spGreen) }
             }.contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 
@@ -60,7 +60,7 @@ struct DevicesButton: View {
         Button { show = true } label: {
             Image(systemName: "hifispeaker.and.homepod").font(.system(size: size)).foregroundStyle(c.remote != nil ? spGreen : .white)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
         .sheet(isPresented: $show) { DevicesSheet() }
     }
 }
@@ -82,8 +82,8 @@ struct RemoteBar: View {
                     }.font(.system(size: 12, weight: .semibold)).foregroundStyle(spGreen)
                 }
                 Spacer(minLength: 6)
-                Button { c.send("pause", to: d.id) } label: { Image(systemName: "pause.fill").font(.system(size: 22)).frame(width: 40, height: 40) }.buttonStyle(.plain)
-                Button { c.send("next", to: d.id) } label: { Image(systemName: "forward.fill").font(.system(size: 20)).frame(width: 40, height: 40) }.buttonStyle(.plain)
+                Button { c.send("pause", to: d.id) } label: { Image(systemName: "pause.fill").font(.system(size: 22)).frame(width: 40, height: 40) }.buttonStyle(Press())
+                Button { c.send("next", to: d.id) } label: { Image(systemName: "forward.fill").font(.system(size: 20)).frame(width: 40, height: 40) }.buttonStyle(Press())
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 10).padding(.vertical, 8)
@@ -115,7 +115,7 @@ struct AccountGate: View {
                 Button { check() } label: {
                     HStack { if checking { ProgressView() } else { Text("I've verified my email").bold() } }
                         .frame(maxWidth: 280).frame(height: 50).background(spGreen, in: Capsule()).foregroundStyle(.black)
-                }.buttonStyle(.plain)
+                }.buttonStyle(Press())
                 Button("Send the email again") { Task { try? await acct.resendVerification(); note = "Sent. It can take a minute to arrive." } }
                 if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
                 Button("Use a different account", role: .destructive) { acct.signOut() }.font(.footnote)

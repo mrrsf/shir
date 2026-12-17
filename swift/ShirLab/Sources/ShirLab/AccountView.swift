@@ -75,9 +75,9 @@ struct AccountDetails: View {
                     Text("Your liked songs, playlists, downloads list, recently played and recent searches are the same on every phone you sign in to.")
                         .font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 20)
                     VStack(spacing: 12) {
-                        Button { Task { await acct.push(); note = "Synced" } } label: { pill("Sync now", filled: false) }.buttonStyle(.plain)
-                        Button { if let e = acct.email { Task { try? await acct.resetPassword(e); note = "We emailed you a link to change your password." } } } label: { pill("Change password", filled: false) }.buttonStyle(.plain)
-                        Button { confirmOut = true } label: { pill("Log out", filled: true) }.buttonStyle(.plain)
+                        Button { Task { await acct.push(); note = "Synced" } } label: { pill("Sync now", filled: false) }.buttonStyle(Press())
+                        Button { if let e = acct.email { Task { try? await acct.resetPassword(e); note = "We emailed you a link to change your password." } } } label: { pill("Change password", filled: false) }.buttonStyle(Press())
+                        Button { confirmOut = true } label: { pill("Log out", filled: true) }.buttonStyle(Press())
                     }
                     if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
                 }
@@ -132,13 +132,14 @@ struct AccountSheet: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [th.accent.opacity(0.35), Color(white: 0.06), Color(white: 0.06)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            Color(white: 0.06).ignoresSafeArea()     // solid: this screen lies over Home
+            LinearGradient(colors: [th.accent.opacity(0.35), .clear, .clear], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     if step != .welcome {
-                        Button { back() } label: { Image(systemName: "chevron.left").font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44) }
+                        Button { back() } label: { Image(systemName: "chevron.left").font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44) }.buttonStyle(Press())
                     } else if !required {
-                        Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 44) }
+                        Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 44) }.buttonStyle(Press())
                     }
                     Spacer()
                     if step != .welcome { Text(title).font(.system(size: 16, weight: .bold)) ; Spacer(); Color.clear.frame(width: 44, height: 44) }
@@ -179,8 +180,8 @@ struct AccountSheet: View {
             Text("Kosher music.\nAll in one place.").font(.system(size: 32, weight: .heavy)).multilineTextAlignment(.center).padding(.top, 10)
             Text("Free on Shir.").font(.system(size: 20, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
             Spacer(minLength: 40)
-            Button { step = .email } label: { big("Sign up free", filled: true) }.buttonStyle(.plain)
-            Button { step = .login } label: { big("Log in", filled: false) }.buttonStyle(.plain)
+            Button { step = .email } label: { big("Sign up free", filled: true) }.buttonStyle(Press())
+            Button { step = .login } label: { big("Log in", filled: false) }.buttonStyle(Press())
             Spacer(minLength: 30)
         }.frame(maxWidth: 420).frame(maxWidth: .infinity)
     }
@@ -190,12 +191,17 @@ struct AccountSheet: View {
             label("Email")
             input(TextField("", text: $email).keyboardType(.emailAddress).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled())
             label("Password")
-            input(SecureField("", text: $password).textContentType(.password))
+            input(SecureField("", text: $password).textContentType(.password).submitLabel(.go).onSubmit(logIn))
             messages
-            Button { go { try await acct.signIn(email.trimmingCharacters(in: .whitespaces), password) } } label: { big(busy ? "…" : "Log in", filled: true) }
-                .buttonStyle(.plain).disabled(busy || email.isEmpty || password.isEmpty).opacity(email.isEmpty || password.isEmpty ? 0.5 : 1).padding(.top, 8)
+            Button(action: logIn) { big(busy ? "…" : "Log in", filled: true) }
+                .buttonStyle(Press()).disabled(busy).opacity(email.isEmpty || password.isEmpty ? 0.5 : 1).padding(.top, 8)
             Button("Forgot your password?") { error = nil; step = .forgot }.font(.system(size: 14, weight: .semibold)).frame(maxWidth: .infinity)
-        }.padding(.top, 20).frame(maxWidth: 480)
+        }.padding(.top, 20).frame(maxWidth: 480).frame(maxWidth: .infinity)
+    }
+    func logIn() {
+        guard !busy else { return }
+        guard !email.isEmpty, !password.isEmpty else { error = "Type your email and password first."; return }
+        go { try await acct.signIn(email.trimmingCharacters(in: .whitespaces), password) }
     }
 
     func field(_ q: String, _ hint: String, _ v: Binding<String>, _ type: UITextContentType, next: String, _ go: @escaping () -> Void) -> some View {
@@ -207,11 +213,11 @@ struct AccountSheet: View {
                 .focused($focused).submitLabel(.next).onSubmit { if ok(v.wrappedValue, type) { go() } })
             Text(hint).font(.footnote).foregroundStyle(.white.opacity(0.7))
             messages
-            Button { go() } label: { big(busy ? "…" : next, filled: true, small: true) }.buttonStyle(.plain)
+            Button { go() } label: { big(busy ? "…" : next, filled: true, small: true) }.buttonStyle(Press())
                 .disabled(busy || !ok(v.wrappedValue, type)).opacity(ok(v.wrappedValue, type) ? 1 : 0.5)
                 .frame(maxWidth: .infinity).padding(.top, 14)
         }
-        .frame(maxWidth: 480)
+        .frame(maxWidth: 480).frame(maxWidth: .infinity)
         .onAppear { focused = true }
     }
     func secure(_ q: String, _ hint: String, next: String, ok: Bool, _ go: @escaping () -> Void) -> some View {
@@ -219,10 +225,10 @@ struct AccountSheet: View {
             Text(q).font(.system(size: 26, weight: .bold)).padding(.top, 20)
             input(SecureField("", text: $password).textContentType(.newPassword).focused($focused).submitLabel(.next).onSubmit { if ok { go() } })
             Text(hint).font(.footnote).foregroundStyle(.white.opacity(0.7))
-            Button { go() } label: { big(next, filled: true, small: true) }.buttonStyle(.plain)
+            Button { go() } label: { big(next, filled: true, small: true) }.buttonStyle(Press())
                 .disabled(!ok).opacity(ok ? 1 : 0.5).frame(maxWidth: .infinity).padding(.top, 14)
         }
-        .frame(maxWidth: 480)
+        .frame(maxWidth: 480).frame(maxWidth: .infinity)
         .onAppear { focused = true }
     }
     func ok(_ v: String, _ type: UITextContentType) -> Bool {
@@ -234,11 +240,7 @@ struct AccountSheet: View {
         if let info { Text(info).font(.system(size: 14)).foregroundStyle(.white.opacity(0.85)) }
     }
     func label(_ t: String) -> some View { Text(t).font(.system(size: 15, weight: .bold)).padding(.top, 4) }
-    func input<V: View>(_ v: V) -> some View {
-        v.font(.system(size: 17)).padding(.horizontal, 14).frame(height: 52)
-            .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .tint(th.accent)
-    }
+    func input<V: View>(_ v: V) -> some View { InputBox(field: v).tint(th.accent) }
     func big(_ t: String, filled: Bool, small: Bool = false) -> some View {
         Text(t).font(.system(size: 17, weight: .bold))
             .frame(maxWidth: small ? 220 : .infinity).frame(height: 52)
@@ -267,5 +269,17 @@ struct AccountSheet: View {
             catch { self.error = error.localizedDescription }
             busy = false
         }
+    }
+}
+
+/// A text box you can tap anywhere, not just on the line of text.
+private struct InputBox<Field: View>: View {
+    let field: Field
+    @FocusState private var typing: Bool
+    var body: some View {
+        field.focused($typing).font(.system(size: 17)).padding(.horizontal, 14).frame(height: 52)
+            .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+            .onTapGesture { typing = true }
     }
 }
