@@ -38,6 +38,7 @@ import UIKit
                    let img = await Task.detached(priority: .userInitiated, operation: { UIImage(data: d)?.preparingForDisplay() }).value {
                     cache.setObject(img, forKey: url as NSURL, cost: Int(img.size.width * img.scale * img.size.height * img.scale) * 4); return img
                 }
+                if url.lastPathComponent == "hq720.jpg" { return await load(url.deletingLastPathComponent().appendingPathComponent("mqdefault.jpg")) }   // older videos have no sharp one
                 if attempt == 0 { let old = session; session = ImageStore.makeSession(); old.finishTasksAndInvalidate() }
             }
             return nil

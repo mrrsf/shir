@@ -393,7 +393,7 @@ struct SearchView: View {
     }
     func openRecent(_ r: RecentItem) {
         switch r.kind {
-        case .song: recent.add(r); if let t = r.track { Player.shared.play(t) }
+        case .song: recent.add(r); if let t = r.track { if t.videoType == "video" { VideoScreen.shared.open(t) } else { Player.shared.play(t) } }
         case .artist: recent.add(r); focused = false; Nav.shared.open(.artist(r.id, r.title))
         case .album: recent.add(r); focused = false; Nav.shared.open(.album(r.id))
         case .query: q = r.title; submit()
@@ -485,7 +485,7 @@ struct SearchHitRow: View {
     func open() {
         opened()
         switch h {
-        case let .song(t): RecentSearches.shared.add(.song(t)); Player.shared.play(t)     // similar kosher songs follow
+        case let .song(t): RecentSearches.shared.add(.song(t)); if t.videoType == "video" { VideoScreen.shared.open(t) } else { Player.shared.play(t) }     // similar kosher songs follow
         case let .artist(a): RecentSearches.shared.add(.artist(a.id, a.name, a.thumb)); Hints.note(a); Nav.shared.open(.artist(a.id, a.name))
         case let .album(a): RecentSearches.shared.add(.album(a)); Hints.note(a); Nav.shared.open(.album(a.id))
         }

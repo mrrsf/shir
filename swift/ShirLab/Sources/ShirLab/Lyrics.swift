@@ -40,7 +40,7 @@ enum LRC {
     func load(_ t: Track) {
         guard forId != t.id else { return }
         forId = t.id; chosen = 0
-        if let c = cache[t.id] { results = c; return }
+        if let c = cache[t.id] { results = c; loading = false; return }
         results = []; loading = true
         Task {
             let artist = t.artists.first?.name ?? ""

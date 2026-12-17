@@ -72,9 +72,9 @@ struct ReleaseRow: View {
 struct VideoCard: View {
     let t: Track; let list: [Track]; let i: Int
     var body: some View {
-        Button { Player.shared.play(list, at: i) } label: {
+        Button { VideoScreen.shared.open(t) } label: {
             VStack(alignment: .leading, spacing: 6) {
-                RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(t.id)/hqdefault.jpg")) { $0.resizable().scaledToFill() } placeholder: { Theme.shared.container }
+                RemoteImage(url: artURL("https://i.ytimg.com/vi/\(t.id)/mqdefault.jpg")) { $0.resizable().scaledToFill() } placeholder: { Theme.shared.container }
                     .frame(width: 260, height: 146).clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(Image(systemName: "play.circle.fill").font(.largeTitle).foregroundStyle(.white.opacity(0.9)))
                 Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)

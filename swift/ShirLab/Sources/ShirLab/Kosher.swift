@@ -56,7 +56,7 @@ final class Kosher: ObservableObject {
         if t.videoType == "video" && !Prefs.shared.musicVideos { return false }
         return whitelist.allowsSong(Kosher.ks(t))
     }
-    func okSong(_ s: KosherSong) -> Bool { whitelist.allowsSong(s) }
+    func okSong(_ s: KosherSong) -> Bool { (s.musicVideoType != "video" || Prefs.shared.musicVideos) && whitelist.allowsSong(s) }
     func okAlbum(_ a: KosherAlbum) -> Bool { whitelist.allows(.album(a)) }
     func okItem(_ i: KosherFeedItem) -> Bool {
         switch i { case let .song(s): return okSong(s); case let .album(a): return okAlbum(a); case let .artist(a): return whitelist.allows(.artist(name: a.title)) }

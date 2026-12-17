@@ -289,7 +289,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         })
         add("Top songs", songCards(h.topSongs.filter(k.okSong).map(Kosher.track)))
         add("Popular albums", h.featuredAlbums.filter(k.okAlbum).map { .album(Kosher.album($0)) })
-        for s in h.sections where s.title != "Featured albums" {      // already there as Popular albums
+        for s in h.sections where s.title != "Featured albums" && s.title != "Featured videos" {      // already there as Popular albums
             let items = s.items.filter(k.okItem)
             let list = items.compactMap { i -> Track? in if case let .song(x) = i { Kosher.track(x) } else { nil } }
             add(s.title, items.compactMap { i in

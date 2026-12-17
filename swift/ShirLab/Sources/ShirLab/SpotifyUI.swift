@@ -1309,7 +1309,7 @@ struct SpotifyThemePage: View {
 }
 
 
-/// Opens the single/album page a song belongs to, at once; the page finds the album itself. Music videos just play.
+/// Opens the single/album page a song belongs to, at once; the page finds the album itself. Music videos open in the video player.
 @MainActor func openAlbum(_ t: Track, orElse: @escaping () -> Void) {
-    if t.videoType == "video" { orElse() } else { Nav.shared.open(.songAlbum(t)) }
+    if t.videoType == "video" { VideoScreen.shared.open(t) } else { Nav.shared.open(.songAlbum(t)) }
 }

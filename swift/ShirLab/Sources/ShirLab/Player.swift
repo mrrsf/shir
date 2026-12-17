@@ -54,17 +54,18 @@ final class Player: ObservableObject {
     init() {
         installPlayer()
         watchAudioSystem()
-        endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.trackEnded() }
+        endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] n in
+            let ended = (n.object as? AVPlayerItem).map(ObjectIdentifier.init)
+            MainActor.assumeIsolated { if let self, let now = self.player.currentItem, ended == ObjectIdentifier(now) { self.trackEnded() } }
         }
         let c = MPRemoteCommandCenter.shared()
-        c.playCommand.addTarget { [weak self] _ in self?.resume(); return .success }
-        c.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
-        c.togglePlayPauseCommand.addTarget { [weak self] _ in self?.toggle(); return .success }
-        c.nextTrackCommand.addTarget { [weak self] _ in self?.next(); return .success }
-        c.previousTrackCommand.addTarget { [weak self] _ in self?.previous(); return .success }
+        c.playCommand.addTarget { [weak self] _ in if VideoScreen.shared.isOpen { VideoScreen.shared.play() } else { self?.resume() }; return .success }
+        c.pauseCommand.addTarget { [weak self] _ in if VideoScreen.shared.isOpen { VideoScreen.shared.pause() } else { self?.pause() }; return .success }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in if VideoScreen.shared.isOpen { VideoScreen.shared.toggle() } else { self?.toggle() }; return .success }
+        c.nextTrackCommand.addTarget { [weak self] _ in VideoScreen.shared.close(); self?.next(); return .success }
+        c.previousTrackCommand.addTarget { [weak self] _ in VideoScreen.shared.close(); self?.previous(); return .success }
         c.changePlaybackPositionCommand.addTarget { [weak self] e in
-            if let e = e as? MPChangePlaybackPositionCommandEvent { self?.seek(e.positionTime) }
+            if let e = e as? MPChangePlaybackPositionCommandEvent { if VideoScreen.shared.isOpen { VideoScreen.shared.seek(e.positionTime) } else { self?.seek(e.positionTime) } }
             return .success
         }
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -222,7 +223,7 @@ final class Player: ObservableObject {
         guard let t = current else { return }
         Task {
             guard let more = try? await Backend.shared.upNext(t.id) else { return }
-            let add = more.filter { $0.id != t.id && Kosher.shared.ok($0) }.prefix(40)
+            let add = more.filter { $0.videoType != "video" && $0.id != t.id && Kosher.shared.ok($0) }.prefix(40)
             guard current?.id == t.id else { return }
             queue = [t] + add; index = 0; radioFor = t.id; radio = true
             prefetchAhead()
@@ -242,12 +243,12 @@ final class Player: ObservableObject {
 
     func removeFromQueue(at i: Int) { guard queue.indices.contains(i), i != index else { return }; queue.remove(at: i); if i < index { index -= 1 } }
 
-    func next() {
+    func next(auto: Bool = false) {
         guard !queue.isEmpty else { return }
         if shuffle, queue.count > 1 {
             var n = index; while n == index { n = Int.random(in: 0..<queue.count) }; index = n
         } else if index + 1 < queue.count { index += 1 } else if repeatAll { index = 0 } else { return }
-        start()
+        start(auto: auto)
     }
     func previous() {
         if time > 4 { seek(0); return }
@@ -294,7 +295,7 @@ final class Player: ObservableObject {
         if let r = s.range(of: #"(?:v=|youtu\.be/|shorts/|embed/)[A-Za-z0-9_-]{11}"#, options: .regularExpression) { return (String(s[r].suffix(11)), true) }
         return (s.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil ? s : nil, false)
     }
-    func pause() { interrupted = false; soundWatch?.cancel(); player.pause(); isPlaying = false; updateNowPlaying(); saveSession(); ShirActivity.shared.onPlayback() }
+    func pause() { if loading { loadTask?.cancel(); loading = false }; interrupted = false; soundWatch?.cancel(); player.pause(); isPlaying = false; updateNowPlaying(); saveSession(); ShirActivity.shared.onPlayback() }
     /// Signing out: stops the music and empties the player, so nothing can carry on from the lock screen or the car.
     func stop() {
         loadTask?.cancel(); soundWatch?.cancel()
@@ -321,19 +322,22 @@ final class Player: ObservableObject {
     private func trackEnded() {
         if sleepAtSongEnd { sleepAtSongEnd = false; pause(); return }
         if repeatOne { seek(0); player.play(); return }
-        if index + 1 < queue.count || shuffle { next() }
-        else if repeatAll, !queue.isEmpty { index = 0; start() }
+        if index + 1 < queue.count || shuffle { next(auto: true) }
+        else if repeatAll, !queue.isEmpty { index = 0; start(auto: true) }
         else { isPlaying = false; updateNowPlaying(); ShirActivity.shared.onPlayback() }
     }
 
     // MARK: Loading
     /// `again`: another try at the same song, so it isn't counted as a new play.
-    private func start(again: Bool = false) {
+    /// `auto`: started by itself after another song.
+    private func start(again: Bool = false, auto: Bool = false) {
         guard let t = current else { return }
+        if VideoScreen.shared.isOpen { VideoScreen.shared.close() }
         loadTask?.cancel(); soundWatch?.cancel(); interrupted = false
         if !again { retriedId = nil }
         player.pause(); player.replaceCurrentItem(with: nil)
         time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; isPlaying = false; loading = true; loadingSince = Date()
+        if t.videoType == "video" { startSong(for: t, auto: auto); return }
         if !again { Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t) }
         updateNowPlaying()
         let t0 = Date()
@@ -358,11 +362,43 @@ final class Player: ObservableObject {
                 }
                 self.fillRadioIfNeeded()
             } catch {
-                guard self.current?.id == t.id else { return }
+                guard !Task.isCancelled, self.current?.id == t.id else { return }
                 self.loading = false; self.error = "Couldn't play this song"
                 Backend.shared.addLog("play failed \(t.id): \(error.localizedDescription)")
             }
         }
+    }
+
+    /// The song list never plays a music video: its studio song takes its place (own cover, title and length). A video
+    /// with no studio song is skipped if it came up by itself; if you picked it, its sound plays.
+    private func startSong(for v: Track, auto: Bool) {
+        updateNowPlaying()
+        loadTask = Task { [weak self] in
+            let song = await self?.song(for: v)
+            guard let self, !Task.isCancelled, self.current?.id == v.id else { return }
+            if song == nil && auto {
+                self.queue.remove(at: self.index)
+                if self.queue.isEmpty { self.stop() } else if self.queue.indices.contains(self.index) { self.start(auto: true) }
+                else { self.index = self.queue.count - 1; self.loading = false; self.updateNowPlaying() }
+                return
+            }
+            var s = song ?? v
+            if song == nil { s.videoType = "sound" }
+            if let r = self.resumeAt, r.id == v.id { self.resumeAt = (s.id, r.t) }
+            self.queue[self.index] = s
+            self.start()
+        }
+    }
+    private var songs: [String: Track?] = [:]
+    /// The studio song of a music video; nil if there's none or the filter doesn't allow it.
+    private func song(for v: Track) async -> Track? {
+        if let known = songs[v.id] { return known }
+        let found: Track?
+        do { found = try await Backend.shared.call("songVersion", [v.id, v.title, v.artists.first?.name ?? "", v.artists.first?.id ?? ""], as: Track?.self) } catch { return nil }
+        let s = found.flatMap { Kosher.shared.ok($0) ? $0 : nil }
+        if let s { Backend.shared.addLog("song version \(v.id) → \(s.id)") }
+        songs[v.id] = .some(s)
+        return s
     }
 
     private var streamLoader: StreamLoader?
@@ -424,15 +460,10 @@ final class Player: ObservableObject {
         }
     }
     /// Cached file if we have it; otherwise stream the download as it arrives.
-    private var songIds: [String: String] = [:]
     private func makeItem(_ t0: Track) async throws -> AVPlayerItem {
         let lib = Library.shared
-        var t = t0
+        let t = t0
         streamJob = nil
-        // Music video → play the studio song version instead, if YouTube has one.
-        t.id = await audioId(for: t0)
-        // The studio version must pass the filter too (e.g. a song blocked by the admin).
-        if t.id != t0.id && Kosher.shared.whitelist.isBlockedSong(t.id) { t.id = t0.id }
         if lib.hasAudio(t.id) {
             let url = lib.fileURL(t.id)
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
@@ -454,20 +485,15 @@ final class Player: ObservableObject {
     private func prefetchAhead() {
         for t in queue.dropFirst(index + 1).prefix(2) {
             Task {
-                // Music videos play as their studio song version: fetch that one, not the video's audio.
-                let id = await audioId(for: t)
+                var id = t.id
+                if t.videoType == "video" {
+                    guard let s = await song(for: t) else { return }
+                    if let i = queue.firstIndex(where: { $0.id == t.id }), i != index { queue[i] = s }
+                    id = s.id
+                }
                 if !Library.shared.hasAudio(id) { _ = Library.shared.job(for: id) }
             }
         }
-    }
-    /// The ID whose audio actually plays for this track (studio version for a music video, when YouTube has one).
-    private func audioId(for t: Track) async -> String {
-        guard t.videoType == "video", !Library.shared.hasAudio(t.id) else { return t.id }
-        if let c = songIds[t.id] { return c.isEmpty ? t.id : c }
-        let sid = try? await Backend.shared.call("songVersion", [t.id, t.title, t.artists.first?.name ?? "", t.artists.first?.id ?? ""], as: String?.self)
-        songIds[t.id] = sid ?? ""
-        if let sid { Backend.shared.addLog("song version \(t.id) → \(sid)") }
-        return sid ?? t.id
     }
 
     /// When near the end of the queue, adds kosher "up next" songs (like YouTube Music radio).
@@ -477,14 +503,16 @@ final class Player: ObservableObject {
         Task {
             guard let more = try? await Backend.shared.upNext(t.id), !queue.isEmpty else { return }
             let have = Set(queue.map(\.id))
-            let add = more.filter { !have.contains($0.id) && Kosher.shared.ok($0) }.prefix(20)
+            let add = more.filter { $0.videoType != "video" && !have.contains($0.id) && Kosher.shared.ok($0) }.prefix(20)
             queue.append(contentsOf: add)
             prefetchAhead()
         }
     }
 
     // MARK: Lock screen
+    func refreshNowPlaying() { updateNowPlaying() }
     private func updateNowPlaying() {
+        if VideoScreen.shared.isOpen { return }      // the lock screen shows the video
         guard let t = current else { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil; return }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: t.title,

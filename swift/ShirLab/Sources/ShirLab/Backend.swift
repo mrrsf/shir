@@ -54,6 +54,10 @@ func betterPhoto(_ s: String) -> String? { artistPhotos.first { s.contains($0.ke
 func artURL(_ s: String, _ size: Int = 544) -> URL? {
     guard !s.isEmpty else { return nil }
     if let better = betterPhoto(s) { return URL(string: better + "=w\(size)-h\(size)-l90-rj") }
+    // A video's own picture: the sharp one for big sizes (ImageStore falls back when a video doesn't have it).
+    if let m = s.range(of: #"ytimg\.com/vi(_webp)?/[A-Za-z0-9_-]{11}"#, options: .regularExpression) {
+        return URL(string: "https://i.ytimg.com/vi/\(s[m].suffix(11))/\(size > 240 ? "hq720" : "mqdefault").jpg")
+    }
     let r = s.replacingOccurrences(of: #"=w\d+-h\d+"#, with: "=w\(size)-h\(size)", options: .regularExpression)
     return URL(string: r.hasPrefix("//") ? "https:" + r : r)
 }

@@ -202,11 +202,18 @@ async function album(id) {
   const songs = (a.contents || []).map(songOf).filter(Boolean).map(s => ({ ...s, artists: s.artists.length ? s.artists : art, thumb: s.thumb || thumbOf(h), album: { id, name: h?.title?.toString?.() || '' } }));
   return { title: h?.title?.toString?.() || '', artists: art, year: h?.subtitle?.toString?.().match(/\d{4}/)?.[0] || '', thumb: thumbOf(h), songs };
 }
+// One entry of YouTube Music's queue. `kind`: studio recordings are "ATV"; everything else is somebody's video.
+const queueKind = (x) => { const c = x?.endpoint?.payload?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType || ''; return c ? (c.endsWith('ATV') ? 'song' : 'video') : /ytimg\.com\/vi/.test(thumbOf(x)) ? 'video' : 'song'; };
+const queueTrack = (x) => x?.video_id ? { id: x.video_id, title: x.title?.toString?.() || '', artists: artistsOf(x), thumb: thumbOf(x), duration: x.duration?.seconds || 0,
+  album: String(x.album?.id || '').startsWith('MPRE') ? { id: x.album.id, name: x.album.name || '' } : null, videoType: queueKind(x) } : null;
+// YouTube pairs a song with its music video; of a pair, the song.
+const queuePair = (x) => (x?.primary ? [x.primary, ...(x.counterpart || [])] : [x]).map(queueTrack).filter(Boolean);
+const queueSong = (x) => { const p = queuePair(x); return p.find(t => t.videoType === 'song') || p[0] || null; };
+// What plays by itself after a song: studio songs only, never music videos (the song you asked about always comes back).
 async function upNext(videoId) {
   const u = await yt.music.getUpNext(videoId, true);
-  return (u.contents || []).map(x => ({ id: x.video_id, title: x.title?.toString?.() || '', artists: artistsOf(x), thumb: thumbOf(x), duration: x.duration?.seconds || 0, album: null, videoType: 'song' })).filter(x => x.id);
+  return (u.contents || []).map(x => queuePair(x).find(t => t.id === videoId) || queueSong(x)).filter(t => t && (t.id === videoId || t.videoType === 'song'));
 }
-
 // ---- Lyrics: several sources, best first ----
 const cleanT = (t) => (t || '').replace(/\s*[\(\[][^\)\]]*(official|video|audio|lyric|live|remaster|version|clip|hd|4k|feat\.?|ft\.?)[^\)\]]*[\)\]]/gi, '').replace(/\s*-\s*.*$/, '').trim();
 async function lrclibGet(title, artist, dur) {
@@ -408,14 +415,35 @@ async function visionLink(videoId) {
 // A music video tapped by the user: find the studio "song" version of the same track (like YouTube Music's audio toggle).
 const normT = (t) => cleanT(t).toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
 async function songVersion(videoId, title, artist, artistId) {
+  // YouTube's own pairing first: exact.
+  try {
+    const u = await yt.music.getUpNext(videoId, false);
+    for (const x of u.contents || []) { const p = queuePair(x); if (p.some(t => t.id === videoId)) { const s = p.find(t => t.videoType === 'song'); if (s) return s; } }
+  } catch {}
   try {
     const r = await yt.music.search(cleanT(title) + ' ' + artist, { type: 'song' });
     const o = bag(); collect(r.contents || r, o);
     const want = normT(title), a = (artist || '').toLowerCase();
-    const hit = o.songs.find(s => s.id !== videoId && s.videoType === 'song' && (s.artists || []).some(x => (x.name || '').toLowerCase() === a || (artistId && x.id === artistId)) &&
-      (normT(s.title) === want || normT(s.title).includes(want) || want.includes(normT(s.title))));
-    return hit ? hit.id : null;
+    const mine = o.songs.filter(s => s.id !== videoId && s.videoType === 'song' && (s.artists || []).some(x => (x.name || '').toLowerCase() === a || (artistId && x.id === artistId)));
+    const near = (t) => want.length >= 4 && t.length >= 4 && ((' ' + t + ' ').includes(' ' + want + ' ') || (' ' + want + ' ').includes(' ' + t + ' '));
+    return mine.find(s => normT(s.title) === want) || mine.find(s => near(normT(s.title))) || null;
   } catch { return null; }
+}
+// A music video to watch: YouTube's own streaming link (picture and sound together, quality adapts to the connection).
+async function videoLink(videoId) {
+  for (let i = 0; i < 60 && !pageVisitor; i++) await new Promise(r => setTimeout(r, 250));
+  let vis = pageVisitor || ''; try { vis = decodeURIComponent(vis); } catch {}
+  for (const c of VISION_CLIENTS) {
+    try {
+      const r = await netFetch(`https://${c.host}/youtubei/v1/player?prettyPrint=false`, { method: 'POST',
+        body: JSON.stringify({ videoId, context: { client: { ...c.client, hl: 'en', gl: 'US', visitorData: vis } }, contentCheckOk: true, racyCheckOk: true }),
+        headers: { 'Content-Type': 'application/json', 'User-Agent': c.ua, 'X-YouTube-Client-Name': '101', 'X-YouTube-Client-Version': c.ver, 'X-Goog-Visitor-Id': vis } });
+      const j = await r.json();
+      if (j.playabilityStatus?.status === 'OK' && j.streamingData?.hlsManifestUrl) return { url: j.streamingData.hlsManifestUrl, duration: Number(j.videoDetails?.lengthSeconds || 0) };
+      log('video ' + videoId + ': ' + (j.playabilityStatus?.status || r.status) + ' ' + (j.playabilityStatus?.reason || 'no stream').slice(0, 80));
+    } catch (e) { log('video link failed: ' + errText(e)); }
+  }
+  return null;
 }
 // The exact length of a video/song in seconds (from YouTube's own details), 0 if unknown.
 async function trueLength(videoId) {
@@ -493,7 +521,7 @@ const errText2 = errText;
 window.shir = {
   init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
   ready: () => !!yt,
-  search, suggest, artist, album, upNext, prepare, lyrics, songVersion, trueLength, songAlbum, artistMore,
+  search, suggest, artist, album, upNext, prepare, lyrics, songVersion, videoLink, trueLength, songAlbum, artistMore,
   fetchAudio: (job, id, sabrOnly) => fetchAudio(job, id, sabrOnly).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
   cancel
 };
