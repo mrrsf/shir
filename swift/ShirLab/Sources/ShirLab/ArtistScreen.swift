@@ -205,7 +205,7 @@ struct ArtistView: View {
                     Text("Popular releases").font(.title2.bold())
                     HStack { ForEach(ReleaseFilter.allCases, id: \.self) { f in Chip(title: f.rawValue, on: rel == f) { rel = f } } }
                     ForEach(shownRel) { a in ReleaseRow(a: a, latest: rel == .all && a == newest) }
-                    NavigationLink { DiscographyView(name: me.name, albums: albums) } label: {
+                    NavigationLink(value: Route.discography(me.name, albums)) {
                         Text("See discography").font(.subheadline.weight(.bold))
                             .padding(.horizontal, 20).padding(.vertical, 10)
                             .overlay(Capsule().stroke(.secondary, lineWidth: 1))
@@ -214,7 +214,7 @@ struct ArtistView: View {
             }
 
             if songs.count > 10 {
-                NavigationLink { AllSongsView(name: me.name, songs: songs) } label: {
+                NavigationLink(value: Route.allSongs(me.name, songs)) {
                     HStack(spacing: 6) { Text("See all \(songs.count) songs"); Image(systemName: "chevron.right") }
                         .font(.subheadline.weight(.bold))
                         .padding(.horizontal, 20).padding(.vertical, 10)

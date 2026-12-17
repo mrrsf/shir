@@ -268,15 +268,22 @@ async function visionLink(videoId) {
 }
 // A music video tapped by the user: find the studio "song" version of the same track (like YouTube Music's audio toggle).
 const normT = (t) => cleanT(t).toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
-async function songVersion(videoId, title, artist) {
+async function songVersion(videoId, title, artist, artistId) {
   try {
     const r = await yt.music.search(cleanT(title) + ' ' + artist, { type: 'song' });
     const o = bag(); collect(r.contents || r, o);
     const want = normT(title), a = (artist || '').toLowerCase();
-    const hit = o.songs.find(s => s.id !== videoId && s.videoType === 'song' && (s.artists || []).some(x => (x.name || '').toLowerCase() === a) &&
+    const hit = o.songs.find(s => s.id !== videoId && s.videoType === 'song' && (s.artists || []).some(x => (x.name || '').toLowerCase() === a || (artistId && x.id === artistId)) &&
       (normT(s.title) === want || normT(s.title).includes(want) || want.includes(normT(s.title))));
     return hit ? hit.id : null;
   } catch { return null; }
+}
+// The exact length of a video/song in seconds (from YouTube's own details), 0 if unknown.
+async function trueLength(videoId) {
+  for (const client of ['WEB_REMIX', 'ANDROID_VR', 'WEB']) {
+    try { const i = await yt.getBasicInfo(videoId, { client }); const d = Number(i.basic_info?.duration || 0); if (d > 0) return d; } catch {}
+  }
+  return 0;
 }
 async function previewLink(videoId) {
   try {
@@ -347,7 +354,7 @@ const errText2 = errText;
 window.shir = {
   init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
   ready: () => !!yt,
-  search, artist, album, upNext, prepare, lyrics, songVersion,
+  search, artist, album, upNext, prepare, lyrics, songVersion, trueLength,
   fetchAudio: (job, id, sabrOnly) => fetchAudio(job, id, sabrOnly).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
   cancel
 };

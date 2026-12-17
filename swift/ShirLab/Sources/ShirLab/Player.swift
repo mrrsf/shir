@@ -55,7 +55,7 @@ final class Player: ObservableObject {
                     self.trackEnded(); return
                 }
                 self.saveTick += 1; if self.saveTick % 10 == 0 { self.saveSession() }
-                if var d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, let c = self.current { if let real = self.realLength(c), d > real + 3 { d = real }; if abs(d - self.duration) > 0.5 { self.duration = d; self.updateNowPlaying() } }
+                if let c = self.current { if let real = self.realLength(c) { if abs(real - self.duration) > 0.5 { self.duration = real; self.updateNowPlaying() } } else if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, self.duration <= 0 { self.duration = d } }   // the real length always wins; the player's own estimate is only a stand-in until it arrives
             }
         }
         endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] _ in
@@ -187,6 +187,14 @@ final class Player: ObservableObject {
     }
     private var durations: [String: Double] = [:]
     /// The song's true length: from the stream itself, else the listing.
+    /// Asks YouTube for the exact length when we don't have it (e.g. music videos from an artist page).
+    private func fetchTrueLength(_ t0: Track, audioId: String) {
+        Task {
+            guard let d = try? await Backend.shared.call("trueLength", [audioId], as: Double.self), d > 20 else { return }
+            durations[t0.id] = d; durations[audioId] = d
+            if current?.id == t0.id { duration = d; updateNowPlaying() }
+        }
+    }
     func realLength(_ t: Track) -> Double? {
         if let d = durations[t.id], d > 20 { return d }
         return t.duration > 20 ? Double(t.duration) : nil
@@ -217,7 +225,7 @@ final class Player: ObservableObject {
             let sid: String?
             if let c = songIds[t.id] { sid = c.isEmpty ? nil : c }
             else {
-                sid = try? await Backend.shared.call("songVersion", [t.id, t.title, t.artists.first?.name ?? ""], as: String?.self)
+                sid = try? await Backend.shared.call("songVersion", [t.id, t.title, t.artists.first?.name ?? "", t.artists.first?.id ?? ""], as: String?.self)
                 songIds[t.id] = sid ?? ""
             }
             if let sid { Backend.shared.addLog("song version \(t.id) → \(sid)"); t.id = sid }
@@ -225,10 +233,12 @@ final class Player: ObservableObject {
         if lib.hasAudio(t.id) {
             let url = lib.fileURL(t.id)
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+            if durations[t0.id] == nil && t0.duration <= 20 { fetchTrueLength(t0, audioId: t.id) }
             return AVPlayerItem(url: url)
         }
         var job = lib.job(for: t.id)
         do { try await job.waitStarted() } catch { job = lib.job(for: t.id); try await job.waitStarted() }   // one retry
+        if durations[t0.id] == nil && t0.duration <= 20 && job.durationMs <= 0 { fetchTrueLength(t0, audioId: t.id) }
         if job.durationMs > 0, current?.id == t0.id { duration = job.durationMs / 1000; if t0.duration > 20, duration > Double(t0.duration) + 8 { duration = Double(t0.duration) }; durations[t.id] = duration; durations[t0.id] = duration }
         if job.done { return AVPlayerItem(url: lib.fileURL(t.id)) }
         let loader = StreamLoader(job: job)

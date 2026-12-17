@@ -376,7 +376,7 @@ struct SpotifyPlayer: View {
                     queue
                 } else if let t = p.current {
                     Spacer(minLength: 0)
-                    Artwork(url: t.art, size: art).clipShape(RoundedRectangle(cornerRadius: 8)).shadow(color: .black.opacity(0.4), radius: 20, y: 8)
+                    Artwork(url: t.art, size: art).clipShape(RoundedRectangle(cornerRadius: 8)).shadow(color: .black.opacity(0.4), radius: 20, y: 8).drawingGroup()
                     Spacer(minLength: 0)
                     HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -536,15 +536,18 @@ struct SpotifyRail: View {
     @LabState private var hold: Task<Void, Never>?
     let items: [(AppTab, String, String)] = [(.home, "house", "Home"), (.search, "magnifyingglass", "Search"), (.library, "books.vertical", "Library")]
     let itemH: CGFloat = 54
-    var width: CGFloat { held ? 80 : 52 }
+    var width: CGFloat { held ? 84 : 52 }
+    /// Held: a squarer rounded rectangle like Spotify's; resting: a capsule.
+    var railShape: RoundedRectangle { RoundedRectangle(cornerRadius: held ? 24 : 26, style: .continuous) }
+    var bubbleShape: RoundedRectangle { RoundedRectangle(cornerRadius: held ? 20 : (itemH - 6) / 2, style: .continuous) }
     var sel: Int { items.firstIndex { $0.0 == tab } ?? 0 }
     func index(_ y: CGFloat, _ h: CGFloat) -> Int { max(0, min(items.count - 1, Int(y / h))) }
     var body: some View {
         VStack(alignment: .center, spacing: 12) {
             ZStack(alignment: .top) {
-                Capsule().fill(.white.opacity(held ? 0.24 : 0.17))
+                bubbleShape.fill(.white.opacity(held ? 0.24 : 0.17))
                     .frame(width: width - 12, height: itemH - 6).padding(3)
-                    .overlay(Capsule().stroke(.white.opacity(held ? 0.3 : 0), lineWidth: 1).padding(3))
+                    .overlay(bubbleShape.stroke(.white.opacity(held ? 0.3 : 0), lineWidth: 1).padding(3))
                     .offset(y: held ? min(max(0, fingerY - itemH / 2), itemH * CGFloat(items.count - 1)) : itemH * CGFloat(sel))
                 VStack(spacing: 0) {
                     ForEach(Array(items.enumerated()), id: \.offset) { i, it in
@@ -560,18 +563,18 @@ struct SpotifyRail: View {
             }
             .padding(3)
             .frame(width: width, alignment: .center)
-            .contentShape(Capsule())
+            .contentShape(railShape)
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { v in
                     let y = v.location.y - 3
                     if hold == nil && !held {
                         downAt = Date()
                         hold = Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 280_000_000)
-                            if !Task.isCancelled { withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { held = true } }
+                            try? await Task.sleep(nanoseconds: 140_000_000)
+                            if !Task.isCancelled { withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) { held = true } }
                         }
                     }
-                    if !held && abs(v.translation.height) > 10 { hold?.cancel(); withAnimation(.spring(response: 0.38, dampingFraction: 0.72)) { held = true } }
+                    if !held && abs(v.translation.height) > 6 { hold?.cancel(); withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) { held = true } }
                     // keep the finger position in the expanded scale once grown
                     fingerY = y
                 }
@@ -581,7 +584,7 @@ struct SpotifyRail: View {
                     if held { t = items[index(fingerY, itemH)].0 } else { t = items[index(v.location.y - 3, itemH)].0 }   // a tap: straight to it
                     withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { tab = t; held = false }
                 })
-            .modifier(Glass(shape: Capsule()))
+            .modifier(Glass(shape: railShape))
             .animation(.interactiveSpring(response: 0.25, dampingFraction: 0.62), value: fingerY)
             Button { withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { tab = .settings } } label: {
                 Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 19)).foregroundStyle(.white)
@@ -907,5 +910,158 @@ struct SpotifyAlbum: View {
         }
         .padding(.horizontal, 18).padding(.bottom, 120)
         .frame(maxWidth: 720).frame(maxWidth: .infinity)
+    }
+}
+
+
+// MARK: - Spotify-style list pages (Liked Songs, Downloaded, Recents, playlists, Home categories)
+
+struct SpotifySongList: View {
+    let songs: [Track]
+    var playlist: Playlist? = nil
+    @ObservedObject var now = NowID.shared
+    @ObservedObject var lib = Library.shared
+    var body: some View {
+        LazyVStack(alignment: .leading, spacing: 14) {
+            ForEach(Array(songs.enumerated()), id: \.offset) { i, t in
+                HStack(spacing: 12) {
+                    Artwork(url: t.art, size: 48).clipShape(RoundedRectangle(cornerRadius: 3))
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(t.title).font(.system(size: 16)).foregroundStyle(now.id == t.id ? spGreen : .white).lineLimit(1)
+                        HStack(spacing: 4) {
+                            if lib.isDownloaded(t) { Image(systemName: "arrow.down.circle.fill").font(.system(size: 11)).foregroundStyle(spGreen) }
+                            Text(t.artistLine).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    Menu {
+                        TrackMenu(t: t)
+                        if let p = playlist { Button(role: .destructive) { lib.remove(t, from: p) } label: { Label("Remove from this playlist", systemImage: "minus.circle") } }
+                    } label: { Image(systemName: "ellipsis").foregroundStyle(spGray).frame(width: 36, height: 36) }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { Player.shared.play(songs, at: i) }
+            }
+        }
+    }
+}
+
+/// Header + actions shared by the list pages.
+struct SpotifyListShell<Art: View>: View {
+    let title: String; let subtitle: String; let tint: Color; let songs: [Track]
+    var playlist: Playlist? = nil
+    var extra: AnyView? = nil
+    @ViewBuilder let art: () -> Art
+    @ObservedObject var lib = Library.shared
+    @Environment(\.horizontalSizeClass) private var hsc
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                art().frame(width: hsc == .regular ? 240 : 210, height: hsc == .regular ? 240 : 210)
+                    .clipShape(RoundedRectangle(cornerRadius: 4)).shadow(color: .black.opacity(0.5), radius: 20, y: 10)
+                    .frame(maxWidth: .infinity).padding(.top, 14)
+                Text(title).font(.system(size: 24, weight: .bold)).foregroundStyle(.white).padding(.top, 8)
+                Text(subtitle).font(.system(size: 13)).foregroundStyle(spGray)
+                HStack(spacing: 22) {
+                    Button { songs.forEach(lib.download) } label: {
+                        let all = !songs.isEmpty && songs.allSatisfy(lib.isDownloaded)
+                        Image(systemName: all ? "arrow.down.circle.fill" : "arrow.down.circle").font(.system(size: 26)).foregroundStyle(all ? spGreen : spGray)
+                    }
+                    if let extra { extra }
+                    Spacer()
+                    Button { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) } label: {
+                        Image(systemName: "shuffle").font(.system(size: 24)).foregroundStyle(Player.shared.shuffle ? spGreen : spGray)
+                    }
+                    Button { Player.shared.shuffle = false; Player.shared.play(songs) } label: {
+                        Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.black)
+                            .frame(width: 54, height: 54).background(spGreen, in: Circle())
+                    }
+                }.buttonStyle(.plain).disabled(songs.isEmpty)
+                SpotifySongList(songs: songs, playlist: playlist).padding(.top, 6)
+                if songs.isEmpty { Text("Nothing here yet.").foregroundStyle(spGray).padding(.top, 20) }
+            }
+            .padding(.horizontal, 18).padding(.bottom, 120)
+            .frame(maxWidth: 720).frame(maxWidth: .infinity)
+        }
+        .background(LinearGradient(colors: [tint, tint.opacity(0.45), spBase, spBase], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .background(spBase)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+    }
+}
+
+struct SpotifyListPage: View {
+    enum Kind { case liked, downloads, recent }
+    let kind: Kind
+    @ObservedObject var lib = Library.shared
+    var body: some View {
+        let songs = kind == .liked ? lib.liked : kind == .downloads ? lib.downloads : lib.recent
+        let title = kind == .liked ? "Liked Songs" : kind == .downloads ? "Downloaded" : "Recently played"
+        let tint = kind == .liked ? Color(red: 0.3, green: 0.2, blue: 0.75) : kind == .downloads ? Color(red: 0.05, green: 0.4, blue: 0.25) : Color(red: 0.3, green: 0.3, blue: 0.33)
+        SpotifyListShell(title: title, subtitle: "\(songs.count) songs", tint: tint, songs: songs) {
+            switch kind {
+            case .liked: LinearGradient(colors: [Color(red: 0.27, green: 0.13, blue: 0.95), Color(red: 0.6, green: 0.75, blue: 0.95)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .overlay(Image(systemName: "heart.fill").font(.system(size: 70)).foregroundStyle(.white))
+            case .downloads: LinearGradient(colors: [Color(red: 0.05, green: 0.45, blue: 0.3), spGreen], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .overlay(Image(systemName: "arrow.down.circle.fill").font(.system(size: 70)).foregroundStyle(.white))
+            case .recent: LinearGradient(colors: [Color(red: 0.35, green: 0.35, blue: 0.4), Color(red: 0.15, green: 0.15, blue: 0.18)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                .overlay(Image(systemName: "clock.arrow.circlepath").font(.system(size: 64)).foregroundStyle(.white))
+            }
+        }
+    }
+}
+
+struct SpotifyPlaylistPage: View {
+    let id: String
+    @ObservedObject var lib = Library.shared
+    @LabState private var adding = false
+    @LabState private var renaming = false
+    @LabState private var newName = ""
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        if let p = lib.playlists.first(where: { $0.id == id }) {
+            SpotifyListShell(title: p.name, subtitle: "Playlist • \(p.tracks.count) songs", tint: Color(red: 0.32, green: 0.3, blue: 0.36), songs: p.tracks, playlist: p,
+                             extra: AnyView(HStack(spacing: 22) {
+                                Button { adding = true } label: { Image(systemName: "plus.circle").font(.system(size: 26)).foregroundStyle(spGray) }
+                                Menu {
+                                    Button { newName = p.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                                    Button(role: .destructive) { lib.deletePlaylist(p); dismiss() } label: { Label("Delete playlist", systemImage: "trash") }
+                                } label: { Image(systemName: "ellipsis").font(.system(size: 22)).foregroundStyle(spGray).frame(width: 30, height: 30) }
+                             })) {
+                let arts = Array(p.tracks.map(\.thumb).prefix(4))
+                if arts.count >= 4 {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 0) { Artwork(url: arts[0], size: 105); Artwork(url: arts[1], size: 105) }
+                        HStack(spacing: 0) { Artwork(url: arts[2], size: 105); Artwork(url: arts[3], size: 105) }
+                    }.scaleEffect(1.15)
+                } else if let a = arts.first { Artwork(url: a, size: 240) }
+                else { spCard.overlay(Image(systemName: "music.note").font(.system(size: 60)).foregroundStyle(spGray)) }
+            }
+            .sheet(isPresented: $adding) { AddSongsSheet(playlistId: p.id) }
+            .alert("Rename playlist", isPresented: $renaming) {
+                TextField("Name", text: $newName)
+                Button("Save") { if let i = lib.playlists.firstIndex(where: { $0.id == id }), !newName.isEmpty { lib.playlists[i].name = newName } }
+                Button("Cancel", role: .cancel) {}
+            }
+        }
+    }
+}
+
+struct SpotifyThemePage: View {
+    let title: String; let query: String
+    @LabState private var songs: [Track] = []
+    @LabState private var loaded = false
+    @LabState private var tint = Color(red: 0.3, green: 0.3, blue: 0.33)
+    var body: some View {
+        SpotifyListShell(title: title, subtitle: loaded ? "\(songs.count) songs" : "Loading…", tint: tint, songs: songs) {
+            if let a = songs.first?.thumb { Artwork(url: a, size: 240) } else { spCard }
+        }
+        .task {
+            guard !loaded else { return }
+            let r = (try? await Backend.shared.search(query, "song")) ?? SearchResults()
+            songs = Kosher.shared.filter(r).songs; loaded = true
+            Backend.shared.prepare(songs)
+            if let a = songs.first?.thumb, let c = await Theme.shared.deepColor(a) { withAnimation { tint = c } }
+        }
     }
 }

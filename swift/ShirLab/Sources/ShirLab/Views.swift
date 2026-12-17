@@ -3,7 +3,7 @@ import ShirKosher
 
 let gold = Color(red: 0.88, green: 0.75, blue: 0.53)
 
-enum Route: Hashable { case artist(String, String), album(String), playlist(String), liked, downloads, recent, theme(String, String) }
+enum Route: Hashable { case artist(String, String), album(String), playlist(String), liked, downloads, recent, theme(String, String), discography(String, [AlbumItem]), allSongs(String, [Track]) }
 
 /// One navigation path per tab, so anything (player, mini player) can open an artist page.
 @MainActor final class Nav: ObservableObject {
@@ -128,11 +128,13 @@ struct SongCard: View {
         switch r {
         case let .artist(id, name): ArtistView(id: id, name: name)
         case let .album(id): AlbumView(id: id)
-        case let .playlist(id): PlaylistView(id: id)
-        case .liked: TrackListView(title: "Liked songs") { Library.shared.liked }
-        case .downloads: TrackListView(title: "Downloads") { Library.shared.downloads }
-        case .recent: TrackListView(title: "Recently played") { Library.shared.recent }
-        case let .theme(title, q): ThemeView(title: title, query: q)
+        case let .discography(name, albums): DiscographyView(name: name, albums: albums)
+        case let .allSongs(name, songs): AllSongsView(name: name, songs: songs)
+        case let .playlist(id): if Theme.shared.style == .spotify { SpotifyPlaylistPage(id: id) } else { PlaylistView(id: id) }
+        case .liked: if Theme.shared.style == .spotify { SpotifyListPage(kind: .liked) } else { TrackListView(title: "Liked songs") { Library.shared.liked } }
+        case .downloads: if Theme.shared.style == .spotify { SpotifyListPage(kind: .downloads) } else { TrackListView(title: "Downloads") { Library.shared.downloads } }
+        case .recent: if Theme.shared.style == .spotify { SpotifyListPage(kind: .recent) } else { TrackListView(title: "Recently played") { Library.shared.recent } }
+        case let .theme(title, q): if Theme.shared.style == .spotify { SpotifyThemePage(title: title, query: q) } else { ThemeView(title: title, query: q) }
         }
     }
 }
@@ -279,7 +281,7 @@ struct AlbumView: View {
                     } else { Text(p.artists.map(\.name).joined(separator: ", ")).foregroundStyle(.secondary) }
                     if !p.year.isEmpty { Text(p.year).font(.caption).foregroundStyle(.secondary) }
                     HStack {
-                        Button { Player.shared.play(songs) } label: { Label("Play", systemImage: "play.fill") }.buttonStyle(.borderedProminent)
+                        Button { Player.shared.play(songs) } label: { Label("Play", systemImage: "play.fill").labelStyle(.titleAndIcon).padding(.horizontal, 6) }.buttonStyle(.borderedProminent)
                         Button { Player.shared.play(songs.shuffled()) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
                         Button { songs.forEach { Library.shared.download($0) } } label: { Image(systemName: "arrow.down.circle") }.buttonStyle(.bordered)
                     }.disabled(songs.isEmpty)
@@ -347,7 +349,7 @@ struct TrackListView: View {
         List {
             if !list.isEmpty {
                 HStack {
-                    Button { Player.shared.play(list) } label: { Label("Play", systemImage: "play.fill") }.buttonStyle(.borderedProminent)
+                    Button { Player.shared.play(list) } label: { Label("Play", systemImage: "play.fill").labelStyle(.titleAndIcon).padding(.horizontal, 6) }.buttonStyle(.borderedProminent)
                     Button { Player.shared.play(list.shuffled()) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
                 }
             }
@@ -369,7 +371,7 @@ struct PlaylistView: View {
                     .foregroundStyle(Theme.shared.accent)
                 if !p.tracks.isEmpty {
                     HStack {
-                        Button { Player.shared.play(p.tracks) } label: { Label("Play", systemImage: "play.fill") }.buttonStyle(.borderedProminent)
+                        Button { Player.shared.play(p.tracks) } label: { Label("Play", systemImage: "play.fill").labelStyle(.titleAndIcon).padding(.horizontal, 6) }.buttonStyle(.borderedProminent)
                         Button { Player.shared.play(p.tracks.shuffled()) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
                         Button { p.tracks.forEach(lib.download) } label: { Image(systemName: "arrow.down.circle") }.buttonStyle(.bordered)
                     }
@@ -580,7 +582,6 @@ struct RootView: View {
     @ObservedObject var nav = Nav.shared
     @LabState private var sideWide = false
     @LabState private var spRail = false
-    @LabState private var panelDrag: CGFloat = 0
     @LabState private var railLeft = false
     /// True when Shir sits in the left part of a split screen: then the pill goes on the left, like Spotify.
     func updateSide() {
@@ -597,29 +598,16 @@ struct RootView: View {
             let _ = updateWide(wide)
             let _ = updateSide()
             let _ = updateRail(g.size.width >= 450 || (g.size.width >= 340 && g.size.height / max(1, g.size.width) < 1.8))   // Spotify: side pill on wide screens, bottom bar on a normal iPhone
-            HStack(spacing: 0) {
-                if wide && showPlayer && player.current != nil {
-                    Group {
-                        if th.style == .spotify { SpotifyPlayer(onClose: { withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { showPlayer = false } }).clipShape(RoundedRectangle(cornerRadius: 28)) }
-                        else { PlayerView(onClose: { withAnimation { showPlayer = false } }) }
-                    }
-                        .frame(width: max(340, min(440, g.size.width * 0.42)))
-                        .background(th.container.opacity(0.5), in: RoundedRectangle(cornerRadius: 28))
-                        .padding(10)
-                        .offset(y: max(0, panelDrag))
-                        .scaleEffect(1 - min(0.06, max(0, panelDrag) / 4000), anchor: .bottom)
-                        // Pull down from the top half of the panel (works alongside its own scrolling)
-                        .simultaneousGesture(DragGesture(minimumDistance: 14)
-                            .onChanged { v in if v.startLocation.y < g.size.height * 0.55 && v.translation.height > 0 && abs(v.translation.height) > abs(v.translation.width) { panelDrag = v.translation.height } }
-                            .onEnded { v in
-                                guard panelDrag > 0 else { return }
-                                if v.translation.height > 140 || v.predictedEndTranslation.height > 320 {
-                                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { showPlayer = false; panelDrag = 0 }
-                                } else { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { panelDrag = 0 } }
-                            })
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
+            let panelW = max(340, min(440, g.size.width * 0.42))
+            ZStack(alignment: .topLeading) {
+                // Home moves over in one step (re-laying it out every frame is what made it choppy);
+                // only the panel itself slides, which is a cheap GPU move at 120 fps.
                 main
+                    .padding(.leading, wide && showPlayer && player.current != nil ? panelW + 20 : 0)
+                    .animation(nil, value: showPlayer)
+                if wide && player.current != nil {
+                    SidePlayerPanel(show: $showPlayer, width: panelW, height: g.size.height)
+                }
             }
             .sheet(isPresented: Binding(get: { showPlayer && !wide }, set: { showPlayer = $0 })) { if th.style == .spotify { SpotifyPlayer() } else { PlayerView() } }
         }
@@ -891,7 +879,7 @@ struct ThemeView: View {
         List {
             if !songs.isEmpty {
                 HStack {
-                    Button { Player.shared.play(songs) } label: { Label("Play", systemImage: "play.fill") }.buttonStyle(.borderedProminent)
+                    Button { Player.shared.play(songs) } label: { Label("Play", systemImage: "play.fill").labelStyle(.titleAndIcon).padding(.horizontal, 6) }.buttonStyle(.borderedProminent)
                     Button { Player.shared.play(songs.shuffled()) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
                 }.listRowBackground(Color.clear)
             }
@@ -963,4 +951,43 @@ struct SystemSearch: ViewModifier {
             content.toolbar(.hidden, for: .navigationBar)
         }
     }
+}
+
+
+/// The player that slides up beside the app on wide screens (Duo / split screen).
+/// It has its own drag state, so pulling it down only redraws the panel, never the whole app,
+/// and the slide itself is a plain GPU move (offset) of an already-drawn layer.
+struct SidePlayerPanel: View {
+    @Binding var show: Bool
+    let width: CGFloat
+    let height: CGFloat
+    @ObservedObject var th = Theme.shared
+    @LabState private var drag: CGFloat = 0
+    var body: some View {
+        Group {
+            if th.style == .spotify { SpotifyPlayer(onClose: close).clipShape(RoundedRectangle(cornerRadius: 28)) }
+            else { PlayerView(onClose: close) }
+        }
+        .frame(width: width)
+        .background(th.container.opacity(0.5), in: RoundedRectangle(cornerRadius: 28))
+        .padding(10)
+        .scaleEffect(1 - min(0.06, max(0, drag) / 4000), anchor: .bottom)
+        .offset(y: show ? max(0, drag) : height + 60)
+        .allowsHitTesting(show)
+        // Pull down from the top half of the panel (works alongside its own scrolling)
+        .simultaneousGesture(DragGesture(minimumDistance: 14)
+            .onChanged { v in
+                if v.startLocation.y < height * 0.55 && v.translation.height > 0 && abs(v.translation.height) > abs(v.translation.width) {
+                    var t = Transaction(); t.disablesAnimations = true
+                    withTransaction(t) { drag = v.translation.height }
+                }
+            }
+            .onEnded { v in
+                guard drag > 0 else { return }
+                if v.translation.height > 140 || v.predictedEndTranslation.height > 320 {
+                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { show = false; drag = 0 }
+                } else { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { drag = 0 } }
+            })
+    }
+    func close() { withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { show = false } }
 }
