@@ -16,6 +16,13 @@ final class Player: ObservableObject {
     @Published var error: String?
     @Published var shuffle = false
     @Published var repeatOne = false
+    @Published var repeatAll = false   // play the whole queue again from the top
+    /// The repeat button: off → repeat all → repeat this song → off (like Spotify).
+    func cycleRepeat() {
+        if repeatOne { repeatOne = false; repeatAll = false }
+        else if repeatAll { repeatAll = false; repeatOne = true }
+        else { repeatAll = true }
+    }
     @Published var radio = true       // keep going with kosher "up next" songs
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
@@ -238,7 +245,7 @@ final class Player: ObservableObject {
         guard !queue.isEmpty else { return }
         if shuffle, queue.count > 1 {
             var n = index; while n == index { n = Int.random(in: 0..<queue.count) }; index = n
-        } else if index + 1 < queue.count { index += 1 } else { return }
+        } else if index + 1 < queue.count { index += 1 } else if repeatAll { index = 0 } else { return }
         start()
     }
     func previous() {
@@ -303,7 +310,9 @@ final class Player: ObservableObject {
     private func trackEnded() {
         if sleepAtSongEnd { sleepAtSongEnd = false; pause(); return }
         if repeatOne { seek(0); player.play(); return }
-        if index + 1 < queue.count || shuffle { next() } else { isPlaying = false; updateNowPlaying(); ShirActivity.shared.onPlayback() }
+        if index + 1 < queue.count || shuffle { next() }
+        else if repeatAll, !queue.isEmpty { index = 0; start() }
+        else { isPlaying = false; updateNowPlaying(); ShirActivity.shared.onPlayback() }
     }
 
     // MARK: Loading
@@ -452,7 +461,7 @@ final class Player: ObservableObject {
 
     /// When near the end of the queue, adds kosher "up next" songs (like YouTube Music radio).
     private func fillRadioIfNeeded() {
-        guard radio, let t = current, index >= queue.count - 2, radioFor != t.id else { return }
+        guard radio, !repeatAll, let t = current, index >= queue.count - 2, radioFor != t.id else { return }   // repeat all loops the queue instead
         radioFor = t.id
         Task {
             guard let more = try? await Backend.shared.upNext(t.id) else { return }

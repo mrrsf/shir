@@ -404,7 +404,7 @@ struct PlayerView: View {
                         TonalButton(icon: "quote.bubble", size: small) { withAnimation { showLyrics = true } }
                         TonalButton(icon: "list.bullet", size: small) { withAnimation { showQueue = true } }
                         TonalButton(icon: "shuffle", size: small, active: p.shuffle) { p.shuffle.toggle() }
-                        TonalButton(icon: "repeat.1", size: small, active: p.repeatOne) { p.repeatOne.toggle() }
+                        TonalButton(icon: p.repeatOne ? "repeat.1" : "repeat", size: small, active: p.repeatOne || p.repeatAll) { p.cycleRepeat() }
                         TonalButton(icon: "dot.radiowaves.left.and.right", size: small, active: p.radio) { p.radio.toggle() }
                         Spacer()
                         TonalButton(icon: lib.isDownloaded(t) ? "arrow.down.circle.fill" : "arrow.down.circle", size: small, active: lib.isDownloaded(t)) {

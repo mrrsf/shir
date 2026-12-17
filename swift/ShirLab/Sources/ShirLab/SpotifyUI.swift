@@ -61,7 +61,14 @@ struct SpotifyHome: View {
                 .padding(.top, 10).padding(.bottom, -8)
                 if chip != nil {
                     if chipBusy { ProgressView().frame(maxWidth: .infinity).padding(.top, 40) }
-                    if !chipAlbums.isEmpty && sub != 1 { SpShelf(title: "Albums") { ForEach(chipAlbums) { SpAlbumCard(a: $0) } } }
+                    if !chipAlbums.isEmpty && sub != 1 {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("Albums & singles").font(.title2.bold()).foregroundStyle(.white)
+                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140), spacing: 14, alignment: .top)], alignment: .leading, spacing: 18) {
+                                ForEach(sub == 0 ? Array(chipAlbums.prefix(12)) : chipAlbums) { SpAlbumCard(a: $0) }
+                            }
+                        }.pageEdge()
+                    }
                     if !chipSongs.isEmpty && sub != 2 {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Songs").font(.title2.bold()).foregroundStyle(.white)
@@ -140,8 +147,10 @@ struct SpotifyHome: View {
         }
         Task {
             await withTaskGroup(of: (Int, SearchResults).self) { g in
+                // Albums and singles first (like Spotify's category pages), then songs.
                 for (n, query) in queries.enumerated() {
-                    g.addTask { @MainActor in (n, (try? await Backend.shared.search(query, n == 0 ? nil : "song")) ?? SearchResults()) }
+                    g.addTask { @MainActor in (n, (try? await Backend.shared.search(query, "album")) ?? SearchResults()) }
+                    g.addTask { @MainActor in (n, (try? await Backend.shared.search(query, "song")) ?? SearchResults()) }
                 }
                 for await (_, r) in g {
                     guard chip == i else { continue }
@@ -149,7 +158,7 @@ struct SpotifyHome: View {
                     let albums = r.albums.filter { k.ok($0) && seenAlbums.insert($0.id).inserted }
                     withAnimation(.easeOut(duration: 0.2)) {
                         chipSongs += songs; chipAlbums += albums
-                        if !chipSongs.isEmpty { chipBusy = false }
+                        if !chipSongs.isEmpty || !chipAlbums.isEmpty { chipBusy = false }
                     }
                 }
             }
@@ -460,7 +469,7 @@ struct SpotifyPlayer: View {
                         Spacer()
                         Button { p.next() } label: { Image(systemName: "forward.end.fill").font(.system(size: 30)) }
                         Spacer()
-                        Button { p.repeatOne.toggle() } label: { Image(systemName: p.repeatOne ? "repeat.1" : "repeat").font(.system(size: 22)).foregroundStyle(p.repeatOne ? spGreen : .white) }
+                        Button { p.cycleRepeat() } label: { Image(systemName: p.repeatOne ? "repeat.1" : "repeat").font(.system(size: 22)).foregroundStyle(p.repeatOne || p.repeatAll ? spGreen : .white) }
                     }.buttonStyle(Press()).foregroundStyle(.white).padding(.top, 10)
                     HStack(spacing: 24) {
                         HStack(spacing: 18) { AirPlayButton().frame(width: 30, height: 30); DevicesButton() }
