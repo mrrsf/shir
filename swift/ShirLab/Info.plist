@@ -4,8 +4,8 @@
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 	<key>CFBundleDisplayName</key><string>Shir (Swift)</string>
-	<key>CFBundleShortVersionString</key><string>4.16</string>
-	<key>CFBundleVersion</key><string>56</string>
+	<key>CFBundleShortVersionString</key><string>4.17</string>
+	<key>CFBundleVersion</key><string>57</string>
 	<key>UIBackgroundModes</key><array><string>audio</string></array>
 	<key>UILaunchScreen</key><dict/>
 	<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>

@@ -22,7 +22,7 @@ struct SpTrackSheet: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 20).padding(.top, 26).padding(.bottom, 14)
+            .padding(.horizontal, 20).padding(.top, 44).padding(.bottom, 14)   // room for the drag handle above the title
             Divider().overlay(Color.white.opacity(0.12))
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {

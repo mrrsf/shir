@@ -572,72 +572,71 @@ struct SpotifyRail: View {
     @LabState private var held = false
     @LabState private var fingerY: CGFloat = 0
     @LabState private var hold: Task<Void, Never>?
-    let items: [(AppTab, String, String)] = [(.home, "house", "Home"), (.search, "magnifyingglass", "Search"), (.library, "books.vertical", "Library")]
-    let itemH: CGFloat = 54
-    /// Spotify: a slim capsule at rest; holding widens it and shows the labels.
-    var width: CGFloat { held ? 78 : 56 }
+    let items: [(AppTab, String)] = [(.home, "Home"), (.search, "Search"), (.library, "Library")]
+    var itemH: CGFloat { held ? 62 : 54 }
+    var width: CGFloat { held ? 80 : 56 }
     var sel: Int { items.firstIndex { $0.0 == tab } ?? 0 }
     func index(_ y: CGFloat) -> Int { max(0, min(items.count - 1, Int(y / itemH))) }
     var under: Int { held ? index(fingerY) : sel }
-    /// Where the lens sits: follows the finger while held, otherwise the selected tab.
-    var lensY: CGFloat { held ? min(max(0, fingerY - itemH / 2), itemH * CGFloat(items.count - 1)) : itemH * CGFloat(sel) }
+    var lensCenter: CGFloat {
+        held ? min(max(itemH / 2, fingerY), itemH * (CGFloat(items.count) - 0.5)) : itemH * (CGFloat(sel) + 0.5)
+    }
     var body: some View {
         VStack(alignment: .center, spacing: 12) {
             ZStack(alignment: .top) {
-                // The pill: glass, icons only at rest, a dark circle behind the selected tab.
-                ZStack(alignment: .top) {
-                    Circle().fill(Color.black.opacity(0.55))
-                        .frame(width: 46, height: 46)
-                        .padding(.top, (itemH - 46) / 2)
-                        .offset(y: itemH * CGFloat(sel))
-                        .opacity(held ? 0 : 1)
-                    VStack(spacing: 0) {
-                        ForEach(Array(items.enumerated()), id: \.offset) { i, it in
-                            let on = i == under
-                            VStack(spacing: 2) {
-                                Image(systemName: on && it.0 != .search ? it.1 + ".fill" : it.1)
-                                    .font(.system(size: 20, weight: on ? .semibold : .regular))
-                                if held { Text(it.2).font(.system(size: 10, weight: .semibold)).lineLimit(1).fixedSize().transition(.opacity) }
-                            }
-                            .foregroundStyle(.white)
-                            .scaleEffect(held && on ? 1.14 : 1)
-                            .frame(width: width, height: itemH)
-                        }
-                    }
-                }
-                .padding(.vertical, 4)
-                .frame(width: width)
-                .modifier(Glass(shape: Capsule()))
-                // The lens: a real Liquid Glass drop bigger than the pill that bends whatever is under it.
-                lens
-                    .frame(width: width + 18, height: itemH + 14)
-                    .offset(y: 4 + lensY - 7)
-                    .scaleEffect(held ? 1 : 0.55)
+                // 1. the pill (glass)
+                Capsule().fill(Color.clear)
+                    .frame(width: width, height: itemH * CGFloat(items.count) + 8)
+                    .modifier(Glass(shape: Capsule()))
+                // dark dot behind the selected tab while resting
+                Circle().fill(Color.black.opacity(0.55)).frame(width: 46, height: 46)
+                    .offset(y: 4 + lensCenter - 23)
+                    .opacity(held ? 0 : 1)
+                // 2. the lens: a clear glass drop, wider than the pill, with a rainbow fringe; grows out of the selected tab
+                SpLens()
+                    .frame(width: width * 1.32, height: itemH + 26)
+                    .offset(y: 4 + lensCenter - (itemH + 26) / 2)
+                    .scaleEffect(held ? 1 : 0.6, anchor: .center)
                     .opacity(held ? 1 : 0)
                     .allowsHitTesting(false)
+                // 3. the icons, on top so the glass never bends them
+                VStack(spacing: 0) {
+                    ForEach(Array(items.enumerated()), id: \.offset) { i, it in
+                        let on = i == under
+                        VStack(spacing: 3) {
+                            SpTabIcon(tab: it.0, filled: on).frame(width: 24, height: 24)
+                            if held { Text(it.1).font(.system(size: 11, weight: .bold)).lineLimit(1).fixedSize().transition(.opacity.combined(with: .scale(scale: 0.8))) }
+                        }
+                        .foregroundStyle(.white)
+                        .scaleEffect(held && on ? 1.12 : 1)
+                        .frame(width: width, height: itemH)
+                    }
+                }.padding(.top, 4)
             }
-            .frame(width: width + 18)
-            .contentShape(Capsule())
+            .frame(width: width * 1.32, height: itemH * CGFloat(items.count) + 8, alignment: .top)
+            .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { v in
                     let y = v.location.y - 4
                     if hold == nil && !held {
                         hold = Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 140_000_000)
-                            if !Task.isCancelled { withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) { held = true } }
+                            try? await Task.sleep(nanoseconds: 130_000_000)
+                            if !Task.isCancelled { fingerY = itemH * (CGFloat(sel) + 0.5) * 62 / 54; withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) { held = true } }
                         }
                     }
-                    if !held && abs(v.translation.height) > 6 { hold?.cancel(); withAnimation(.spring(response: 0.28, dampingFraction: 0.72)) { held = true } }
-                    if held && index(y) != index(fingerY) { Haptics.tab() }
-                    fingerY = y
+                    if !held && abs(v.translation.height) > 6 { hold?.cancel(); withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) { held = true } }
+                    if held {
+                        if index(y) != index(fingerY) { Haptics.tab() }
+                        fingerY = y
+                    }
                 }
                 .onEnded { v in
                     hold?.cancel(); hold = nil
-                    let t = items[held ? index(fingerY) : index(v.location.y - 4)].0   // a tap goes straight to it
-                    if t != tab { Haptics.tab() } else { Nav.shared.paths[t.rawValue] = [] }   // tapping the tab you're on goes back to its first page
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.68)) { tab = t; held = false }
+                    let t = items[held ? index(fingerY) : index(v.location.y - 4)].0
+                    if t != tab { Haptics.tab() } else { Nav.shared.paths[t.rawValue] = [] }
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { tab = t; held = false }
                 })
-            .animation(.interactiveSpring(response: 0.22, dampingFraction: 0.7), value: fingerY)
+            .animation(.interactiveSpring(response: 0.2, dampingFraction: 0.72), value: fingerY)
             Button { withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { tab = .settings } } label: {
                 Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 20)).foregroundStyle(.white)
                     .frame(width: 56, height: 56)
@@ -645,12 +644,52 @@ struct SpotifyRail: View {
             }.buttonStyle(.plain)
         }
     }
-    @ViewBuilder var lens: some View {
-        let shape = RoundedRectangle(cornerRadius: 30, style: .continuous)
-        if #available(iOS 26.0, *) {
-            Color.clear.glassEffect(.clear.interactive(), in: shape)
-        } else {
-            shape.fill(.white.opacity(0.18)).overlay(shape.stroke(.white.opacity(0.35), lineWidth: 1))
+}
+
+/// Spotify's lens: an almost-round squircle of clear glass with a thin rainbow fringe and a bright top edge.
+struct SpLens: View {
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
+        ZStack {
+            if #available(iOS 26.0, *) {
+                Color.clear.glassEffect(.clear, in: shape)
+            } else {
+                shape.fill(.ultraThinMaterial.opacity(0.5))
+            }
+            // chromatic fringe like real glass: pastel spectrum on the rim, strongest at the sides
+            shape.strokeBorder(AngularGradient(colors: [
+                .white.opacity(0.9), Color(red: 1, green: 0.55, blue: 0.75), Color(red: 1, green: 0.85, blue: 0.4),
+                .white.opacity(0.3), Color(red: 0.45, green: 0.9, blue: 1), Color(red: 0.6, green: 0.55, blue: 1), .white.opacity(0.9)],
+                center: .center), lineWidth: 2.2)
+                .blur(radius: 0.8).opacity(0.85)
+            shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.55), .clear, .white.opacity(0.2)], startPoint: .top, endPoint: .bottom), lineWidth: 1)
+        }
+        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+    }
+}
+
+/// Tab icons drawn like Spotify's (its Library icon is two bars and a leaning book).
+struct SpTabIcon: View {
+    let tab: AppTab; let filled: Bool
+    var body: some View {
+        switch tab {
+        case .library:
+            Canvas { c, sz in
+                let w = sz.width, h = sz.height, lw: CGFloat = 2.2
+                var bars = Path()
+                bars.move(to: CGPoint(x: w * 0.12, y: h * 0.1)); bars.addLine(to: CGPoint(x: w * 0.12, y: h * 0.92))
+                bars.move(to: CGPoint(x: w * 0.36, y: h * 0.1)); bars.addLine(to: CGPoint(x: w * 0.36, y: h * 0.92))
+                c.stroke(bars, with: .color(.white), style: StrokeStyle(lineWidth: lw, lineCap: .round))
+                var book = Path()
+                book.move(to: CGPoint(x: w * 0.56, y: h * 0.92)); book.addLine(to: CGPoint(x: w * 0.56, y: h * 0.1))
+                book.addLine(to: CGPoint(x: w * 0.72, y: h * 0.1)); book.addLine(to: CGPoint(x: w * 0.92, y: h * 0.28))
+                book.addLine(to: CGPoint(x: w * 0.92, y: h * 0.92)); book.closeSubpath()
+                if filled { c.fill(book, with: .color(.white)) }
+                c.stroke(book, with: .color(.white), style: StrokeStyle(lineWidth: lw, lineJoin: .round))
+            }
+        case .home: Image(systemName: filled ? "house.fill" : "house").font(.system(size: 21, weight: .semibold))
+        case .search: Image(systemName: "magnifyingglass").font(.system(size: 21, weight: filled ? .bold : .medium))
+        default: Image(systemName: "gearshape").font(.system(size: 21))
         }
     }
 }
