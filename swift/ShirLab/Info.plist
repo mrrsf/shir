@@ -4,8 +4,18 @@
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 	<key>CFBundleDisplayName</key><string>Shir (Swift)</string>
-	<key>CFBundleShortVersionString</key><string>5.8</string>
-	<key>CFBundleVersion</key><string>77</string>
+	<key>CFBundleShortVersionString</key><string>5.9</string>
+	<key>CFBundleVersion</key><string>78</string>
+	<key>UIApplicationSceneManifest</key><dict>
+		<key>UIApplicationSupportsMultipleScenes</key><false/>
+		<key>UISceneConfigurations</key><dict>
+			<key>CPTemplateApplicationSceneSessionRoleApplication</key><array><dict>
+				<key>UISceneClassName</key><string>CPTemplateApplicationScene</string>
+				<key>UISceneConfigurationName</key><string>Shir CarPlay</string>
+				<key>UISceneDelegateClassName</key><string>ShirCarPlaySceneDelegate</string>
+			</dict></array>
+		</dict>
+	</dict>
 	<key>UIBackgroundModes</key><array><string>audio</string></array>
 	<key>UILaunchScreen</key><dict/>
 	<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>

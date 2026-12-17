@@ -107,6 +107,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     override init() {
         let cfg = WKWebViewConfiguration()
         cfg.websiteDataStore = .nonPersistent()
+        cfg.preferences.inactiveSchedulingPolicy = .none   // started from the car, this page is never in a window: keep it running
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 2, height: 2), configuration: cfg)
         super.init()
         cfg.userContentController.add(self, name: "shir")

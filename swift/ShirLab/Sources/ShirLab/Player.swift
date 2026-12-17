@@ -35,6 +35,7 @@ final class Player: ObservableObject {
     private var radioFor: String?
     private var resumeAt: (id: String, t: Double)?
     private var saveTick = 0
+    private var loadingSince = Date.distantPast
     private struct Saved: Codable { var queue: [Track]; var index: Int; var time: Double; var duration: Double }
     func saveSession() {
         guard !queue.isEmpty else { return }
@@ -296,6 +297,7 @@ final class Player: ObservableObject {
     func pause() { interrupted = false; soundWatch?.cancel(); player.pause(); isPlaying = false; updateNowPlaying(); saveSession(); ShirActivity.shared.onPlayback() }
     func resume() {
         guard let t = current else { return }
+        if loading, Date().timeIntervalSince(loadingSince) < 8 { return }   // already on its way: pressing play again would start it over
         guard let item = player.currentItem, item.status != .failed else {
             if time > 1, resumeAt == nil { resumeAt = (t.id, time) }
             start(); return
@@ -322,7 +324,7 @@ final class Player: ObservableObject {
         loadTask?.cancel(); soundWatch?.cancel(); interrupted = false
         if !again { retriedId = nil }
         player.pause(); player.replaceCurrentItem(with: nil)
-        time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; isPlaying = false; loading = true
+        time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; isPlaying = false; loading = true; loadingSince = Date()
         if !again { Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t) }
         updateNowPlaying()
         let t0 = Date()
