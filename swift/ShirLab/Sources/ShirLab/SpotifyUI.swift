@@ -85,8 +85,15 @@ struct SpotifyHome: View {
                     }
                     let picks = h.quickPicks.filter(k.okSong).map(Kosher.track)
                     if !lib.recent.isEmpty {
-                        let list = Array(lib.recent.prefix(15))
-                        SpShelf(title: "Jump back in") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: list, i: i) } }
+                        let plays = lib.jumpBackIn, list = plays.compactMap(\.track)
+                        SpShelf(title: "Jump back in") {
+                            ForEach(plays) { x in
+                                switch x {
+                                case let .album(a): SpAlbumCard(a: a)
+                                case let .song(t): SpSongCard(t: t, list: list, i: list.firstIndex { $0.id == t.id } ?? 0)
+                                }
+                            }
+                        }
                     }
                     if let a = h.latestReleases.filter(k.okAlbum).map(Kosher.album).first { SpotifyNewRelease(a: a) }
                     else if let first = picks.first { SpotifyFeature(t: first, list: picks) }
@@ -117,8 +124,9 @@ struct SpotifyHome: View {
                     VStack(spacing: 12) { ProgressView(); Text("Building your kosher home page…").foregroundStyle(spGray) }
                         .frame(maxWidth: .infinity).padding(.top, 60)
                 }
-            }.padding(.vertical, 8).padding(.bottom, 100)
+            }.padding(.vertical, 8).padding(.bottom, 100).id("top")
         }
+        .modifier(ToTop(tab: .home))
         .refreshable { await k.refreshNow() }
         .background(spBase)
         .toolbar(.hidden, for: .navigationBar)
@@ -186,6 +194,7 @@ struct SpotifyTile: View {
             case let .artist(a): return (a.title, a.thumbnail ?? "")
             }
         }()
+        let _ = { if case let .album(a) = item { Hints.note(Kosher.album(a)) } else if case let .artist(a) = item { Hints.note(ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? "")) } }()
         let isArtist: Bool = { if case .artist = item { return true } else { return false } }()
         let label = HStack(spacing: 8) {
             Group {
@@ -198,12 +207,7 @@ struct SpotifyTile: View {
         .frame(height: 46).background(spCard, in: RoundedRectangle(cornerRadius: 4)).clipShape(RoundedRectangle(cornerRadius: 4))
         switch item {
         // A song tile opens its album / single page, like Spotify (plays it only if YouTube has no album for it).
-        case let .song(s): Button {
-            Task {
-                if let id = try? await Backend.shared.call("songAlbum", [s.id], as: String?.self), !id.isEmpty { Nav.shared.open(.album(id)) }
-                else { Player.shared.play(Kosher.track(s)) }
-            }
-        } label: { label }.buttonStyle(Press())
+        case let .song(s): Button { let t = Kosher.track(s); openAlbum(t) { Player.shared.play(t) } } label: { label }.buttonStyle(Press())
         case let .album(a): NavigationLink(value: Route.album(a.id)) { label }.buttonStyle(Press())
         case let .artist(a): NavigationLink(value: Route.artist(a.id, a.title)) { label }.buttonStyle(Press())
         }
@@ -270,6 +274,7 @@ struct SpSongCard: View {
 struct SpAlbumCard: View {
     let a: AlbumItem
     var body: some View {
+        let _ = Hints.note(a)
         NavigationLink(value: Route.album(a.id)) {
             VStack(alignment: .leading, spacing: 3) {
                 Artwork(url: a.thumb, size: 140).clipShape(RoundedRectangle(cornerRadius: 4))
@@ -283,6 +288,7 @@ struct SpAlbumCard: View {
 struct SpArtistCard: View {
     let a: ArtistItem
     var body: some View {
+        let _ = Hints.note(a)
         NavigationLink(value: Route.artist(a.id, a.name)) {
             VStack(spacing: 8) {
                 Artwork(url: a.thumb, size: 150, round: true)
@@ -551,6 +557,7 @@ struct SpotifyNewRelease: View {
         Task { if let p = try? await Backend.shared.album(a.id) { let s = p.songs.filter(Kosher.shared.ok); if !s.isEmpty { Player.shared.play(s) } } }
     }
     var body: some View {
+        let _ = Hints.note(a)
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
                 Artwork(url: a.thumb, size: 56, round: true)
@@ -683,7 +690,7 @@ struct SpotifyRail: View {
         withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) { held = true; RailState.shared.held = true }
     }
     private func pick(_ t: AppTab) {
-        if t != tab { Haptics.tab() } else { Nav.shared.paths[t.rawValue] = [] }   // the current tab again: back to its first page
+        if t != tab { Haptics.tab() } else { Haptics.tab(); Nav.shared.again(t.rawValue) }
         withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { tab = t; held = false; RailState.shared.held = false }
     }
 }
@@ -947,13 +954,14 @@ struct SpotifyLibrary: View {
                         ForEach(entries) { e in NavigationLink(value: route(e)) { cell(e, big: false) }.buttonStyle(Press()) }
                     }.pageEdge()
                 }
-            }.padding(.top, 14).padding(.bottom, 110)
+            }.padding(.top, 14).padding(.bottom, 110).id("top")
         }
+        .modifier(ToTop(tab: .library))
         .background(spBase)
         .toolbar(.hidden, for: .navigationBar)
     }
     func route(_ e: Entry) -> Route {
-        switch e { case .liked: return .liked; case .downloads: return .downloads; case let .playlist(p): return .playlist(p.id); case let .artist(a): return .artist(a.id, a.name) }
+        switch e { case .liked: return .liked; case .downloads: return .downloads; case let .playlist(p): return .playlist(p.id); case let .artist(a): Hints.note(a); return .artist(a.id, a.name) }
     }
     func subtitle(_ e: Entry) -> String {
         switch e {
@@ -1020,37 +1028,59 @@ struct SpChipLabel: View {
 /// Spotify-style album page: colour from the cover fading to black, left-aligned details, green play.
 struct SpotifyAlbum: View {
     let id: String
+    var song: Track? = nil       // opened from a song: its album is looked up
     @ObservedObject var k = Kosher.shared
     @ObservedObject var lib = Library.shared
     @ObservedObject var now = NowID.shared
     @LabState private var page: AlbumPage?
+    @LabState private var pageId = ""
     @LabState private var failed = false
     @LabState private var tint = Color(red: 0.25, green: 0.25, blue: 0.25)
     @Environment(\.horizontalSizeClass) private var hsc
+    /// A page already in memory.
+    var ready: AlbumPage? { page ?? (song.map { Backend.shared.knownAlbum($0) } ?? id).flatMap { Backend.shared.cachedAlbum($0) } }
+    /// Cover, name and artist from the tile you tapped, shown while the songs load (like Spotify).
+    var known: AlbumPage? {
+        if let t = song { return AlbumPage(title: t.album?.name ?? "", artists: t.artists, year: "", thumb: t.art, songs: []) }
+        return Hints.albums[id].map { AlbumPage(title: $0.title, artists: $0.artists, year: $0.year ?? "", thumb: $0.thumb, songs: []) }
+    }
     var body: some View {
         ScrollView {
-            if let p = page { content(p).transition(.opacity) }
-            else if failed { Text("Couldn't load this album.").foregroundStyle(spGray).padding(.top, 80).frame(maxWidth: .infinity) }
+            if let p = ready { content(p) }
+            else if let p = known { content(p, loading: true) }
+            else if failed { retry.padding(.top, 80).frame(maxWidth: .infinity) }
             else { ProgressView().padding(.top, 120).frame(maxWidth: .infinity) }
         }
-        .background(
-            LinearGradient(colors: [tint, tint.opacity(0.5), spBase, spBase], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
-                .animation(.easeInOut(duration: 0.5), value: page?.title)
-        )
+        .background(LinearGradient(colors: [tint, tint.opacity(0.5), spBase, spBase], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .background(spBase)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .task {
-            if page == nil {
-                do {
-                    let p = try await Backend.shared.album(id); withAnimation(.easeOut(duration: 0.25)) { page = p }
-                    Backend.shared.prepare(p.songs.filter(k.ok))
-                    if let c = await Theme.shared.deepColor(p.thumb) { withAnimation(.easeInOut(duration: 0.5)) { tint = c } }
-                } catch { failed = true }
-            }
+        .task { if let t = (ready ?? known)?.thumb { await colour(t) } }
+        .task { await load() }
+    }
+    var retry: some View {
+        VStack(spacing: 12) {
+            Text("Couldn't load this album.").foregroundStyle(spGray)
+            Button { Task { await load() } } label: { SpChipLabel(text: "Try again", on: false) }.buttonStyle(Press())
         }
     }
-    @ViewBuilder func content(_ p: AlbumPage) -> some View {
+    func colour(_ thumb: String) async {
+        if let c = await Theme.shared.deepColor(thumb) { withAnimation(.easeInOut(duration: 0.35)) { tint = c } }
+    }
+    func load() async {
+        guard page == nil else { return }
+        failed = false
+        do {
+            let (real, p) = try await Backend.shared.album(id, song: song)
+            pageId = real
+            let hadCover = known != nil
+            withAnimation(.easeOut(duration: 0.2)) { page = p }
+            Backend.shared.prepare(p.songs.filter(k.ok))
+            if !hadCover { await colour(p.thumb) }
+        } catch { if !Task.isCancelled { failed = true } }
+    }
+    @ViewBuilder func content(_ p: AlbumPage, loading: Bool = false) -> some View {
+        let id = self.id.isEmpty ? pageId : self.id
         let item = AlbumItem(id: id, title: p.title, artists: p.artists, year: p.year, thumb: p.thumb)
         let songs = k.ok(item) ? p.songs.filter(k.ok) : []
         let artSize: CGFloat = hsc == .regular ? 300 : 250
@@ -1058,7 +1088,8 @@ struct SpotifyAlbum: View {
             Artwork(url: p.thumb, size: artSize).clipShape(RoundedRectangle(cornerRadius: 4))
                 .shadow(color: .black.opacity(0.55), radius: 22, y: 12)
                 .frame(maxWidth: .infinity).padding(.top, 10)
-            Text(p.title).font(.system(size: 24, weight: .bold)).foregroundStyle(.white).padding(.top, 10)
+            if p.title.isEmpty { RoundedRectangle(cornerRadius: 5).fill(.white.opacity(0.13)).frame(width: 200, height: 24).padding(.top, 12).padding(.bottom, 3) }
+            else { Text(p.title).font(.system(size: 24, weight: .bold)).foregroundStyle(.white).padding(.top, 10) }
             if let a = p.artists.first {
                 Button { if !a.id.isEmpty { Nav.shared.open(.artist(a.id, a.name)) } } label: {
                     HStack(spacing: 8) {
@@ -1100,7 +1131,8 @@ struct SpotifyAlbum: View {
                     .contentShape(Rectangle())
                     .onTapGesture { Player.shared.play(songs, at: i) }
                 }
-                if songs.isEmpty { Text("No kosher songs on this album.").foregroundStyle(spGray) }
+                if loading { if failed { retry.frame(maxWidth: .infinity).padding(.top, 20) } else { SkeletonRows() } }
+                else if songs.isEmpty { Text("No kosher songs on this album.").foregroundStyle(spGray) }
             }.padding(.top, 8)
         }
         .pageEdge().padding(.bottom, 120)
@@ -1277,11 +1309,7 @@ struct SpotifyThemePage: View {
 }
 
 
-/// Opens the single/album page a song belongs to; runs `orElse` if it has none (e.g. a music video).
+/// Opens the single/album page a song belongs to, at once; the page finds the album itself. Music videos just play.
 @MainActor func openAlbum(_ t: Track, orElse: @escaping () -> Void) {
-    if let a = t.album, a.id.hasPrefix("MPRE") { Nav.shared.open(.album(a.id)); return }
-    Task {
-        if let id = try? await Backend.shared.call("songAlbum", [t.id], as: String?.self), !id.isEmpty { Nav.shared.open(.album(id)) }
-        else { orElse() }
-    }
+    if t.videoType == "video" { orElse() } else { Nav.shared.open(.songAlbum(t)) }
 }

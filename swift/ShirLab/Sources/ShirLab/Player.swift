@@ -295,6 +295,15 @@ final class Player: ObservableObject {
         return (s.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil ? s : nil, false)
     }
     func pause() { interrupted = false; soundWatch?.cancel(); player.pause(); isPlaying = false; updateNowPlaying(); saveSession(); ShirActivity.shared.onPlayback() }
+    /// Signing out: stops the music and empties the player, so nothing can carry on from the lock screen or the car.
+    func stop() {
+        loadTask?.cancel(); soundWatch?.cancel()
+        interrupted = false; resumeAt = nil; radioFor = nil; sleepAt = nil; sleepAtSongEnd = false
+        player.pause(); player.replaceCurrentItem(with: nil)
+        queue = []; index = 0; isPlaying = false; loading = false; error = nil; time = 0; duration = 0
+        UserDefaults.standard.removeObject(forKey: "lastSession")
+        updateNowPlaying(); ShirActivity.shared.onPlayback()
+    }
     func resume() {
         guard let t = current else { return }
         if loading, Date().timeIntervalSince(loadingSince) < 8 { return }   // already on its way: pressing play again would start it over
@@ -466,7 +475,7 @@ final class Player: ObservableObject {
         guard radio, !repeatAll, let t = current, index >= queue.count - 2, radioFor != t.id else { return }   // repeat all loops the queue instead
         radioFor = t.id
         Task {
-            guard let more = try? await Backend.shared.upNext(t.id) else { return }
+            guard let more = try? await Backend.shared.upNext(t.id), !queue.isEmpty else { return }
             let have = Set(queue.map(\.id))
             let add = more.filter { !have.contains($0.id) && Kosher.shared.ok($0) }.prefix(20)
             queue.append(contentsOf: add)

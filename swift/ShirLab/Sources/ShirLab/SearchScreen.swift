@@ -277,8 +277,9 @@ struct SearchView: View {
                     else { SpotifyBrowse() }
                 }
                 .frame(maxWidth: active ? column : .infinity).frame(maxWidth: .infinity)
-                .padding(.trailing, side).padding(.top, 6).padding(.bottom, 90)
+                .padding(.trailing, side).padding(.top, 6).padding(.bottom, 90).id("top")
             }
+            .modifier(ToTop(tab: .search))
             .scrollDismissesKeyboard(.immediately)
             .safeAreaInset(edge: .top, spacing: 0) { if spotify { header(top: max(12, 28 - g.safeAreaInsets.top)).padding(.trailing, side) } }
         }
@@ -485,8 +486,8 @@ struct SearchHitRow: View {
         opened()
         switch h {
         case let .song(t): RecentSearches.shared.add(.song(t)); Player.shared.play(t)     // similar kosher songs follow
-        case let .artist(a): RecentSearches.shared.add(.artist(a.id, a.name, a.thumb)); Nav.shared.open(.artist(a.id, a.name))
-        case let .album(a): RecentSearches.shared.add(.album(a)); Nav.shared.open(.album(a.id))
+        case let .artist(a): RecentSearches.shared.add(.artist(a.id, a.name, a.thumb)); Hints.note(a); Nav.shared.open(.artist(a.id, a.name))
+        case let .album(a): RecentSearches.shared.add(.album(a)); Hints.note(a); Nav.shared.open(.album(a.id))
         }
     }
 }

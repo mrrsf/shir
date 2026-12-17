@@ -1,9 +1,10 @@
 import SwiftUI
+import Combine
 import ShirKosher
 
 let gold = Color(red: 0.88, green: 0.75, blue: 0.53)
 
-enum Route: Hashable { case artist(String, String), album(String), playlist(String), liked, downloads, recent, theme(String, String), discography(String, [AlbumItem]), allSongs(String, [Track]) }
+enum Route: Hashable { case artist(String, String), album(String), songAlbum(Track), playlist(String), liked, downloads, recent, theme(String, String), discography(String, [AlbumItem]), allSongs(String, [Track]) }
 
 /// One navigation path per tab, so anything (player, mini player) can open an artist page.
 @MainActor final class Nav: ObservableObject {
@@ -11,12 +12,54 @@ enum Route: Hashable { case artist(String, String), album(String), playlist(Stri
     @Published var paths: [Int: [Route]] = [:]
     @Published var tab = 0
     func open(_ r: Route) { paths[tab, default: []].append(r) }
+    let toTop = PassthroughSubject<Int, Never>()
+    /// The tab you're already on, tapped again: back to its first page; if you're there, up to the top.
+    func again(_ t: Int) { if paths[t]?.isEmpty ?? true { toTop.send(t) } else { paths[t] = [] } }
     func openArtist(of t: Track) {
         guard let a = t.artists.first(where: { !$0.id.isEmpty }) else { return }
         // Already on that artist's page: don't stack a second copy of it
         if case let .artist(id, _)? = paths[tab]?.last, id == a.id { NotificationCenter.default.post(name: .init("shirClosePlayer"), object: nil); return }
         NotificationCenter.default.post(name: .init("shirClosePlayer"), object: nil)
         open(.artist(a.id, a.name))
+    }
+}
+
+/// What's already known about a page from the tile you tap, so it opens at once (cover, name) and only its songs load.
+@MainActor enum Hints {
+    static var albums: [String: AlbumItem] = [:]
+    static var artists: [String: ArtistItem] = [:]
+    static func note(_ a: AlbumItem) { if !a.id.isEmpty && !a.title.isEmpty { albums[a.id] = a } }
+    static func note(_ a: ArtistItem) { if !a.id.isEmpty && !a.thumb.isEmpty { artists[a.id] = a } }
+}
+
+/// Goes on a tab's main ScrollView, whose content has .id("top").
+struct ToTop: ViewModifier {
+    let tab: AppTab
+    func body(content: Content) -> some View {
+        ScrollViewReader { p in
+            content.onReceive(Nav.shared.toTop) { t in
+                if t == tab.rawValue { withAnimation(.spring(response: 0.5, dampingFraction: 1)) { p.scrollTo("top", anchor: .top) } }
+            }
+        }
+    }
+}
+
+/// Grey rows while songs load.
+struct SkeletonRows: View {
+    var count = 7
+    @LabState private var dim = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 22) {
+            ForEach(0..<count, id: \.self) { i in
+                VStack(alignment: .leading, spacing: 7) {
+                    RoundedRectangle(cornerRadius: 4).frame(width: [190, 150, 220, 170][i % 4], height: 14)
+                    RoundedRectangle(cornerRadius: 4).frame(width: [110, 90, 130, 100][i % 4], height: 11)
+                }
+            }
+        }
+        .foregroundStyle(.white.opacity(dim ? 0.06 : 0.13))
+        .onAppear { withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { dim = true } }
+        .accessibilityLabel("Loading")
     }
 }
 
@@ -78,6 +121,7 @@ struct TrackRow: View {
 struct AlbumCard: View {
     let a: AlbumItem
     var body: some View {
+        let _ = Hints.note(a)
         NavigationLink(value: Route.album(a.id)) {
             VStack(alignment: .leading, spacing: 4) {
                 Artwork(url: a.thumb, size: 140)
@@ -92,6 +136,7 @@ struct AlbumCard: View {
 struct ArtistCard: View {
     let a: ArtistItem
     var body: some View {
+        let _ = Hints.note(a)
         NavigationLink(value: Route.artist(a.id, a.name)) {
             VStack(spacing: 6) {
                 Artwork(url: a.thumb, size: 110, round: true)
@@ -129,6 +174,7 @@ struct SongCard: View {
         switch r {
         case let .artist(id, name): ArtistView(id: id, name: name)
         case let .album(id): AlbumView(id: id)
+        case let .songAlbum(t): AlbumView(id: "", song: t)
         case let .discography(name, albums): DiscographyView(name: name, albums: albums)
         case let .allSongs(name, songs): AllSongsView(name: name, songs: songs)
         case let .playlist(id): if Theme.shared.style == .spotify { SpotifyPlaylistPage(id: id) } else { PlaylistView(id: id) }
@@ -144,12 +190,13 @@ struct SongCard: View {
 
 struct AlbumView: View {
     let id: String
+    var song: Track? = nil      // opened from a song: its album is looked up
     @ObservedObject var k = Kosher.shared
     @ObservedObject var th = Theme.shared
     @LabState private var page: AlbumPage?
     @LabState private var failed = false
     var body: some View {
-        if th.style == .spotify { SpotifyAlbum(id: id) } else { classic }
+        if th.style == .spotify { SpotifyAlbum(id: id, song: song) } else { classic }
     }
     var classic: some View {
         ScrollView {
@@ -179,7 +226,7 @@ struct AlbumView: View {
         }
         .background(Theme.shared.surface)
         .navigationBarTitleDisplayMode(.inline)
-        .task { if page == nil { do { page = try await Backend.shared.album(id); Backend.shared.prepare(page?.songs ?? []) } catch { failed = true } } }
+        .task { if page == nil { do { page = try await Backend.shared.album(id, song: song).page; Backend.shared.prepare(page?.songs ?? []) } catch { failed = true } } }
     }
 }
 

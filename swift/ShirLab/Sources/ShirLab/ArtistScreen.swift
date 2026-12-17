@@ -53,6 +53,7 @@ func releases(_ list: [AlbumItem], _ f: ReleaseFilter) -> [AlbumItem] {
 struct ReleaseRow: View {
     let a: AlbumItem; var latest = false
     var body: some View {
+        let _ = Hints.note(a)
         NavigationLink(value: Route.album(a.id)) {
             HStack(spacing: 14) {
                 Artwork(url: a.thumb, size: 72)
@@ -126,7 +127,8 @@ struct ArtistView: View {
 
     var body: some View {
         ScrollView {
-            if let p = page { content(p).transition(.opacity) }
+            if let p = page ?? Backend.shared.cachedArtist(id) { content(p) }
+            else if let h = Hints.artists[id], !failed { content(ArtistPage(name: h.name, thumb: h.thumb, songs: [], albums: [], artists: []), loading: true) }
             else if failed { Text("Couldn't load this artist.").foregroundStyle(.secondary).padding(.top, 80).frame(maxWidth: .infinity) }
             else { ProgressView().padding(.top, 120).frame(maxWidth: .infinity) }
         }
@@ -137,12 +139,12 @@ struct ArtistView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .task {
             if page == nil, let c = Backend.shared.cachedArtist(id) { page = c }
-            if page == nil { do { let got = try await Backend.shared.artist(id); withAnimation(.easeOut(duration: 0.25)) { page = got }; Backend.shared.prepare(page?.songs.filter(Kosher.shared.ok) ?? []) } catch { failed = true; return } }
+            if page == nil { do { let got = try await Backend.shared.artist(id); withAnimation(.easeOut(duration: 0.25)) { page = got }; Backend.shared.prepare(page?.songs.filter(Kosher.shared.ok) ?? []) } catch { if !Task.isCancelled { failed = true }; return } }
             if let p = page, p.pendingVideos != nil { let more = await Backend.shared.artistMore(id, p); withAnimation(.easeOut(duration: 0.25)) { page = more } }
         }
     }
 
-    @ViewBuilder func content(_ p: ArtistPage) -> some View {
+    @ViewBuilder func content(_ p: ArtistPage, loading: Bool = false) -> some View {
         let me = ArtistItem(id: id, name: p.name.isEmpty ? name : p.name, thumb: p.thumb)
         let songs = p.songs.filter(k.ok)
         // Albums on an artist page come without artist names; they are this artist's.
@@ -189,7 +191,9 @@ struct ArtistView: View {
                 }.buttonStyle(Press()).disabled(songs.isEmpty)
             }.pageEdge()
 
-            if songs.isEmpty {
+            if loading {
+                SkeletonRows(count: 5).pageEdge()
+            } else if songs.isEmpty {
                 Text("No kosher songs found for this artist.").foregroundStyle(.secondary).pageEdge()
             } else {
                 VStack(alignment: .leading, spacing: 6) {

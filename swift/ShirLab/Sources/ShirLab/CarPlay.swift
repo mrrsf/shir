@@ -273,7 +273,13 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         var out: [Shelf] = []
         func add(_ title: String, _ cards: [Card]) { if !cards.isEmpty { out.append(Shelf(title: title, cards: cards)) } }
         func songCards(_ l: [Track]) -> [Card] { l.indices.map { .song(l, $0) } }
-        add("Jump back in", songCards(Array(lib.recent.prefix(15))))
+        let plays = lib.jumpBackIn, played = plays.compactMap(\.track)
+        add("Jump back in", plays.compactMap { x in
+            switch x {
+            case let .album(a): .album(a)
+            case let .song(t): played.firstIndex { $0.id == t.id }.map { .song(played, $0) }
+            }
+        })
         guard let h = k.home else { return out }
         add("Made for you", songCards(h.quickPicks.filter(k.okSong).map(Kosher.track)))
         add("New releases for you", h.latestReleases.filter(k.okAlbum).map { .album(Kosher.album($0)) })

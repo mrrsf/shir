@@ -6,6 +6,13 @@ struct Playlist: Codable, Identifiable, Hashable {
     var tracks: [Track] = []
 }
 
+/// One tile in "Jump back in".
+enum RecentPlay: Identifiable {
+    case song(Track), album(AlbumItem)
+    var id: String { switch self { case let .song(t): t.id; case let .album(a): a.id } }
+    var track: Track? { if case let .song(t) = self { t } else { nil } }
+}
+
 /// Liked songs, playlists, downloads and the audio cache. Stored as JSON in Application Support.
 @MainActor
 final class Library: ObservableObject {
@@ -48,6 +55,27 @@ final class Library: ObservableObject {
     func toggleLike(_ t: Track) { if isLiked(t) { liked.removeAll { $0.id == t.id } } else { liked.insert(t, at: 0) }; Haptics.like() }
 
     func addRecent(_ t: Track) { recent.removeAll { $0.id == t.id }; recent.insert(t, at: 0); if recent.count > 50 { recent.removeLast(recent.count - 50) } }
+
+    /// "Jump back in": what you played lately, newest first. Two or more songs from one album show as that album, once.
+    var jumpBackIn: [RecentPlay] {
+        func cover(_ t: Track) -> String { String(t.thumb.prefix { $0 != "=" }) }
+        func own(_ t: Track) -> AlbumRef? { t.album.flatMap { $0.id.hasPrefix("MPRE") ? $0 : nil } }
+        // Songs that came on by themselves don't say which album they're from; the cover tells.
+        var byCover: [String: AlbumRef] = [:]
+        for t in recent where !t.thumb.isEmpty { if let a = own(t), !a.name.isEmpty, byCover[cover(t)] == nil { byCover[cover(t)] = a } }
+        let albums = recent.map { own($0) ?? ($0.thumb.isEmpty ? nil : byCover[cover($0)]) }
+        var groups: [String: [Track]] = [:], names: [String: String] = [:]
+        for (t, a) in zip(recent, albums) { if let a { groups[a.id, default: []].append(t); if !a.name.isEmpty, names[a.id] == nil { names[a.id] = a.name } } }
+        var out: [RecentPlay] = [], done = Set<String>()
+        for (t, a) in zip(recent, albums) {
+            guard let a, let g = groups[a.id], g.count > 1, let name = names[a.id] else { out.append(.song(t)); continue }
+            guard done.insert(a.id).inserted else { continue }
+            // The artist who's on all of them (guests come and go from song to song).
+            let all = t.artists.filter { x in g.allSatisfy { $0.artists.contains { $0.name == x.name } } }
+            out.append(.album(AlbumItem(id: a.id, title: name, artists: all.isEmpty ? Array(t.artists.prefix(1)) : all, year: nil, thumb: t.art)))
+        }
+        return Array(out.prefix(15))
+    }
 
     func newPlaylist(_ name: String) -> Playlist { let p = Playlist(name: name); playlists.append(p); return p }
     func add(_ t: Track, to p: Playlist) {

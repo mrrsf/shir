@@ -134,35 +134,59 @@ struct AccountSheet: View {
         ZStack {
             Color(white: 0.06).ignoresSafeArea()     // solid: this screen lies over Home
             LinearGradient(colors: [th.accent.opacity(0.35), .clear, .clear], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    if step != .welcome {
-                        Button { back() } label: { Image(systemName: "chevron.left").font(.system(size: 20, weight: .semibold)).frame(width: 44, height: 44) }.buttonStyle(Press())
-                    } else if !required {
-                        Button { dismiss() } label: { Image(systemName: "xmark").font(.system(size: 18, weight: .semibold)).frame(width: 44, height: 44) }.buttonStyle(Press())
-                    }
-                    Spacer()
-                    if step != .welcome { Text(title).font(.system(size: 16, weight: .bold)) ; Spacer(); Color.clear.frame(width: 44, height: 44) }
-                }.padding(.horizontal, 8)
-                Group {
-                    switch step {
-                    case .welcome: welcome
-                    case .email: field("What's your email?", "You'll need to confirm it later.", $email, .emailAddress, next: "Next") { step = .password }
-                    case .password: secure("Create a password", "Use at least 8 characters.", next: "Next", ok: password.count >= 8) { step = .name }
-                    case .name: field("What's your name?", "This appears on your Shir profile.", $name, .name, next: "Create account") { create() }
-                    case .login: login
-                    case .forgot: field("Reset your password", "We'll email you a link to set a new one.", $email, .emailAddress, next: "Send link") { forgot() }
-                    }
+            GeometryReader { g in
+                // On a big screen the form sits in the middle; on a normal iPhone it starts under the top bar.
+                let roomy = g.size.width >= 500 && g.size.height >= 420
+                // The Duo keeps a clock column on the right: leave the same room on the left, so things are centred on the glass.
+                let even = g.size.width >= 560 ? max(0, g.safeAreaInsets.trailing - g.safeAreaInsets.leading) : 0
+                ScrollView(showsIndicators: false) {
+                    page(roomy: roomy)
+                        .padding(.horizontal, 24).padding(.leading, even)
+                        .padding(.vertical, roomy ? 24 : 0)
+                        .padding(.top, roomy ? 0 : 52)      // clear of the top bar
+                        .frame(maxWidth: .infinity).frame(minHeight: g.size.height, alignment: roomy || step == .welcome ? .center : .top)
                 }
-                .padding(.horizontal, 24)
-                .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
-                Spacer(minLength: 0)
+                .scrollBounceBehavior(.basedOnSize)
+                .scrollDismissesKeyboard(.interactively)
+                .overlay(alignment: .top) { topBar(roomy: roomy) }
             }
             .foregroundStyle(.white)
             .animation(.spring(response: 0.38, dampingFraction: 0.9), value: step)
         }
         .preferredColorScheme(.dark)
         .interactiveDismissDisabled(required)
+    }
+    @ViewBuilder func page(roomy: Bool) -> some View {
+        Group {
+            switch step {
+            case .welcome: welcome
+            case .email: field("What's your email?", "You'll need to confirm it later.", $email, .emailAddress, next: "Next") { step = .password }
+            case .password: secure("Create a password", "Use at least 8 characters.", next: "Next", ok: password.count >= 8) { step = .name }
+            case .name: field("What's your name?", "This appears on your Shir profile.", $name, .name, next: "Create account") { create() }
+            case .login: login(roomy: roomy)
+            case .forgot: field("Reset your password", "We'll email you a link to set a new one.", $email, .emailAddress, next: "Send link") { forgot() }
+            }
+        }
+        .transition(.asymmetric(insertion: .move(edge: .trailing).combined(with: .opacity), removal: .opacity))
+    }
+    /// Back (or close) in the corner with room around it. The page name is only needed where there's no big heading.
+    func topBar(roomy: Bool) -> some View {
+        ZStack {
+            if step != .welcome && !roomy { Text(title).font(.system(size: 16, weight: .bold)) }
+            HStack {
+                if step != .welcome { corner("chevron.left") { back() } }
+                else if !required { corner("xmark") { dismiss() } }
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(height: 44)
+        .padding(.horizontal, roomy ? 24 : 12).padding(.top, roomy ? 24 : 4)
+    }
+    func corner(_ icon: String, _ tap: @escaping () -> Void) -> some View {
+        Button(action: tap) {
+            Image(systemName: icon).font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 44, height: 44).modifier(Glass(shape: Circle()))
+        }.buttonStyle(Press())
     }
     var title: String {
         switch step { case .login: return "Log in"; case .forgot: return "Forgot password"; default: return "Create account" }
@@ -174,20 +198,21 @@ struct AccountSheet: View {
 
     var welcome: some View {
         VStack(spacing: 14) {
-            Spacer(minLength: 60)
-            Image(systemName: "music.note").font(.system(size: 46, weight: .bold)).foregroundStyle(.black)
-                .frame(width: 92, height: 92).background(th.accent, in: Circle())
+            AppLogo(size: 100)
             Text("Kosher music.\nAll in one place.").font(.system(size: 32, weight: .heavy)).multilineTextAlignment(.center).padding(.top, 10)
             Text("Free on Shir.").font(.system(size: 20, weight: .semibold)).foregroundStyle(.white.opacity(0.75))
-            Spacer(minLength: 40)
+            Color.clear.frame(height: 44)
             Button { step = .email } label: { big("Sign up free", filled: true) }.buttonStyle(Press())
             Button { step = .login } label: { big("Log in", filled: false) }.buttonStyle(Press())
-            Spacer(minLength: 30)
         }.frame(maxWidth: 420).frame(maxWidth: .infinity)
     }
 
-    var login: some View {
+    func login(roomy: Bool) -> some View {
         VStack(alignment: .leading, spacing: 14) {
+            if roomy {
+                VStack(spacing: 16) { AppLogo(size: 72); Text("Log in to Shir").font(.system(size: 28, weight: .heavy)) }
+                    .frame(maxWidth: .infinity).padding(.bottom, 10)
+            }
             label("Email")
             input(TextField("", text: $email).keyboardType(.emailAddress).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled())
             label("Password")
@@ -196,7 +221,7 @@ struct AccountSheet: View {
             Button(action: logIn) { big(busy ? "…" : "Log in", filled: true) }
                 .buttonStyle(Press()).disabled(busy).opacity(email.isEmpty || password.isEmpty ? 0.5 : 1).padding(.top, 8)
             Button("Forgot your password?") { error = nil; step = .forgot }.font(.system(size: 14, weight: .semibold)).frame(maxWidth: .infinity)
-        }.padding(.top, 20).frame(maxWidth: 480).frame(maxWidth: .infinity)
+        }.padding(.top, 20).frame(maxWidth: 420).frame(maxWidth: .infinity)
     }
     func logIn() {
         guard !busy else { return }
@@ -217,7 +242,7 @@ struct AccountSheet: View {
                 .disabled(busy || !ok(v.wrappedValue, type)).opacity(ok(v.wrappedValue, type) ? 1 : 0.5)
                 .frame(maxWidth: .infinity).padding(.top, 14)
         }
-        .frame(maxWidth: 480).frame(maxWidth: .infinity)
+        .frame(maxWidth: 420).frame(maxWidth: .infinity)
         .onAppear { focused = true }
     }
     func secure(_ q: String, _ hint: String, next: String, ok: Bool, _ go: @escaping () -> Void) -> some View {
@@ -228,7 +253,7 @@ struct AccountSheet: View {
             Button { go() } label: { big(next, filled: true, small: true) }.buttonStyle(Press())
                 .disabled(!ok).opacity(ok ? 1 : 0.5).frame(maxWidth: .infinity).padding(.top, 14)
         }
-        .frame(maxWidth: 480).frame(maxWidth: .infinity)
+        .frame(maxWidth: 420).frame(maxWidth: .infinity)
         .onAppear { focused = true }
     }
     func ok(_ v: String, _ type: UITextContentType) -> Bool {
@@ -268,6 +293,20 @@ struct AccountSheet: View {
             do { try await acct.resetPassword(email.trimmingCharacters(in: .whitespaces)); info = "Check your email for a link (look in junk too). Then log in with your new password." }
             catch { self.error = error.localizedDescription }
             busy = false
+        }
+    }
+}
+
+/// Shir's own icon, as on the Home Screen.
+struct AppLogo: View {
+    let size: CGFloat
+    private static let image = Backend.resourceBundle.url(forResource: "logo", withExtension: "png").flatMap { UIImage(contentsOfFile: $0.path) }
+    var body: some View {
+        if let i = Self.image {
+            Image(uiImage: i).resizable().interpolation(.high).frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
+                .shadow(color: .black.opacity(0.35), radius: size * 0.14, y: size * 0.05)
+                .accessibilityLabel("Shir")
         }
     }
 }

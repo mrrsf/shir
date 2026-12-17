@@ -14,6 +14,8 @@ targets:
         excludes: ["Resources/**"]
       - path: Sources/ShirLab/Resources/shir.js
         buildPhase: resources
+      - path: Sources/ShirLab/Resources/logo.png
+        buildPhase: resources
       - path: ../../iosApp/Assets.xcassets
     dependencies:
       - package: ShirKosher

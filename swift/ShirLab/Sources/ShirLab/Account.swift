@@ -108,6 +108,7 @@ final class Account: ObservableObject {
         _ = try await authCall("sendOobCode", ["requestType": "VERIFY_EMAIL", "idToken": t])
     }
     func signOut() {
+        Player.shared.stop()
         pushTask?.cancel()
         Connect.shared.stop()
         uid = nil; email = nil; idToken = nil; emailVerified = false; lastSync = nil

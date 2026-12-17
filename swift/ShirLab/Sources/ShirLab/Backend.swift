@@ -242,6 +242,21 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         albumLoads[id] = t; defer { albumLoads[id] = nil }
         let p = try await t.value; albumPages[id] = (Date(), p); return p
     }
+    /// Which album each song is on, remembered between launches (it never changes).
+    private lazy var songAlbums: [String: String] = UserDefaults.standard.dictionary(forKey: "songAlbums") as? [String: String] ?? [:]
+    func knownAlbum(_ t: Track) -> String? { if let a = t.album, a.id.hasPrefix("MPRE") { a.id } else { songAlbums[t.id] } }
+    /// An album page by its id, or the album `song` is on. A song with no album gives a page with just that song.
+    func album(_ id: String, song: Track?) async throws -> (id: String, page: AlbumPage) {
+        guard let t = song else { return (id, try await album(id)) }
+        var real = knownAlbum(t)
+        if real == nil, let found = try await call("songAlbum", [t.id], as: String?.self), !found.isEmpty {
+            real = found
+            if songAlbums.count > 1500 { songAlbums = [:] }
+            songAlbums[t.id] = found; UserDefaults.standard.set(songAlbums, forKey: "songAlbums")
+        }
+        if let real { return (real, try await album(real)) }
+        return ("", AlbumPage(title: t.title, artists: t.artists, year: "", thumb: t.art, songs: [t]))
+    }
     func upNext(_ id: String) async throws -> [Track] { try await call("upNext", [id], as: [Track].self) }
     /// Gets streaming details for songs the user is likely to tap next (skips ones already cached).
     func prepare(_ tracks: [Track]) {
