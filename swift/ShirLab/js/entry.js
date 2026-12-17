@@ -131,13 +131,13 @@ async function search(q, type) {
   if (type === 'song' && r.songs) collect(r.songs, o);
   return clean(o);
 }
+// Artist page in two steps so it opens fast: the page itself straight away (one request), then the full song list and
+// the credit check of the music videos in the background (artistMore).
 async function artist(id) {
   const a = await yt.music.getArtist(id);
+  artistCache.set(id, a);
   const o = bag(); collect(a.sections, o);
-  // "Songs" shelf often has a "show all" playlist; fetch it for a fuller list.
-  try { const all = await a.getAllSongs?.(); if (all) collect(all.contents || all, o); } catch {}
   const h = a.header;
-  // Keep YouTube's order for "popular" songs and pull the Videos shelf out separately.
   const popular = [], videos = [];
   for (const sec of a.sections || []) {
     const t = (sec.header?.title?.toString?.() || sec.title?.toString?.() || '').toLowerCase();
@@ -148,9 +148,18 @@ async function artist(id) {
   const c = clean(o);
   const vid = new Set(videos.map(v => v.id));
   const pop = dedupe([...popular, ...c.songs.filter(x => x.videoType === 'song')]).filter(x => !vid.has(x.id));
-  const name = h?.title?.toString?.() || '';
-  return { name, thumb: thumbOf(h), songs: pop, albums: c.albums, artists: c.artists, videos: await fullCredits(dedupe(videos), name),
+  return { name: h?.title?.toString?.() || '', thumb: thumbOf(h), songs: pop, albums: c.albums, artists: c.artists, videos: [],
+           pendingVideos: dedupe(videos),
            monthly: h?.monthly_listener_count?.toString?.() || h?.subscription_button?.subscriber_count?.toString?.() || '' };
+}
+const artistCache = new Map();
+async function artistMore(id, name, pendingVideos) {
+  const a = artistCache.get(id) || await yt.music.getArtist(id);
+  const [all, videos] = await Promise.all([
+    (async () => { try { const x = await a.getAllSongs?.(); if (!x) return []; const o = bag(); collect(x.contents || x, o); return clean(o).songs.filter(s => s.videoType === 'song'); } catch { return []; } })(),
+    fullCredits(pendingVideos || [], name),
+  ]);
+  return { songs: all, videos };
 }
 // Artist-page video shelves only show the main artist. Look each video up so duets (e.g. with a female singer)
 // carry every credited artist and the kosher filter can judge them properly. Unverifiable videos are dropped.
@@ -472,7 +481,7 @@ const errText2 = errText;
 window.shir = {
   init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
   ready: () => !!yt,
-  search, artist, album, upNext, prepare, lyrics, songVersion, trueLength, songAlbum,
+  search, artist, album, upNext, prepare, lyrics, songVersion, trueLength, songAlbum, artistMore,
   fetchAudio: (job, id, sabrOnly) => fetchAudio(job, id, sabrOnly).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
   cancel
 };

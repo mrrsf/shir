@@ -135,7 +135,11 @@ struct ArtistView: View {
         .background(th.surface)
         .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
-        .task { if page == nil { do { page = try await Backend.shared.artist(id); Backend.shared.prepare(page?.songs.filter(Kosher.shared.ok) ?? []) } catch { failed = true } } }
+        .task {
+            if page == nil, let c = Backend.shared.cachedArtist(id) { page = c }
+            if page == nil { do { page = try await Backend.shared.artist(id); Backend.shared.prepare(page?.songs.filter(Kosher.shared.ok) ?? []) } catch { failed = true; return } }
+            if let p = page, p.pendingVideos != nil { let more = await Backend.shared.artistMore(id, p); withAnimation(.easeOut(duration: 0.25)) { page = more } }
+        }
     }
 
     @ViewBuilder func content(_ p: ArtistPage) -> some View {

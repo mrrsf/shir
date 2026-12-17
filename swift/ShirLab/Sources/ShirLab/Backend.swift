@@ -39,7 +39,7 @@ struct ArtistItem: Codable, Hashable, Identifiable {
 }
 
 struct SearchResults: Codable { var songs: [Track] = []; var albums: [AlbumItem] = []; var artists: [ArtistItem] = [] }
-struct ArtistPage: Codable { var name: String; var thumb: String; var songs: [Track]; var albums: [AlbumItem]; var artists: [ArtistItem]; var videos: [Track]? = nil }
+struct ArtistPage: Codable { var name: String; var thumb: String; var songs: [Track]; var albums: [AlbumItem]; var artists: [ArtistItem]; var videos: [Track]? = nil; var pendingVideos: [Track]? = nil }
 struct AlbumPage: Codable { var title: String; var artists: [ArtistRef]; var year: String; var thumb: String; var songs: [Track] }
 
 /// Bigger artwork from a YouTube thumbnail URL (they come in at 60px).
@@ -198,8 +198,38 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     func search(_ q: String, _ type: String?) async throws -> SearchResults {
         try await call("search", [q, type ?? NSNull()], as: SearchResults.self)
     }
-    func artist(_ id: String) async throws -> ArtistPage { try await call("artist", [id], as: ArtistPage.self) }
-    func album(_ id: String) async throws -> AlbumPage { try await call("album", [id], as: AlbumPage.self) }
+    // Pages already opened come back instantly from memory (kept 30 min); opening one twice at once shares one request.
+    private var artistPages: [String: (Date, ArtistPage)] = [:]
+    private var albumPages: [String: (Date, AlbumPage)] = [:]
+    private var artistLoads: [String: Task<ArtistPage, Error>] = [:]
+    private var albumLoads: [String: Task<AlbumPage, Error>] = [:]
+    func cachedArtist(_ id: String) -> ArtistPage? { artistPages[id].flatMap { Date().timeIntervalSince($0.0) < 1800 ? $0.1 : nil } }
+    func cachedAlbum(_ id: String) -> AlbumPage? { albumPages[id].flatMap { Date().timeIntervalSince($0.0) < 1800 ? $0.1 : nil } }
+    func artist(_ id: String) async throws -> ArtistPage {
+        if let c = cachedArtist(id) { return c }
+        if let t = artistLoads[id] { return try await t.value }
+        let t = Task { try await self.call("artist", [id], as: ArtistPage.self) }
+        artistLoads[id] = t; defer { artistLoads[id] = nil }
+        let p = try await t.value; artistPages[id] = (Date(), p); return p
+    }
+    /// Full song list + credit-checked music videos, fetched after the page is already showing.
+    func artistMore(_ id: String, _ page: ArtistPage) async -> ArtistPage {
+        struct More: Codable { var songs: [Track]; var videos: [Track] }
+        guard let pending = try? JSONEncoder().encode(page.pendingVideos ?? []), let pv = try? JSONSerialization.jsonObject(with: pending),
+              let m = try? await call("artistMore", [id, page.name, pv], as: More.self) else { return page }
+        var p = page
+        let have = Set(p.songs.map(\.id)); p.songs += m.songs.filter { !have.contains($0.id) }
+        p.videos = m.videos; p.pendingVideos = nil
+        artistPages[id] = (Date(), p)
+        return p
+    }
+    func album(_ id: String) async throws -> AlbumPage {
+        if let c = cachedAlbum(id) { return c }
+        if let t = albumLoads[id] { return try await t.value }
+        let t = Task { try await self.call("album", [id], as: AlbumPage.self) }
+        albumLoads[id] = t; defer { albumLoads[id] = nil }
+        let p = try await t.value; albumPages[id] = (Date(), p); return p
+    }
     func upNext(_ id: String) async throws -> [Track] { try await call("upNext", [id], as: [Track].self) }
     /// Gets streaming details for songs the user is likely to tap next (skips ones already cached).
     func prepare(_ tracks: [Track]) {
