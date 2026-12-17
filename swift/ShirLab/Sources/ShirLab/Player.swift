@@ -10,7 +10,8 @@ final class Player: ObservableObject {
     @Published var index = 0 { didSet { NowID.shared.set(current?.id) } }
     @Published var isPlaying = false
     @Published var loading = false
-    @Published var time: Double = 0
+    let clock = PlayClock()           // the position ticks four times a second; only progress bars watch it
+    var time: Double { get { clock.time } set { clock.time = newValue } }
     @Published var duration: Double = 0
     @Published var error: String?
     @Published var shuffle = false
@@ -72,7 +73,7 @@ final class Player: ObservableObject {
         player = AVPlayer()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         player.automaticallyWaitsToMinimizeStalling = false
-        timeObs = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
+        timeObs = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self, self.player.currentItem != nil else { return }
                 self.time = t.seconds.isFinite ? t.seconds : 0
@@ -82,7 +83,7 @@ final class Player: ObservableObject {
                    let d = self.player.currentItem?.duration.seconds, d.isFinite, d > real + 3 {
                     self.trackEnded(); return
                 }
-                self.saveTick += 1; if self.saveTick % 10 == 0 { self.saveSession() }
+                self.saveTick += 1; if self.saveTick % 20 == 0 { self.saveSession() }
                 if let c = self.current { if let real = self.realLength(c) { if abs(real - self.duration) > 0.5 { self.duration = real; self.updateNowPlaying() } } else if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, self.duration <= 0 { self.duration = d } }   // the real length always wins; the player's own estimate is only a stand-in until it arrives
             }
         }

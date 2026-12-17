@@ -75,7 +75,7 @@ struct LyricsView: View {
                                 .font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 12).padding(.vertical, 7)
                                 .background(Capsule().fill(.white.opacity(i == s.chosen ? 0.3 : 0.1)))
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(Press())
                         }
                     }
                 }
@@ -111,25 +111,37 @@ struct LyricsView: View {
         }
     }
 
-    func synced(_ lines: [LyricLine]) -> some View {
-        let cur = lines.lastIndex { $0.t <= p.time + 0.3 } ?? -1
-        return ScrollViewReader { proxy in
-            ScrollView {
+    func synced(_ lines: [LyricLine]) -> some View { SyncedLyrics(lines: lines) }
+}
+
+/// The moving lyrics. The clock is only used to find the current line, so nothing redraws until the line changes.
+struct SyncedLyrics: View {
+    let lines: [LyricLine]
+    @LabState private var cur = -1
+    static func line(_ lines: [LyricLine], _ t: Double) -> Int { lines.lastIndex { $0.t <= t + 0.3 } ?? -1 }
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
                         Text(l.text.isEmpty ? "♪" : l.text)
                             .font(.title2.bold())
-                            .foregroundStyle(i == cur ? Color.white : Color.white.opacity(i < cur ? 0.45 : 0.3))
+                            .foregroundStyle(.white.opacity(i == cur ? 1 : i < cur ? 0.45 : 0.3))
                             .scaleEffect(i == cur ? 1.03 : 1, anchor: .leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
-                            .onTapGesture { p.seek(l.t) }
+                            .onTapGesture { Player.shared.seek(l.t) }
                             .id(i)
                     }
                 }.padding(.vertical, 120)
             }
-            .onChange(of: cur) { c in withAnimation(.easeInOut(duration: 0.35)) { proxy.scrollTo(max(c, 0), anchor: .center) } }
-            .onAppear { proxy.scrollTo(max(cur, 0), anchor: .center) }
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            .onReceive(Player.shared.clock.$time) { t in
+                let c = Self.line(lines, t)
+                guard c != cur else { return }
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.9)) { cur = c; proxy.scrollTo(max(c, 0), anchor: .center) }
+            }
+            .onAppear { cur = Self.line(lines, Player.shared.time); proxy.scrollTo(max(cur, 0), anchor: .center) }
         }
     }
 }

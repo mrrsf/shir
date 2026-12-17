@@ -53,7 +53,7 @@ struct SpTrackSheet: View {
                 if chevron { Image(systemName: "chevron.right").foregroundStyle(spGray) }
             }
             .padding(.horizontal, 22).frame(height: 58).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
     func back(_ title: String) -> some View {
         row("chevron.left", title) { page = .main }
@@ -66,7 +66,7 @@ struct SpTrackSheet: View {
                 Image(systemName: "square.and.arrow.up").font(.system(size: 22)).frame(width: 30)
                 Text("Share").font(.system(size: 17)); Spacer()
             }.padding(.horizontal, 22).frame(height: 58).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
         if let onLyrics { row("quote.bubble", "Lyrics") { close(then: onLyrics) } }
         row(lib.isLiked(t) ? "heart.fill" : "heart", lib.isLiked(t) ? "Remove from Liked Songs" : "Add to Liked Songs", tint: lib.isLiked(t) ? spGreen : .white) { lib.toggleLike(t) }
         row("plus.circle", "Add to playlist", chevron: true) { page = .playlists }

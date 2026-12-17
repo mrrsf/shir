@@ -23,7 +23,7 @@ struct PillButton: View {
             .font(.subheadline.weight(.bold))
             .padding(.horizontal, 20).padding(.vertical, 10)
             .overlay(Capsule().stroke(.secondary, lineWidth: 1))
-        }.buttonStyle(.plain).frame(maxWidth: .infinity)
+        }.buttonStyle(Press()).frame(maxWidth: .infinity)
     }
 }
 
@@ -36,7 +36,7 @@ struct Chip: View {
                 .padding(.horizontal, 16).padding(.vertical, 8)
                 .background(Capsule().fill(on ? th.accent : th.container))
                 .foregroundStyle(on ? th.onAccent : .primary)
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 
@@ -64,7 +64,7 @@ struct ReleaseRow: View {
                 }
                 Spacer(minLength: 0)
             }.contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 
@@ -79,7 +79,7 @@ struct VideoCard: View {
                 Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)
                 if let p = t.plays { Text("\(p) views").font(.caption).foregroundStyle(.secondary) }
             }.frame(width: 260, alignment: .leading)
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 
@@ -126,7 +126,7 @@ struct ArtistView: View {
 
     var body: some View {
         ScrollView {
-            if let p = page { content(p) }
+            if let p = page { content(p).transition(.opacity) }
             else if failed { Text("Couldn't load this artist.").foregroundStyle(.secondary).padding(.top, 80).frame(maxWidth: .infinity) }
             else { ProgressView().padding(.top, 120).frame(maxWidth: .infinity) }
         }
@@ -137,7 +137,7 @@ struct ArtistView: View {
         .toolbarBackground(.hidden, for: .navigationBar)
         .task {
             if page == nil, let c = Backend.shared.cachedArtist(id) { page = c }
-            if page == nil { do { page = try await Backend.shared.artist(id); Backend.shared.prepare(page?.songs.filter(Kosher.shared.ok) ?? []) } catch { failed = true; return } }
+            if page == nil { do { let got = try await Backend.shared.artist(id); withAnimation(.easeOut(duration: 0.25)) { page = got }; Backend.shared.prepare(page?.songs.filter(Kosher.shared.ok) ?? []) } catch { failed = true; return } }
             if let p = page, p.pendingVideos != nil { let more = await Backend.shared.artistMore(id, p); withAnimation(.easeOut(duration: 0.25)) { page = more } }
         }
     }
@@ -178,15 +178,15 @@ struct ArtistView: View {
                         .padding(.horizontal, 16).padding(.vertical, 8)
                         .overlay(Capsule().stroke(lib.isFollowing(id) ? th.accent : .secondary, lineWidth: 1))
                         .foregroundStyle(lib.isFollowing(id) ? th.accent : .primary)
-                }.buttonStyle(.plain)
+                }.buttonStyle(Press())
                 Spacer()
                 Button { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) } label: {
                     Image(systemName: "shuffle").font(.title2.weight(.semibold)).foregroundStyle(Player.shared.shuffle ? th.accent : .secondary)
-                }.buttonStyle(.plain).disabled(songs.isEmpty)
+                }.buttonStyle(Press()).disabled(songs.isEmpty)
                 Button { Player.shared.shuffle = false; Player.shared.play(songs) } label: {
                     Image(systemName: "play.fill").font(.system(size: 26, weight: .bold))
                         .frame(width: 60, height: 60).background(th.accent, in: Circle()).foregroundStyle(th.onAccent)
-                }.buttonStyle(.plain).disabled(songs.isEmpty)
+                }.buttonStyle(Press()).disabled(songs.isEmpty)
             }.padding(.horizontal, 20)
 
             if songs.isEmpty {
@@ -213,7 +213,7 @@ struct ArtistView: View {
                         Text("See discography").font(.subheadline.weight(.bold))
                             .padding(.horizontal, 20).padding(.vertical, 10)
                             .overlay(Capsule().stroke(.secondary, lineWidth: 1))
-                    }.buttonStyle(.plain).frame(maxWidth: .infinity)
+                    }.buttonStyle(Press()).frame(maxWidth: .infinity)
                 }.padding(.horizontal, 20)
             }
 
@@ -223,7 +223,7 @@ struct ArtistView: View {
                         .font(.subheadline.weight(.bold))
                         .padding(.horizontal, 20).padding(.vertical, 10)
                         .overlay(Capsule().stroke(.secondary, lineWidth: 1))
-                }.buttonStyle(.plain).frame(maxWidth: .infinity)
+                }.buttonStyle(Press()).frame(maxWidth: .infinity)
             }
 
             if !videos.isEmpty {
@@ -274,7 +274,7 @@ struct OnboardingView: View {
                     Text(step == 0 ? "Continue" : "Get started").font(.headline)
                         .frame(maxWidth: .infinity).padding(.vertical, 16)
                         .background(th.accent, in: Capsule()).foregroundStyle(th.onAccent)
-                }.buttonStyle(.plain)
+                }.buttonStyle(Press())
             }
             .frame(maxWidth: 520).padding(28)
         }

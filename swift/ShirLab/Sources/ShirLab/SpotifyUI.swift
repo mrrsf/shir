@@ -28,12 +28,12 @@ struct SpotifyHome: View {
     @LabState private var sub = 0     // 0 all, 1 songs, 2 albums
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
+            LazyVStack(alignment: .leading, spacing: 20) {
                 // Profile dot + filter chips
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         SpProfileDot()
-                        Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { chip = nil } } label: { SpChipLabel(text: "All", on: chip == nil) }.buttonStyle(.plain)
+                        Button { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { chip = nil } } label: { SpChipLabel(text: "All", on: chip == nil) }.buttonStyle(Press())
                         ForEach(Array(KosherHomeFeed.themes.enumerated()), id: \.offset) { i, t in
                             if chip == i {
                                 // Spotify-style: the picked chip grows attached sub-filters
@@ -41,19 +41,19 @@ struct SpotifyHome: View {
                                     Button { pick(i, t.query) } label: {
                                         Text(t.title).font(.system(size: 14)).padding(.horizontal, 14).padding(.vertical, 7)
                                             .background(spGreen, in: Capsule()).foregroundStyle(.black)
-                                    }.buttonStyle(.plain)
+                                    }.buttonStyle(Press())
                                     ForEach(Array(["Songs", "Albums"].enumerated()), id: \.offset) { j, label in
                                         Button { withAnimation { sub = sub == j + 1 ? 0 : j + 1 } } label: {
                                             Text(label).font(.system(size: 14)).padding(.horizontal, 12).padding(.vertical, 7)
                                                 .background(sub == j + 1 ? Color.white.opacity(0.25) : .clear, in: Capsule())
                                                 .foregroundStyle(.white)
-                                        }.buttonStyle(.plain)
+                                        }.buttonStyle(Press())
                                     }
                                 }
                                 .modifier(Glass(shape: Capsule()))
                                 .transition(.scale(scale: 0.9).combined(with: .opacity))
                             } else if chip == nil {
-                                Button { pick(i, t.query) } label: { SpChipLabel(text: t.title, on: false) }.buttonStyle(.plain)
+                                Button { pick(i, t.query) } label: { SpChipLabel(text: t.title, on: false) }.buttonStyle(Press())
                             }
                         }
                     }.padding(.horizontal, 16).padding(.vertical, 4)
@@ -125,9 +125,11 @@ struct SpotifyHome: View {
             guard chip == i else { return }
             let more = (try? await Backend.shared.search(q, "song")) ?? SearchResults()
             var seen = Set<String>()
-            chipSongs = (r.songs + more.songs).filter { k.ok($0) && seen.insert($0.id).inserted }
-            chipAlbums = r.albums.filter(k.ok)
-            chipBusy = false
+            withAnimation(.easeOut(duration: 0.25)) {
+                chipSongs = (r.songs + more.songs).filter { k.ok($0) && seen.insert($0.id).inserted }
+                chipAlbums = r.albums.filter(k.ok)
+                chipBusy = false
+            }
             Backend.shared.prepare(chipSongs)
         }
     }
@@ -136,7 +138,7 @@ struct SpotifyHome: View {
             Text(t).font(.subheadline).padding(.horizontal, 14).padding(.vertical, 8)
                 .background(chip == i ? spGreen : spCard, in: Capsule())
                 .foregroundStyle(chip == i ? .black : .white)
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 
@@ -167,9 +169,9 @@ struct SpotifyTile: View {
                 if let id = try? await Backend.shared.call("songAlbum", [s.id], as: String?.self), !id.isEmpty { Nav.shared.open(.album(id)) }
                 else { Player.shared.play(Kosher.track(s)) }
             }
-        } label: { label }.buttonStyle(.plain)
-        case let .album(a): NavigationLink(value: Route.album(a.id)) { label }.buttonStyle(.plain)
-        case let .artist(a): NavigationLink(value: Route.artist(a.id, a.title)) { label }.buttonStyle(.plain)
+        } label: { label }.buttonStyle(Press())
+        case let .album(a): NavigationLink(value: Route.album(a.id)) { label }.buttonStyle(Press())
+        case let .artist(a): NavigationLink(value: Route.artist(a.id, a.title)) { label }.buttonStyle(Press())
         }
     }
 }
@@ -193,7 +195,7 @@ struct SpotifyFeature: View {
                             Button { Library.shared.toggleLike(t) } label: {
                                 Image(systemName: Library.shared.isLiked(t) ? "checkmark.circle.fill" : "plus.circle").font(.title2)
                                     .foregroundStyle(Library.shared.isLiked(t) ? spGreen : spGray)
-                            }.buttonStyle(.plain)
+                            }.buttonStyle(Press())
                             Spacer()
                             Image(systemName: "play.fill").font(.title3).foregroundStyle(.black)
                                 .frame(width: 44, height: 44).background(.white, in: Circle())
@@ -202,7 +204,7 @@ struct SpotifyFeature: View {
                 }
                 .frame(height: 150)
                 .background(spCard, in: RoundedRectangle(cornerRadius: 8)).clipShape(RoundedRectangle(cornerRadius: 8))
-            }.buttonStyle(.plain).padding(.horizontal, 16)
+            }.buttonStyle(Press()).padding(.horizontal, 16)
         }
     }
 }
@@ -226,7 +228,7 @@ struct SpSongCard: View {
                 Text(t.title).font(.system(size: 13, weight: .bold)).foregroundStyle(.white).lineLimit(1)
                 Text(t.artistLine).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(2)
             }.frame(width: 140, alignment: .leading)
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 struct SpAlbumCard: View {
@@ -239,7 +241,7 @@ struct SpAlbumCard: View {
                 Text(a.title).font(.system(size: 13, weight: .bold)).foregroundStyle(.white).lineLimit(1)
                 Text(a.artists.map(\.name).joined(separator: ", ")).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(2)
             }.frame(width: 140, alignment: .leading)
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 struct SpArtistCard: View {
@@ -251,52 +253,11 @@ struct SpArtistCard: View {
                 Text(a.name).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
                 Text("Artist").font(.caption).foregroundStyle(spGray)
             }.frame(width: 150)
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 
 // MARK: Bottom bar + mini player
-
-struct SpotifyNavBar: View {
-    @Binding var tab: AppTab
-    @Namespace private var ns
-    @LabState private var barW: CGFloat = 300
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(AppTab.allCases, id: \.rawValue) { t in
-                Button { if t == tab { Nav.shared.paths[t.rawValue] = [] } else { Haptics.tab() }; withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = t } } label: {
-                    VStack(spacing: 3) {
-                        Image(systemName: icon(t, tab == t)).font(.system(size: 20, weight: tab == t ? .bold : .regular))
-                        Text(label(t)).font(.system(size: 10, weight: .medium)).lineLimit(1)
-                    }
-                    .foregroundStyle(tab == t ? Color.white : spGray)
-                    .frame(maxWidth: .infinity).padding(.vertical, 7)
-                    .background { if tab == t { Capsule().fill(.white.opacity(0.14)).matchedGeometryEffect(id: "sel", in: ns) } }
-                    .contentShape(Capsule())
-                }.buttonStyle(.plain)
-            }
-        }
-        .padding(5)
-        .background(GeometryReader { g in Color.clear.onAppear { barW = g.size.width }.onChange(of: g.size.width) { _, w in barW = w } })
-        .simultaneousGesture(DragGesture(minimumDistance: 8)
-            .onChanged { v in
-                let n = AppTab.allCases.count, i = Int(v.location.x / max(1, barW) * CGFloat(n))
-                let t = AppTab.allCases[max(0, min(n - 1, i))]
-                if tab != t { withAnimation(.spring(response: 0.3, dampingFraction: 0.75)) { tab = t } }
-            })
-        .modifier(Glass(shape: Capsule()))
-        .padding(.horizontal, 14).padding(.bottom, 2)
-    }
-    func icon(_ t: AppTab, _ on: Bool) -> String {
-        switch t {
-        case .home: return on ? "house.fill" : "house"
-        case .search: return "magnifyingglass"
-        case .library: return "books.vertical" + (on ? ".fill" : "")
-        case .settings: return on ? "gearshape.fill" : "gearshape"
-        }
-    }
-    func label(_ t: AppTab) -> String { t == .library ? "Your Library" : t.title }
-}
 
 struct SpotifyMini: View {
     @ObservedObject var p = Player.shared
@@ -316,25 +277,21 @@ struct SpotifyMini: View {
                     Button { lib.toggleLike(t) } label: {
                         Image(systemName: lib.isLiked(t) ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 24))
                             .foregroundStyle(lib.isLiked(t) ? spGreen : .white)
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(Press())
                     Button { p.toggle() } label: {
-                        Image(systemName: p.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 24)).foregroundStyle(.white).frame(width: 40, height: 40)
-                    }.buttonStyle(.plain)
+                        Image(systemName: p.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 24)).foregroundStyle(.white).frame(width: 40, height: 40).contentTransition(.symbolEffect(.replace))
+                    }.buttonStyle(Press())
                 }
                 .padding(.horizontal, 8).padding(.vertical, 8)
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.25))
-                        Capsule().fill(.white).frame(width: g.size.width * CGFloat(p.duration > 0 ? min(1, p.time / p.duration) : 0))
-                    }
-                }.frame(height: 2).padding(.horizontal, 8).padding(.bottom, 2)
+                GlidingLine(duration: p.duration).padding(.horizontal, 8).padding(.bottom, 2)
             }
             .background(th.artColor.opacity(0.95), in: RoundedRectangle(cornerRadius: 8))
             .frame(maxWidth: 460)
-            .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .onTapGesture(perform: open)
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { v in if v.translation.height < -24 && abs(v.translation.height) > abs(v.translation.width) { open() } })   // swipe up
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity)
         }
     }
 }
@@ -351,8 +308,7 @@ struct SpotifyPlayer: View {
     @LabState private var editingQueue = false
     @LabState private var sheetFor: Track?
     @LabState private var showLyrics = false
-    @LabState private var dragging: Double?
-    func fmt(_ s: Double) -> String { let s = Int(max(0, s)); return String(format: "%d:%02d", s / 60, s % 60) }
+    @LabState private var pinned = false      // scrolled past the controls: a slim bar with the song stays at the top
     var body: some View {
         GeometryReader { g0 in
             // Full-screen player on a wide/outer screen (iPhone Duo): like Spotify, the close and … buttons sit in a
@@ -376,7 +332,7 @@ struct SpotifyPlayer: View {
                             .onTapGesture { if let t = p.current { Nav.shared.openArtist(of: t) } }
                     }
                     Spacer()
-                    if !rail { Button { sheetFor = p.current } label: { Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).frame(width: 30, height: 30) }.buttonStyle(.plain)
+                    if !rail { Button { sheetFor = p.current } label: { Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).frame(width: 30, height: 30) }.buttonStyle(Press())
                         .trackSheet($sheetFor, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } }) }
                 }
                 .foregroundStyle(.white).padding(.top, rail ? 22 : 14).padding(.bottom, 10)
@@ -399,27 +355,10 @@ struct SpotifyPlayer: View {
                         Button { lib.toggleLike(t) } label: {
                             Image(systemName: lib.isLiked(t) ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 28))
                                 .foregroundStyle(lib.isLiked(t) ? spGreen : .white)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(Press())
                     }.foregroundStyle(.white).padding(.top, 22)
                     // Thin seek bar with a dot
-                    VStack(spacing: 4) {
-                        GeometryReader { sg in
-                            let total = max(1, p.duration), cur = dragging ?? p.time
-                            let x = sg.size.width * CGFloat(min(1, cur / total))
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(.white.opacity(0.3)).frame(height: 4)
-                                Capsule().fill(.white).frame(width: x, height: 4)
-                                Circle().fill(.white).frame(width: 12, height: 12).offset(x: x - 6)
-                            }
-                            .frame(maxHeight: .infinity)
-                            .contentShape(Rectangle())
-                            .gesture(DragGesture(minimumDistance: 0)
-                                .onChanged { v in dragging = Double(max(0, min(1, v.location.x / sg.size.width))) * total }
-                                .onEnded { _ in if let d = dragging { p.seek(d) }; dragging = nil })
-                        }.frame(height: 20)
-                        HStack { Text(fmt(dragging ?? p.time)); Spacer(); Text("-" + fmt(max(0, p.duration - (dragging ?? p.time)))) }
-                            .font(.caption.monospacedDigit()).foregroundStyle(.white.opacity(0.7))
-                    }.padding(.top, 14)
+                    SpSeekBar(duration: p.duration).padding(.top, 14)
                     HStack {
                         Button { p.shuffle.toggle() } label: { Image(systemName: "shuffle").font(.system(size: 22)).foregroundStyle(p.shuffle ? spGreen : .white) }
                         Spacer()
@@ -429,7 +368,7 @@ struct SpotifyPlayer: View {
                             ZStack {
                                 Circle().fill(.white).frame(width: 66, height: 66)
                                 if p.loading { ProgressView().tint(.black) } else {
-                                    Image(systemName: p.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 28)).foregroundStyle(.black)
+                                    Image(systemName: p.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 28)).foregroundStyle(.black).contentTransition(.symbolEffect(.replace))
                                 }
                             }
                         }
@@ -437,12 +376,12 @@ struct SpotifyPlayer: View {
                         Button { p.next() } label: { Image(systemName: "forward.end.fill").font(.system(size: 30)) }
                         Spacer()
                         Button { p.repeatOne.toggle() } label: { Image(systemName: p.repeatOne ? "repeat.1" : "repeat").font(.system(size: 22)).foregroundStyle(p.repeatOne ? spGreen : .white) }
-                    }.buttonStyle(.plain).foregroundStyle(.white).padding(.top, 10)
+                    }.buttonStyle(Press()).foregroundStyle(.white).padding(.top, 10)
                     HStack(spacing: 24) {
                         AirPlayButton().frame(width: 30, height: 30)
                         Spacer()
                         ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
-                        Button { withAnimation { showQueue = true } } label: { Image(systemName: "list.bullet").font(.system(size: 18)) }.buttonStyle(.plain)
+                        Button { withAnimation { showQueue = true } } label: { Image(systemName: "list.bullet").font(.system(size: 18)) }.buttonStyle(Press())
                     }.foregroundStyle(.white).padding(.top, 18)
                     Spacer(minLength: 0)
                 }
@@ -450,24 +389,32 @@ struct SpotifyPlayer: View {
             .frame(height: g.size.height - 20)
             // Scroll down for lyrics, like Spotify
             if !showLyrics && !showQueue && p.current != nil {
-                SpLyricsCard { withAnimation { showLyrics = true } }.padding(.top, 8).padding(.bottom, 40)
+                VStack(spacing: 14) {
+                    SpLyricsCard { withAnimation { showLyrics = true } }
+                    SpUpNextCard { withAnimation { showQueue = true } }
+                }.padding(.top, 8).padding(.bottom, 40)
             }
+            }
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .named("player")).minY < -(g.size.height * 0.8) } action: { v in
+                withAnimation(.easeInOut(duration: 0.2)) { pinned = v }
             }
             .padding(.horizontal, w < 430 ? 16 : 24)
             .frame(maxWidth: 640).frame(maxWidth: .infinity)
             }
+            .coordinateSpace(name: "player")
             }
+            .overlay(alignment: .top) { if pinned, !showLyrics, !showQueue, let t = p.current { pinnedBar(t).transition(.opacity) } }
             .overlay(alignment: .topTrailing) {
                 if rail {
                     VStack(spacing: 14) {
                         Button { if let onClose { onClose() } else { dismiss() } } label: {
                             Image(systemName: "chevron.down").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
                                 .frame(width: 52, height: 52).modifier(Glass(shape: Circle()))
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(Press())
                         Button { sheetFor = p.current } label: {
                             Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
                                 .frame(width: 52, height: 52).modifier(Glass(shape: Circle()))
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(Press())
                         .trackSheet($sheetFor, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } })
                     }
                     .frame(width: inset).offset(x: inset).padding(.top, 150)
@@ -476,6 +423,24 @@ struct SpotifyPlayer: View {
         }
         .background(LinearGradient(colors: [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .preferredColorScheme(.dark)
+    }
+    func pinnedBar(_ t: Track) -> some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(t.artistLine).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                LikeButton(t: t)
+                Button { p.toggle() } label: {
+                    Image(systemName: p.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 22)).frame(width: 40, height: 44).contentTransition(.symbolEffect(.replace))
+                }.buttonStyle(Press())
+            }.padding(.horizontal, 16)
+            GlidingLine(duration: p.duration)
+        }
+        .foregroundStyle(.white).padding(.top, 14)
+        .background(th.artColor.ignoresSafeArea(edges: .top))
     }
     var queue: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -521,7 +486,7 @@ struct SpProfileDot: View {
         Button { NotificationCenter.default.post(name: .init("shirOpenSettings"), object: nil) } label: {
             Text("S").font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
                 .frame(width: 32, height: 32).background(spGreen, in: Circle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 
@@ -554,87 +519,118 @@ struct SpotifyNewRelease: View {
                                 Button { playAlbum() } label: {
                                     Image(systemName: "play.fill").font(.title3).foregroundStyle(.black)
                                         .frame(width: 44, height: 44).background(.white, in: Circle())
-                                }.buttonStyle(.plain)
+                                }.buttonStyle(Press())
                             }
                         }.padding(14)
                     }
                 }
                 .frame(height: 170)
                 .background(spCard, in: RoundedRectangle(cornerRadius: 8)).clipShape(RoundedRectangle(cornerRadius: 8))
-            }.buttonStyle(.plain).padding(.horizontal, 16)
+            }.buttonStyle(Press()).padding(.horizontal, 16)
         }
     }
 }
 
-/// Floating vertical tab pill in Liquid Glass, like Spotify on iOS 26: the selected bubble glides between tabs.
+/// Floating tab pill in Liquid Glass, like Spotify's on the Duo. Upright at the side on wide screens, lying along the
+/// bottom on a normal iPhone; both behave the same: tap a tab, or hold (or slide) and the glass grows, shows the names
+/// and a lens follows your finger.
 struct SpotifyRail: View {
     @Binding var tab: AppTab
+    var upright = true
     @LabState private var held = false
-    @LabState private var fingerY: CGFloat = 0
+    @LabState private var finger: CGFloat = 0
     @LabState private var hold: Task<Void, Never>?
     let items: [(AppTab, String)] = [(.home, "Home"), (.search, "Search"), (.library, "Library")]
-    // Measured from Spotify on the Duo: resting 47 pt wide, 50 pt per tab; held 76 pt wide, 58 pt per tab.
-    var itemH: CGFloat { held ? 58 : 50 }
-    var width: CGFloat { held ? 76 : 47 }
-    var sel: Int { items.firstIndex { $0.0 == tab } ?? 0 }
-    func index(_ y: CGFloat) -> Int { max(0, min(items.count - 1, Int(y / itemH))) }
-    var under: Int { held ? index(fingerY) : sel }
-    var lensCenter: CGFloat {
-        held ? min(max(itemH / 2, fingerY), itemH * (CGFloat(items.count) - 0.5)) : itemH * (CGFloat(sel) + 0.5)
+    // Upright sizes measured from Spotify on the Duo. "along" is the direction the tabs run, "thick" the other one.
+    let restStep: CGFloat, heldStep: CGFloat, restThick: CGFloat, heldThick: CGFloat, lens: CGSize, dot: CGSize
+    init(tab: Binding<AppTab>, upright: Bool = true) {
+        _tab = tab; self.upright = upright
+        restStep = upright ? 50 : 78; heldStep = upright ? 58 : 84
+        restThick = upright ? 47 : 52; heldThick = upright ? 76 : 70
+        lens = upright ? CGSize(width: 90, height: 85) : CGSize(width: 104, height: 84)
+        dot = upright ? CGSize(width: 41, height: 54) : CGSize(width: 76, height: 46)
     }
+    var step: CGFloat { held ? heldStep : restStep }
+    var thick: CGFloat { held ? heldThick : restThick }
+    var along: CGFloat { step * CGFloat(items.count) + 8 }
+    var slot: CGFloat { upright ? 90 : 88 }      // room for the lens
+    var sel: Int? { items.firstIndex { $0.0 == tab } }
+    func index(_ a: CGFloat) -> Int { max(0, min(items.count - 1, Int(a / step))) }
+    var under: Int? { held ? index(finger) : sel }
+    var lensCenter: CGFloat {
+        held ? min(max(step / 2, finger), step * (CGFloat(items.count) - 0.5)) : step * (CGFloat(sel ?? 0) + 0.5)
+    }
+    func size(_ a: CGFloat, _ t: CGFloat) -> CGSize { upright ? CGSize(width: t, height: a) : CGSize(width: a, height: t) }
+    func move(_ a: CGFloat) -> CGSize { upright ? CGSize(width: 0, height: a) : CGSize(width: a, height: 0) }
+
     var body: some View {
-        VStack(alignment: .center, spacing: 13) {
-            ZStack(alignment: .top) {
-                // 1+2. pill and lens are ONE piece of real Liquid Glass (iOS 26): the lens grows out of the pill,
-                // bends what's behind it and gets its rainbow edge from the system, like Spotify. Dark dot at rest.
-                RailGlass(held: held, width: width, height: itemH * CGFloat(items.count) + 8, lensY: 4 + lensCenter - 85 / 2)
-                Capsule().fill(Color.black.opacity(0.55)).frame(width: 41, height: 54)
-                    .offset(y: 4 + lensCenter - 27)
-                    .opacity(held ? 0 : 1)
-                // 3. the icons, on top so the glass never bends them
-                VStack(spacing: 0) {
-                    ForEach(Array(items.enumerated()), id: \.offset) { i, it in
-                        let on = i == under
-                        VStack(spacing: 3) {
-                            SpTabIcon(tab: it.0, filled: on).frame(width: 22, height: 22)
-                            if held { Text(it.1).font(.system(size: 13, weight: .semibold)).lineLimit(1).fixedSize().transition(.opacity.combined(with: .scale(scale: 0.8))) }
-                        }
-                        .foregroundStyle(.white)
-                        .scaleEffect(held && on ? 1.12 : 1)
-                        .frame(width: width, height: itemH)
+        let stack = upright ? AnyLayout(VStackLayout(spacing: 13)) : AnyLayout(HStackLayout(spacing: 12))
+        stack {
+            pill
+            Button { if tab != .settings { Haptics.tab() }; withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { tab = .settings } } label: {
+                Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 20)).foregroundStyle(.white)
+                    .frame(width: restThick, height: restThick)
+                    .modifier(Glass(shape: Circle()))
+            }.buttonStyle(Press())
+        }
+    }
+    var pill: some View {
+        let box = size(along, slot), lensAlong = upright ? lens.height : lens.width, dotAlong = upright ? dot.height : dot.width
+        return ZStack(alignment: upright ? .top : .leading) {
+            // 1+2. pill and lens are ONE piece of real Liquid Glass (iOS 26): the lens grows out of the pill,
+            // bends what's behind it and gets its rainbow edge from the system, like Spotify. Dark dot at rest.
+            RailGlass(held: held, pill: size(along, thick), lens: lens, box: box, lensOffset: move(4 + lensCenter - lensAlong / 2), upright: upright)
+            Capsule().fill(Color.black.opacity(0.55)).frame(width: dot.width, height: dot.height)
+                .offset(move(4 + lensCenter - dotAlong / 2))
+                .opacity(held || sel == nil ? 0 : 1)
+            // 3. the icons, on top so the glass never bends them
+            let row = upright ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+            row {
+                ForEach(Array(items.enumerated()), id: \.offset) { i, it in
+                    let on = i == under, cell = size(step, thick)
+                    VStack(spacing: 3) {
+                        SpTabIcon(tab: it.0, filled: on).frame(width: 22, height: 22)
+                        if held { Text(it.1).font(.system(size: 13, weight: .semibold)).lineLimit(1).fixedSize().transition(.opacity.combined(with: .scale(scale: 0.8))) }
                     }
-                }.padding(.top, 4)
-            }
-            .frame(width: 90, height: itemH * CGFloat(items.count) + 8, alignment: .top)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0)
-                .onChanged { v in
-                    let y = v.location.y - 4
-                    if hold == nil && !held {
-                        hold = Task { @MainActor in
-                            try? await Task.sleep(nanoseconds: 130_000_000)
-                            if !Task.isCancelled { fingerY = itemH * (CGFloat(sel) + 0.5) * 58 / 50; withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) { held = true; RailState.shared.held = true } }
-                        }
-                    }
-                    if !held && abs(v.translation.height) > 6 { hold?.cancel(); withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) { held = true; RailState.shared.held = true } }
-                    if held {
-                        if index(y) != index(fingerY) { Haptics.tab() }
-                        fingerY = y
+                    .foregroundStyle(.white)
+                    .scaleEffect(held && on ? 1.12 : 1)
+                    .frame(width: cell.width, height: cell.height)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(it.1).accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                    .accessibilityAction { pick(it.0) }
+                }
+            }.padding(upright ? .top : .leading, 4)
+        }
+        .frame(width: box.width, height: box.height, alignment: upright ? .top : .leading)
+        .padding(.vertical, upright ? 0 : -(slot - restThick) / 2)   // lying down, the grown glass may spill over, not push things
+        .contentShape(Rectangle())
+        .gesture(DragGesture(minimumDistance: 0)
+            .onChanged { v in
+                let a = (upright ? v.location.y : v.location.x) - 4
+                if hold == nil && !held {
+                    hold = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 130_000_000)
+                        if !Task.isCancelled { grow(at: a) }
                     }
                 }
-                .onEnded { v in
-                    hold?.cancel(); hold = nil
-                    let t = items[held ? index(fingerY) : index(v.location.y - 4)].0
-                    if t != tab { Haptics.tab() } else { Nav.shared.paths[t.rawValue] = [] }
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { tab = t; held = false; RailState.shared.held = false }
-                })
-            .animation(.interactiveSpring(response: 0.2, dampingFraction: 0.72), value: fingerY)
-            Button { withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { tab = .settings } } label: {
-                Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 20)).foregroundStyle(.white)
-                    .frame(width: 47, height: 47)
-                    .modifier(Glass(shape: Circle()))
-            }.buttonStyle(.plain)
-        }
+                if !held && abs(upright ? v.translation.height : v.translation.width) > 6 { hold?.cancel(); grow(at: a) }
+                if held {
+                    if index(a) != index(finger) { Haptics.tab() }
+                    finger = a
+                }
+            }
+            .onEnded { v in
+                hold?.cancel(); hold = nil
+                pick(items[held ? index(finger) : index((upright ? v.location.y : v.location.x) - 4)].0)
+            })
+        .animation(.interactiveSpring(response: 0.2, dampingFraction: 0.72), value: finger)
+    }
+    private func grow(at a: CGFloat) {
+        finger = sel.map { heldStep * (CGFloat($0) + 0.5) } ?? a * heldStep / restStep
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) { held = true; RailState.shared.held = true }
+    }
+    private func pick(_ t: AppTab) {
+        if t != tab { Haptics.tab() } else { Nav.shared.paths[t.rawValue] = [] }   // the current tab again: back to its first page
+        withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { tab = t; held = false; RailState.shared.held = false }
     }
 }
 
@@ -647,35 +643,39 @@ struct SpotifyRail: View {
 /// The tab pill's glass. On iOS 26 the pill and the lens share a GlassEffectContainer, so the lens morphs out of the
 /// pill and refracts the page behind it (the rainbow fringe and shimmer are the real glass reacting to what's under it).
 struct RailGlass: View {
-    let held: Bool; let width: CGFloat; let height: CGFloat; let lensY: CGFloat
+    let held: Bool; let pill: CGSize, lens: CGSize, box: CGSize, lensOffset: CGSize, upright: Bool
     var body: some View {
-        if #available(iOS 26.0, *) { RailGlass26(held: held, width: width, height: height, lensY: lensY) }
+        if #available(iOS 26.0, *) { RailGlass26(held: held, pill: pill, lens: lens, box: box, lensOffset: lensOffset, upright: upright) }
         else {
-            ZStack(alignment: .top) {
-                Capsule().fill(.ultraThinMaterial).frame(width: width, height: height)
-                if held { RoundedRectangle(cornerRadius: 40, style: .continuous).fill(.white.opacity(0.14)).frame(width: 90, height: 85).offset(y: lensY) }
-            }.frame(width: 90, alignment: .top)
+            ZStack(alignment: upright ? .top : .leading) {
+                Capsule().fill(.ultraThinMaterial).overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 0.7)).frame(width: pill.width, height: pill.height)
+                if held {
+                    RoundedRectangle(cornerRadius: 40, style: .continuous).fill(.white.opacity(0.14))
+                        .overlay(RoundedRectangle(cornerRadius: 40, style: .continuous).stroke(.white.opacity(0.25), lineWidth: 0.7))
+                        .frame(width: lens.width, height: lens.height).offset(lensOffset)
+                }
+            }.frame(width: box.width, height: box.height, alignment: upright ? .top : .leading)
         }
     }
 }
 @available(iOS 26.0, *)
 struct RailGlass26: View {
-    let held: Bool; let width: CGFloat; let height: CGFloat; let lensY: CGFloat
+    let held: Bool; let pill: CGSize, lens: CGSize, box: CGSize, lensOffset: CGSize, upright: Bool
     @Namespace private var ns
     var body: some View {
         GlassEffectContainer(spacing: 18) {
-            ZStack(alignment: .top) {
-                Color.clear.frame(width: width, height: height)
+            ZStack(alignment: upright ? .top : .leading) {
+                Color.clear.frame(width: pill.width, height: pill.height)
                     .glassEffect(held ? .clear : .regular, in: Capsule())
                     .glassEffectID("pill", in: ns)
                 if held {
-                    Color.clear.frame(width: 90, height: 85)
+                    Color.clear.frame(width: lens.width, height: lens.height)
                         .glassEffect(.clear.interactive(), in: RoundedRectangle(cornerRadius: 40, style: .continuous))
                         .glassEffectID("lens", in: ns)
-                        .offset(y: lensY)
+                        .offset(lensOffset)
                 }
             }
-            .frame(width: 90, height: height, alignment: .top)
+            .frame(width: box.width, height: box.height, alignment: upright ? .top : .leading)
         }
     }
 }
@@ -746,7 +746,7 @@ struct SpotifyBrowse: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                         }
                         .frame(height: 96).clipShape(RoundedRectangle(cornerRadius: 8))
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(Press())
                 }
             }
         }.padding(.horizontal, 16)
@@ -754,11 +754,40 @@ struct SpotifyBrowse: View {
 }
 
 
+/// What plays next, under the lyrics.
+struct SpUpNextCard: View {
+    @ObservedObject var p = Player.shared
+    let open: () -> Void
+    var body: some View {
+        if p.queue.indices.contains(p.index + 1), !p.shuffle {
+            let t = p.queue[p.index + 1]
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    Text("Up next").font(.headline.bold()); Spacer()
+                    Button("Open queue", action: open).font(.subheadline.weight(.semibold)).foregroundStyle(spGreen).buttonStyle(Press())
+                }
+                Button { p.next() } label: {
+                    HStack(spacing: 12) {
+                        Artwork(url: t.art, size: 52)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(t.title).font(.system(size: 16)).lineLimit(1)
+                            Text(t.artistLine).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(Press())
+            }
+            .foregroundStyle(.white).padding(16).background(spCard, in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+}
+
 /// The lyrics card under the Spotify-style player: follows the song, tap to open full screen.
 struct SpLyricsCard: View {
     @ObservedObject var p = Player.shared
     @ObservedObject var s = LyricsStore.shared
     @ObservedObject var th = Theme.shared
+    @LabState private var line = 0
     let open: () -> Void
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -783,7 +812,7 @@ struct SpLyricsCard: View {
         if s.loading { ProgressView().tint(.white).frame(maxWidth: .infinity, minHeight: 120) }
         else if let r = s.results.first {
             if let syn = r.synced, case let lines = LRC.parse(syn), !lines.isEmpty {
-                let cur = lines.lastIndex { $0.t <= p.time + 0.3 } ?? 0
+                let cur = max(0, line)
                 let lo = max(0, min(cur - 1, lines.count - 8))
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(lo..<min(lines.count, lo + 8), id: \.self) { i in
@@ -792,6 +821,7 @@ struct SpLyricsCard: View {
                             .multilineTextAlignment(.leading)
                     }
                 }.animation(.easeInOut(duration: 0.3), value: cur)
+                .onReceive(p.clock.$time) { t in let c = SyncedLyrics.line(lines, t); if c != line { line = c } }
             } else {
                 Text((r.plain ?? "").split(separator: "\n").prefix(8).joined(separator: "\n")).font(.title3.bold()).lineSpacing(6)
             }
@@ -837,14 +867,14 @@ struct SpotifyLibrary: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         if filter != nil {
-                            Button { withAnimation { filter = nil } } label: { Image(systemName: "xmark").font(.subheadline.bold()).frame(width: 34, height: 34).background(spCard, in: Circle()) }.buttonStyle(.plain)
+                            Button { withAnimation { filter = nil } } label: { Image(systemName: "xmark").font(.subheadline.bold()).frame(width: 34, height: 34).background(spCard, in: Circle()) }.buttonStyle(Press())
                         }
                         ForEach(Array(["Playlists", "Artists", "Downloaded"].enumerated()), id: \.offset) { i, t in
                             if filter == nil || filter == i {
                                 Button { withAnimation { filter = filter == i ? nil : i } } label: {
                                     Text(t).font(.subheadline).padding(.horizontal, 14).padding(.vertical, 8)
                                         .background(filter == i ? spGreen : spCard, in: Capsule()).foregroundStyle(filter == i ? .black : .white)
-                                }.buttonStyle(.plain)
+                                }.buttonStyle(Press())
                             }
                         }
                     }.padding(.horizontal, 16)
@@ -856,11 +886,11 @@ struct SpotifyLibrary: View {
                 }.foregroundStyle(.white).padding(.horizontal, 16)
                 if grid {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 14, alignment: .top)], spacing: 18) {
-                        ForEach(entries) { e in NavigationLink(value: route(e)) { cell(e, big: true) }.buttonStyle(.plain) }
+                        ForEach(entries) { e in NavigationLink(value: route(e)) { cell(e, big: true) }.buttonStyle(Press()) }
                     }.padding(.horizontal, 16)
                 } else {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(entries) { e in NavigationLink(value: route(e)) { cell(e, big: false) }.buttonStyle(.plain) }
+                        ForEach(entries) { e in NavigationLink(value: route(e)) { cell(e, big: false) }.buttonStyle(Press()) }
                     }.padding(.horizontal, 16)
                 }
             }.padding(.top, 8).padding(.bottom, 110)
@@ -945,7 +975,7 @@ struct SpotifyAlbum: View {
     @Environment(\.horizontalSizeClass) private var hsc
     var body: some View {
         ScrollView {
-            if let p = page { content(p) }
+            if let p = page { content(p).transition(.opacity) }
             else if failed { Text("Couldn't load this album.").foregroundStyle(spGray).padding(.top, 80).frame(maxWidth: .infinity) }
             else { ProgressView().padding(.top, 120).frame(maxWidth: .infinity) }
         }
@@ -959,7 +989,7 @@ struct SpotifyAlbum: View {
         .task {
             if page == nil {
                 do {
-                    let p = try await Backend.shared.album(id); page = p
+                    let p = try await Backend.shared.album(id); withAnimation(.easeOut(duration: 0.25)) { page = p }
                     Backend.shared.prepare(p.songs.filter(k.ok))
                     if let c = await Theme.shared.deepColor(p.thumb) { withAnimation(.easeInOut(duration: 0.5)) { tint = c } }
                 } catch { failed = true }
@@ -981,7 +1011,7 @@ struct SpotifyAlbum: View {
                         Artwork(url: p.thumb, size: 26, round: true)
                         Text(p.artists.map(\.name).joined(separator: ", ")).font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
                     }
-                }.buttonStyle(.plain)
+                }.buttonStyle(Press())
             }
             Text(["Album", p.year].filter { !$0.isEmpty }.joined(separator: " • ")).font(.system(size: 13)).foregroundStyle(spGray)
             HStack(spacing: 22) {
@@ -1002,7 +1032,7 @@ struct SpotifyAlbum: View {
                     Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.black)
                         .frame(width: 54, height: 54).background(spGreen, in: Circle())
                 }
-            }.buttonStyle(.plain).disabled(songs.isEmpty)
+            }.buttonStyle(Press()).disabled(songs.isEmpty)
             LazyVStack(alignment: .leading, spacing: 18) {
                 ForEach(Array(songs.enumerated()), id: \.offset) { i, t in
                     HStack {
@@ -1052,7 +1082,7 @@ struct SpotifySongList: View {
                             Button(role: .destructive) { lib.remove(t, from: p) } label: { Label("Remove from this playlist", systemImage: "minus.circle") }
                         } label: { Image(systemName: "ellipsis").foregroundStyle(spGray).frame(width: 36, height: 36) }
                     } else {
-                        Button { sheetFor = t } label: { Image(systemName: "ellipsis").foregroundStyle(spGray).frame(width: 36, height: 36) }.buttonStyle(.plain)
+                        Button { sheetFor = t } label: { Image(systemName: "ellipsis").foregroundStyle(spGray).frame(width: 36, height: 36) }.buttonStyle(Press())
                     }
                 }
                 .contentShape(Rectangle())
@@ -1093,7 +1123,7 @@ struct SpotifyListShell<Art: View>: View {
                         Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.black)
                             .frame(width: 54, height: 54).background(spGreen, in: Circle())
                     }
-                }.buttonStyle(.plain).disabled(songs.isEmpty)
+                }.buttonStyle(Press()).disabled(songs.isEmpty)
                 SpotifySongList(songs: songs, playlist: playlist).padding(.top, 6)
                 if songs.isEmpty { Text("Nothing here yet.").foregroundStyle(spGray).padding(.top, 20) }
             }
@@ -1176,7 +1206,7 @@ struct SpotifyThemePage: View {
         .task {
             guard !loaded else { return }
             let r = (try? await Backend.shared.search(query, "song")) ?? SearchResults()
-            songs = Kosher.shared.filter(r).songs; loaded = true
+            withAnimation(.easeOut(duration: 0.25)) { songs = Kosher.shared.filter(r).songs; loaded = true }
             Backend.shared.prepare(songs)
             if let a = songs.first?.thumb, let c = await Theme.shared.deepColor(a) { withAnimation { tint = c } }
         }

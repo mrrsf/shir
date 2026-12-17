@@ -91,7 +91,7 @@ struct TonalButton: View {
                 .frame(width: size, height: size)
                 .background(active ? th.accent : th.container, in: RoundedRectangle(cornerRadius: size * 0.36, style: .continuous))
                 .foregroundStyle(active ? th.onAccent : th.accent)
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 

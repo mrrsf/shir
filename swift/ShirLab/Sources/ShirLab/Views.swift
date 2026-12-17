@@ -69,7 +69,7 @@ struct TrackRow: View {
             }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(Press())
         .contextMenu { TrackMenu(t: t) }
     }
 }
@@ -84,7 +84,7 @@ struct AlbumCard: View {
                 Text([a.artists.map(\.name).joined(separator: ", "), a.year ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }.frame(width: 140)
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 
@@ -96,7 +96,7 @@ struct ArtistCard: View {
                 Artwork(url: a.thumb, size: 110, round: true)
                 Text(a.name).font(.subheadline).lineLimit(1)
             }.frame(width: 110)
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 
@@ -119,7 +119,7 @@ struct SongCard: View {
                 Text(t.title).font(.subheadline).lineLimit(1)
                 Text(t.artistLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }.frame(width: 140)
-        }.buttonStyle(.plain).contextMenu { TrackMenu(t: t) }
+        }.buttonStyle(Press()).contextMenu { TrackMenu(t: t) }
     }
 }
 
@@ -346,7 +346,6 @@ struct PlayerView: View {
     @ObservedObject var th = Theme.shared
     @LabState private var showQueue = false
     @LabState private var showLyrics = false
-    func fmt(_ s: Double) -> String { let s = Int(max(0, s)); return String(format: "%d:%02d", s / 60, s % 60) }
     var body: some View {
         GeometryReader { g in
             let art = min(g.size.width - 48, g.size.height * 0.42)
@@ -381,9 +380,7 @@ struct PlayerView: View {
                     }
                     if let e = p.error { Text(e).font(.caption).foregroundStyle(.red) }
                     VStack(spacing: 6) {
-                        SeekBar(value: p.time, total: max(1, p.duration)) { p.seek($0) }
-                        HStack { Text(fmt(p.time)); Spacer(); Text(fmt(p.duration)) }
-                            .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                        ClassicSeek(duration: p.duration)
                     }
                     HStack(spacing: c ? 8 : 14) {
                         TonalButton(icon: "backward.end.fill", size: big) { p.previous() }
@@ -398,7 +395,7 @@ struct PlayerView: View {
                             .frame(maxWidth: .infinity, minHeight: big)
                             .background(th.accent, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
                             .foregroundStyle(th.onAccent)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(Press())
                         TonalButton(icon: "forward.end.fill", size: big) { p.next() }
                     }
                     HStack(spacing: c ? 4 : 8) {
@@ -443,7 +440,7 @@ struct PlayerView: View {
                                 Spacer()
                                 if i == p.index { Image(systemName: "speaker.wave.2.fill").foregroundStyle(th.accent) }
                             }
-                        }.buttonStyle(.plain).listRowBackground(Color.clear).id(i)
+                        }.buttonStyle(Press()).listRowBackground(Color.clear).id(i)
                     }.onDelete { idx in idx.sorted(by: >).forEach(p.removeFromQueue) }
                 }
                 .listStyle(.plain).scrollContentBackground(.hidden)
@@ -461,92 +458,153 @@ enum AppTab: Int, CaseIterable { case home, search, library, settings
 }
 
 struct RootView: View {
-    @ObservedObject var now = NowID.shared     // not the whole Player: its clock would redraw every screen twice a second
+    @ObservedObject var now = NowID.shared     // not the whole Player: it would redraw every screen on each change
     let player = Player.shared
     @ObservedObject var th = Theme.shared
     @LabState private var tab = AppTab.home
     @LabState private var showPlayer = false
     @ObservedObject var prefs = Prefs.shared
     @ObservedObject var nav = Nav.shared
-    @ObservedObject var rail = RailState.shared
-    @LabState private var sideWide = false
-    @LabState private var spRail = false
-    @LabState private var railLeft = false
-    /// True when Shir sits in the left part of a split screen: then the pill goes on the left, like Spotify.
-    func updateSide() {
-        guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
-        let f = w.convert(w.bounds, to: w.screen.coordinateSpace), sw = w.screen.bounds.width
-        let left = f.minX < 2 && f.width < sw - 20
-        if railLeft != left { DispatchQueue.main.async { railLeft = left } }
+    @ObservedObject var layout = PanelLayout.shared
+    /// How the window is laid out. Read from the window itself, never from the space SwiftUI offers: that shrinks when
+    /// the keyboard opens, which made a normal iPhone look like a Duo and switched the bar to the side pill.
+    struct Shape: Equatable {
+        var size = UIScreen.main.bounds.size
+        var wide = false          // the player opens beside the page
+        var rail = false          // tab pill at the side
+        var railLeft = false      // Shir is in the left part of a split screen: pill on the left, like Spotify
+        var bottom: CGFloat = 0   // home indicator
     }
-    func updateWide(_ w: Bool) { if sideWide != w { DispatchQueue.main.async { sideWide = w } } }
-    func updateRail(_ r: Bool) { if spRail != r { DispatchQueue.main.async { spRail = r } } }
+    @LabState private var shape = Shape()
+    @LabState private var chromeH: CGFloat = 0
+    var panelW: CGFloat { max(330, min(430, shape.size.width * 0.394)) }
+    var shift: CGFloat { panelW + 16 }
+    var spotify: Bool { th.style == .spotify }
+
+    func updateShape() {
+        // At launch no window is "key" yet; any window of the app will do, and if there's none, look again straight away.
+        guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene).flatMap { $0.keyWindow ?? $0.windows.first } }).first else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { updateShape() }; return
+        }
+        let s = w.bounds.size, i = w.safeAreaInsets, usable = s.width - i.left - i.right
+        guard usable > 100 else { return }
+        var n = Shape(size: s, bottom: i.bottom)
+        n.wide = usable >= 700
+        // Side pill on wide screens and on the Duo's outer screen (system column at the side, squarer than any iPhone).
+        n.rail = usable >= 450 || i.right >= 40 || (usable >= 340 && s.height / s.width < 1.6)
+        let f = w.convert(w.bounds, to: w.screen.coordinateSpace)
+        n.railLeft = f.minX < 2 && f.width < w.screen.bounds.width - 20
+        guard n != shape else { return }
+        shape = n
+        PanelMotion.shared.shift = shift
+        PanelMotion.shared.jump(to: n.wide && showPlayer && player.current != nil ? 1 : 0)
+    }
+
     var body: some View {
-        GeometryReader { g in
-            let wide = g.size.width >= 700
-            let _ = updateWide(wide)
-            let _ = updateSide()
-            let _ = updateRail(g.size.width >= 450 || (g.size.width >= 340 && g.size.height / max(1, g.size.width) < 1.8))   // Spotify: side pill on wide screens, bottom bar on a normal iPhone
-            let panelW = max(340, min(440, g.size.width * 0.42))
-            ZStack(alignment: .topLeading) {
-                // Home moves over in one step (re-laying it out every frame is what made it choppy);
-                // only the panel itself slides, which is a cheap GPU move at 120 fps.
-                main
-                    .padding(.leading, wide && showPlayer && player.current != nil ? panelW + 20 : 0)
-                    .animation(nil, value: showPlayer)
-                if wide && player.current != nil {
-                    SidePlayerPanel(show: $showPlayer, width: panelW, height: g.size.height)
+        ZStack(alignment: .topLeading) {
+            pages
+            if shape.wide {
+                PanelPicture().ignoresSafeArea().allowsHitTesting(false)
+                if player.current != nil {
+                    SidePlayerPanel(show: $showPlayer, width: panelW, height: shape.size.height).ignoresSafeArea(.container, edges: .vertical)
                 }
             }
-            .sheet(isPresented: Binding(get: { showPlayer && !wide }, set: { showPlayer = $0 })) { if th.style == .spotify { SpotifyPlayer() } else { PlayerView() } }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(GeometryReader { g in Color.clear.onChange(of: g.size) { _, _ in updateShape() } }.allowsHitTesting(false))
+        .overlay {
+            // Bars stay at the bottom of the screen; the keyboard slides over them.
+            Chrome(tab: $tab, shape: shape, height: $chromeH) { showPlayer = true }
+                .ignoresSafeArea(.keyboard)
+        }
+        .sheet(isPresented: Binding(get: { showPlayer && !shape.wide }, set: { showPlayer = $0 })) { if spotify { SpotifyPlayer() } else { PlayerView() } }
         .background(th.surface.ignoresSafeArea())
         .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }
         .overlay(alignment: .top) { UpdateBanner().animation(.spring(response: 0.4, dampingFraction: 0.8), value: Updater.shared.newVersion) }
-        .onAppear { Updater.shared.check() }
-        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in Updater.shared.check() }
-        .onReceive(NotificationCenter.default.publisher(for: .init("shirClosePlayer"))) { _ in if !sideWide { showPlayer = false } }
+        .onAppear { updateShape(); Updater.shared.check() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in updateShape(); Updater.shared.check() }
+        .onReceive(NotificationCenter.default.publisher(for: .init("shirClosePlayer"))) { _ in if !shape.wide { showPlayer = false } }
+        .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenSettings"))) { _ in withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) { tab = .settings } }
         // Split screen: the window can move sides without changing size, so check where it sits once a second
-        // (only changes state when the side actually changed, so it costs nothing otherwise).
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in updateSide() }
+        // (only changes state when something actually changed, so it costs nothing otherwise).
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in updateShape() }
+        .onChange(of: showPlayer) { _, open in if shape.wide { PanelMotion.shared.animate(to: open ? 1 : 0, speed: PanelMotion.shared.release()) } }
+        .onChange(of: tab) { _, t in nav.tab = t.rawValue; PanelMotion.shared.tab = t.rawValue }
         .tint(th.accent)
         .onChange(of: now.id) { _, _ in th.update(for: player.current) }
         .background(HiddenWeb().frame(width: 1, height: 1).opacity(0.01))
         .preferredColorScheme(.dark)
     }
-    var main: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                stack(.home) { HomeView() }
-                stack(.search) { SearchView() }
-                stack(.library) { LibraryView() }
-                stack(.settings) { SettingsView() }
-            }
-            .safeAreaInset(edge: .bottom) {
-                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { showPlayer = true } }.padding(railLeft ? .leading : .trailing, th.style == .spotify && spRail ? (rail.held ? 118 : 90) : 0)   // the bar moves aside when the pill widens, like Spotify
-                    .animation(.spring(response: 0.3, dampingFraction: 0.8), value: rail.held).padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
-            }
-            if th.style != .spotify { NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing) }
-            else if !spRail { SpotifyNavBar(tab: $tab) }
+    var pages: some View {
+        ZStack {
+            stack(.home) { HomeView() }
+            stack(.search) { SearchView() }
+            stack(.library) { LibraryView() }
+            stack(.settings) { SettingsView() }
         }
-        .overlay(alignment: railLeft ? .bottomLeading : .bottomTrailing) {
-            if th.style == .spotify && spRail {
-                // A fixed-width slot, so the pill grows equally to both sides; sits a little in from the edge
-                SpotifyRail(tab: $tab).frame(width: 90).padding(railLeft ? .leading : .trailing, 4).padding(.bottom, 4)
-                    .ignoresSafeArea(.container, edges: railLeft ? .leading : .trailing)
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenSettings"))) { _ in tab = .settings }
-        .onChange(of: tab) { _, t in nav.tab = t.rawValue }
-    }
-    @ViewBuilder func miniBar(_ open: @escaping () -> Void) -> some View {
-        if th.style == .spotify { SpotifyMini(open: open) } else { MiniPlayer(open: open) }
     }
     @ViewBuilder func stack<V: View>(_ t: AppTab, @ViewBuilder _ v: () -> V) -> some View {
+        // Only the tab you're looking at makes room for the player, in one step (see PanelMotion).
+        let pad = shape.wide && layout.narrow && tab == t ? shift : 0
         NavigationStack(path: Binding(get: { nav.paths[t.rawValue] ?? [] }, set: { nav.paths[t.rawValue] = $0 })) {
-            v().navigationDestination(for: Route.self, destination: destination)
+            v().background(NavProbe(tab: t.rawValue).frame(width: 1, height: 1)).navigationDestination(for: Route.self, destination: destination)
         }
-            .opacity(tab == t ? 1 : 0).allowsHitTesting(tab == t)
+        // Pages scroll behind the bars (so the glass has something to bend) and can still scroll clear of them.
+        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: chromeH).allowsHitTesting(false) }
+        .padding(.leading, pad)
+        .animation(nil, value: pad)
+        .opacity(tab == t ? 1 : 0).allowsHitTesting(tab == t)
+    }
+}
+
+/// Everything that floats over the pages: the small player, the tab bar, and the fade to black under them.
+struct Chrome: View {
+    @Binding var tab: AppTab
+    let shape: RootView.Shape
+    @Binding var height: CGFloat
+    let open: () -> Void
+    @ObservedObject var now = NowID.shared
+    @ObservedObject var th = Theme.shared
+    @ObservedObject var rail = RailState.shared
+    var body: some View {
+        let spotify = th.style == .spotify, side = spotify && shape.rail
+        ZStack(alignment: .bottom) {
+            LinearGradient(colors: [th.surface.opacity(0), th.surface.opacity(0.7), th.surface.opacity(0.95)], startPoint: .top, endPoint: .bottom)
+                .frame(height: height + shape.bottom + 50)
+                .opacity(spotify && (!side || now.id != nil) ? 1 : 0)
+                .modifier(MiniFade(on: shape.wide))
+                .allowsHitTesting(false).ignoresSafeArea()
+            VStack(spacing: 8) {
+                if now.id != nil {
+                    mini
+                        // Beside the pill on the Duo's outer screen it moves aside when the pill grows, like Spotify;
+                        // on a normal iPhone it lifts a little to make room for the glass.
+                        .padding(shape.railLeft ? .leading : .trailing, side && !shape.wide ? (rail.held ? 118 : 90) : 0)
+                        .offset(y: spotify && !side && rail.held ? -14 : 0)
+                        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: rail.held)
+                        .ignoresSafeArea(.container, edges: .trailing)
+                        .modifier(MiniFade(on: shape.wide))
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+                if !spotify { NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing) }
+                else if !side { SpotifyRail(tab: $tab, upright: false) }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, spotify ? (side ? 6 : shape.bottom >= 30 ? -8 : 8) : 0)
+            .background(GeometryReader { g in Color.clear.onAppear { height = g.size.height }.onChange(of: g.size.height) { _, h in height = h } }.allowsHitTesting(false))
+            .animation(.spring(response: 0.4, dampingFraction: 0.85), value: now.id == nil)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .overlay(alignment: shape.railLeft ? .bottomLeading : .bottomTrailing) {
+            if side {
+                // A fixed-width slot, so the pill grows equally to both sides; sits a little in from the edge
+                SpotifyRail(tab: $tab).frame(width: 90).padding(shape.railLeft ? .leading : .trailing, 4).padding(.bottom, 4)
+                    .ignoresSafeArea(.container, edges: shape.railLeft ? .leading : .trailing)
+            }
+        }
+    }
+    @ViewBuilder var mini: some View {
+        if th.style == .spotify { SpotifyMini(open: open) } else { MiniPlayer(open: open) }
     }
 }
 
@@ -565,7 +623,7 @@ struct NavBar: View {
                     }
                     .foregroundStyle(tab == t ? th.accent : .secondary)
                     .frame(maxWidth: .infinity)
-                }.buttonStyle(.plain)
+                }.buttonStyle(Press())
             }
         }
         .padding(.top, 10).padding(.bottom, 4)
@@ -588,8 +646,7 @@ struct MiniPlayer: View {
         if let t = p.current {
             HStack(spacing: 10) {
                 Artwork(url: t.art, size: 50, round: true)
-                    .overlay(Circle().trim(from: 0, to: CGFloat(p.duration > 0 ? min(1, p.time / p.duration) : 0))
-                        .stroke(th.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90)))
+                    .overlay(ClassicRing(duration: p.duration))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(t.title).font(.headline).lineLimit(1)
                     Text(p.loading ? "Loading…" : (p.error ?? t.artistLine)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
@@ -616,7 +673,7 @@ struct MiniPlayer: View {
                 .frame(width: 48, height: 48)
                 .background(filled ? th.accent : th.surface.opacity(0.55), in: Circle())
                 .foregroundStyle(filled ? th.onAccent : th.accent)
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 
@@ -640,7 +697,7 @@ struct HomeView: View {
                                 NavigationLink(value: Route.theme(th2.title, th2.query)) {
                                     Text(th2.title).font(.headline).padding(.horizontal, 18).padding(.vertical, 12)
                                         .background(th.container, in: Capsule())
-                                }.buttonStyle(.plain)
+                                }.buttonStyle(Press())
                             }
                         }.padding(.horizontal)
                     }
@@ -702,7 +759,7 @@ struct HomeView: View {
                         .background(th.container, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .foregroundStyle(th.accent)
                         .shadow(color: .black.opacity(0.35), radius: 8, y: 4)
-                }.buttonStyle(.plain).padding(.trailing, 18).padding(.bottom, 12)
+                }.buttonStyle(Press()).padding(.trailing, 18).padding(.bottom, 12)
             }
         }
         .background(th.surface)
@@ -724,7 +781,7 @@ struct SpeedDial: View {
                     RoundedRectangle(cornerRadius: 22, style: .continuous).fill(th.container)
                         .aspectRatio(1, contentMode: .fit)
                         .overlay(Image(systemName: "dice.fill").font(.system(size: 44)).foregroundStyle(th.accent))
-                }.buttonStyle(.plain)
+                }.buttonStyle(Press())
                 ForEach(Array(items.prefix(11).enumerated()), id: \.offset) { i, item in tile(item, i) }
             }.padding(.horizontal)
         }
@@ -733,12 +790,12 @@ struct SpeedDial: View {
         let shape = TileShape.for(item.id, index: i + 1).shape()
         switch item {
         case let .artist(a):
-            NavigationLink(value: Route.artist(a.id, a.title)) { tileBody(a.thumbnail ?? "", a.title, chevron: true, shape) }.buttonStyle(.plain)
+            NavigationLink(value: Route.artist(a.id, a.title)) { tileBody(a.thumbnail ?? "", a.title, chevron: true, shape) }.buttonStyle(Press())
         case let .album(a):
-            NavigationLink(value: Route.album(a.id)) { tileBody(a.thumbnail ?? "", a.title, chevron: false, shape) }.buttonStyle(.plain)
+            NavigationLink(value: Route.album(a.id)) { tileBody(a.thumbnail ?? "", a.title, chevron: false, shape) }.buttonStyle(Press())
         case let .song(s):
             let t = Kosher.track(s)
-            Button { Player.shared.play(t) } label: { tileBody(t.art, t.title, chevron: false, shape) }.buttonStyle(.plain)
+            Button { Player.shared.play(t) } label: { tileBody(t.art, t.title, chevron: false, shape) }.buttonStyle(Press())
                 .contextMenu { TrackMenu(t: t) }
         }
     }
@@ -815,7 +872,7 @@ struct AddSongsSheet: View {
                         Spacer()
                         Button { if let p, !inIt { lib.add(t, to: p) } } label: {
                             Image(systemName: inIt ? "checkmark.circle.fill" : "plus.circle").font(.title2).foregroundStyle(Theme.shared.accent)
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(Press())
                     }
                 }
             }
@@ -847,51 +904,45 @@ struct SystemSearch: ViewModifier {
 }
 
 
-/// The player that slides up beside the app on wide screens (Duo / split screen).
-/// It has its own drag state, so pulling it down only redraws the panel, never the whole app,
-/// and the slide itself is a plain GPU move (offset) of an already-drawn layer.
+/// The player that rises beside the page on wide screens (Duo / split screen). PanelMotion moves it.
 struct SidePlayerPanel: View {
     @Binding var show: Bool
     let width: CGFloat
-    let height: CGFloat
+    let height: CGFloat     // the whole window
     @ObservedObject var th = Theme.shared
-    @LabState private var drag: CGFloat = 0
+    @LabState private var pullStart: CGPoint?
+    @LabState private var pulling = false
     var body: some View {
         Group {
-            if th.style == .spotify { SpotifyPlayer(onClose: close).clipShape(RoundedRectangle(cornerRadius: 28)) }
-            else { PlayerView(onClose: close) }
+            if th.style == .spotify { SpotifyPlayer(onClose: close) } else { PlayerView(onClose: close) }
         }
-        .frame(width: width)
-        .background(th.container.opacity(0.5), in: RoundedRectangle(cornerRadius: 28))
-        .padding(10)
-        .scaleEffect(1 - min(0.06, max(0, drag) / 4000), anchor: .bottom)
-        .offset(y: show ? max(0, drag) : height + 60)
+        .frame(width: width, height: max(100, height - 16))
+        .clipShape(RoundedRectangle(cornerRadius: 40, style: .continuous))
+        .padding(8)
         .allowsHitTesting(show)
+        .modifier(PanelRise(height: height))
         // Pull down to close, but only when what's in the panel is scrolled to its top; otherwise the finger just scrolls.
         .simultaneousGesture(DragGesture(minimumDistance: 14, coordinateSpace: .global)
             .onChanged { v in
                 if pullStart != v.startLocation { pullStart = v.startLocation; pulling = canPull(v) }   // decided once per touch
                 guard pulling else { return }
-                var t = Transaction(); t.disablesAnimations = true
-                withTransaction(t) { drag = max(0, v.translation.height - 14) }
+                PanelMotion.shared.drag(to: 1 - max(0, v.translation.height - 14) / height)
             }
             .onEnded { v in
                 pullStart = nil
                 guard pulling else { return }
                 pulling = false
-                if drag > 0 && (v.translation.height > 140 || v.predictedEndTranslation.height > 320) {
-                    withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { show = false; drag = 0 }
-                } else { withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { drag = 0 } }
+                let speed = -v.velocity.height / height
+                if v.translation.height > 140 || v.predictedEndTranslation.height > 320 {
+                    PanelMotion.shared.released = speed; show = false
+                } else { PanelMotion.shared.animate(to: 1, speed: speed) }
             })
     }
-    @LabState private var pullStart: CGPoint?
-    @LabState private var pulling = false
     /// True for a downward pull that starts in the upper part of the panel while the player, lyrics or queue under the
     /// finger is at its top. Their own scrolling is stopped for this touch, so only the panel moves.
     private func canPull(_ v: DragGesture.Value) -> Bool {
-        guard v.translation.height > 0, v.translation.height > abs(v.translation.width),
-              let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first,
-              v.startLocation.y < w.safeAreaInsets.top + height * 0.55 else { return false }
+        guard show, v.translation.height > 0, v.translation.height > abs(v.translation.width), v.startLocation.y < height * 0.6,
+              let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return false }
         var found: [UIScrollView] = []
         func look(_ view: UIView) {
             if let sv = view as? UIScrollView, !sv.isHidden {
@@ -908,5 +959,27 @@ struct SidePlayerPanel: View {
         for sv in found where sv.panGestureRecognizer.isEnabled { sv.panGestureRecognizer.isEnabled = false; sv.panGestureRecognizer.isEnabled = true }
         return true
     }
-    func close() { withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { show = false } }
+    func close() { show = false }
+}
+
+/// The classic player's seek bar and times.
+struct ClassicSeek: View {
+    @ObservedObject var clock = Player.shared.clock
+    let duration: Double
+    func fmt(_ s: Double) -> String { let s = Int(max(0, s)); return String(format: "%d:%02d", s / 60, s % 60) }
+    var body: some View {
+        SeekBar(value: clock.time, total: max(1, duration)) { Player.shared.seek($0) }
+        HStack { Text(fmt(clock.time)); Spacer(); Text(fmt(duration)) }.font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+    }
+}
+/// The progress ring round the classic small player's artwork.
+struct ClassicRing: View {
+    @ObservedObject var clock = Player.shared.clock
+    @ObservedObject var th = Theme.shared
+    let duration: Double
+    var body: some View {
+        Circle().trim(from: 0, to: CGFloat(duration > 0 ? min(1, clock.time / duration) : 0))
+            .stroke(th.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round)).rotationEffect(.degrees(-90))
+            .animation(.linear(duration: 0.25), value: clock.time)
+    }
 }

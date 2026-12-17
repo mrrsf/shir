@@ -308,7 +308,7 @@ struct SearchView: View {
                     if !q.isEmpty {
                         Button { q = ""; focused = true } label: {
                             Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(.white.opacity(0.75)).frame(width: 32, height: 40).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
+                        }.buttonStyle(Press())
                     }
                 }
                 .font(.system(size: 16)).foregroundStyle(active ? .white : .black)
@@ -321,14 +321,14 @@ struct SearchView: View {
                         Text("Cancel").font(.system(size: 14, weight: .medium)).foregroundStyle(.white).padding(.horizontal, 13).frame(height: 42)
                             .modifier(Glass(shape: Capsule()))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(Press())
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
             if m.submitted && !q.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(SearchFilter.allCases, id: \.self) { f in
-                        Button { m.setFilter(f) } label: { SpChipLabel(text: f.rawValue, on: m.filter == f) }.buttonStyle(.plain)
+                        Button { m.setFilter(f) } label: { SpChipLabel(text: f.rawValue, on: m.filter == f) }.buttonStyle(Press())
                     }
                 }
             }
@@ -377,7 +377,7 @@ struct SearchView: View {
                         }
                         Spacer(minLength: 8)
                         if r.kind == .song, let t = r.track { LikeButton(t: t) }
-                        Button { withAnimation { recent.remove(r) } } label: { Image(systemName: "xmark").font(.system(size: 17)).foregroundStyle(.secondary).frame(width: 40, height: 40) }.buttonStyle(.plain)
+                        Button { withAnimation { recent.remove(r) } } label: { Image(systemName: "xmark").font(.system(size: 17)).foregroundStyle(.secondary).frame(width: 40, height: 40) }.buttonStyle(Press())
                     }
                     .padding(.vertical, 7)
                     .contentShape(Rectangle())
@@ -386,7 +386,7 @@ struct SearchView: View {
                 Button("Clear recent searches") { withAnimation { recent.clear() } }
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 18).frame(height: 38).overlay(Capsule().stroke(.secondary, lineWidth: 1))
-                    .buttonStyle(.plain).frame(maxWidth: .infinity).padding(.top, 14)
+                    .buttonStyle(Press()).frame(maxWidth: .infinity).padding(.top, 14)
             }.padding(.horizontal, 16)
         }
     }
@@ -401,14 +401,6 @@ struct SearchView: View {
 }
 
 // MARK: - Rows
-
-/// Dims and shrinks slightly while pressed, like Spotify's rows.
-struct PressRow: ButtonStyle {
-    func makeBody(configuration c: Configuration) -> some View {
-        c.label.opacity(c.isPressed ? 0.6 : 1).scaleEffect(c.isPressed ? 0.98 : 1)
-            .animation(.easeOut(duration: 0.12), value: c.isPressed)
-    }
-}
 
 /// A completion: tap to search it, or the arrow to put it in the box and keep typing.
 struct SuggestionRow: View {
@@ -429,8 +421,8 @@ struct SuggestionRow: View {
                     Text(label).font(.system(size: 16)).lineLimit(1)
                     Spacer(minLength: 8)
                 }.frame(height: 42).contentShape(Rectangle())
-            }.buttonStyle(PressRow())
-            Button(action: fill) { Image(systemName: "arrow.up.left").font(.system(size: 16)).frame(width: 44, height: 42).contentShape(Rectangle()) }.buttonStyle(.plain)
+            }.buttonStyle(Press())
+            Button(action: fill) { Image(systemName: "arrow.up.left").font(.system(size: 16)).frame(width: 44, height: 42).contentShape(Rectangle()) }.buttonStyle(Press())
         }
         .foregroundStyle(.white).padding(.leading, 14).padding(.trailing, 10)
     }
@@ -442,9 +434,9 @@ struct LikeButton: View {
     var body: some View {
         let on = lib.isLiked(t)
         Button { lib.toggleLike(t) } label: {
-            Image(systemName: on ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 21))
+            Image(systemName: on ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 21)).contentTransition(.symbolEffect(.replace))
                 .foregroundStyle(on ? AnyShapeStyle(spGreen) : AnyShapeStyle(.secondary)).frame(width: 40, height: 44).contentShape(Rectangle())
-        }.buttonStyle(.plain)
+        }.buttonStyle(Press())
     }
 }
 
@@ -463,7 +455,7 @@ struct SearchHitRow: View {
                     }
                     Spacer(minLength: 8)
                 }.contentShape(Rectangle())
-            }.buttonStyle(PressRow())
+            }.buttonStyle(Press())
             if case let .song(t) = h {
                 Menu { TrackMenu(t: t) } label: { Image(systemName: "ellipsis").font(.system(size: 16)).foregroundStyle(.secondary).frame(width: 40, height: 44).contentShape(Rectangle()) }
                 LikeButton(t: t)

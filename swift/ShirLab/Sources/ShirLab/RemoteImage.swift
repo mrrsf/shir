@@ -19,6 +19,7 @@ import UIKit
     }
     init() {
         cache.countLimit = 400
+        cache.totalCostLimit = 110 << 20
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 let old = ImageStore.shared.session
@@ -35,7 +36,7 @@ import UIKit
             for attempt in 0 ..< 2 {
                 if let (d, r) = try? await session.data(from: url), (r as? HTTPURLResponse)?.statusCode ?? 200 < 400,
                    let img = await Task.detached(priority: .userInitiated, operation: { UIImage(data: d)?.preparingForDisplay() }).value {
-                    cache.setObject(img, forKey: url as NSURL); return img
+                    cache.setObject(img, forKey: url as NSURL, cost: Int(img.size.width * img.scale * img.size.height * img.scale) * 4); return img
                 }
                 if attempt == 0 { let old = session; session = ImageStore.makeSession(); old.finishTasksAndInvalidate() }
             }
@@ -60,14 +61,15 @@ struct RemoteImage<Content: View, Placeholder: View>: View {
     }
     var body: some View {
         let shown = ImageStore.shared.cached(url) ?? img
-        Group {
-            if let shown { content(Image(uiImage: shown)) } else { placeholder() }
+        ZStack {
+            if let shown { content(Image(uiImage: shown)).transition(.opacity) } else { placeholder().transition(.opacity) }
         }
         .task(id: "\(url?.absoluteString ?? "")#\(attempt)") {
             guard let url else { img = nil; return }
             if let c = ImageStore.shared.cached(url) { img = c; return }
             img = nil
-            img = await ImageStore.shared.load(url)
+            let i = await ImageStore.shared.load(url)
+            withAnimation(.easeOut(duration: 0.22)) { img = i }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             if img == nil && url != nil { attempt += 1 }
