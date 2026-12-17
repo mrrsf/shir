@@ -280,7 +280,7 @@ struct SearchView: View {
                 .padding(.trailing, side).padding(.top, 6).padding(.bottom, 90)
             }
             .scrollDismissesKeyboard(.immediately)
-            .safeAreaInset(edge: .top, spacing: 0) { if spotify { header.padding(.trailing, side) } }
+            .safeAreaInset(edge: .top, spacing: 0) { if spotify { header(top: max(12, 28 - g.safeAreaInsets.top)).padding(.trailing, side) } }
         }
         .background(th.surface)
         .navigationTitle("Search")
@@ -294,7 +294,7 @@ struct SearchView: View {
     }
 
     // The search box stays at the top while the results scroll under it.
-    var header: some View {
+    func header(top: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             if !active {
                 HStack(spacing: 12) { SpProfileDot(); Text("Search").font(.system(size: 28, weight: .bold)) }.transition(.opacity)
@@ -333,7 +333,7 @@ struct SearchView: View {
                 }
             }
         }
-        .padding(.horizontal, 16).padding(.top, active ? 10 : 14).padding(.bottom, 8)
+        .modifier(HeaderEdge(on: !active)).padding(.top, top).padding(.bottom, 12)
         .frame(maxWidth: active ? column : .infinity, alignment: .leading).frame(maxWidth: .infinity)
         .background(th.surface.ignoresSafeArea(edges: .top))
     }
@@ -398,6 +398,13 @@ struct SearchView: View {
         case .query: q = r.title; submit()
         }
     }
+}
+
+/// The search box lines up with the browse tiles, and with the results column while searching.
+struct HeaderEdge: ViewModifier {
+    let on: Bool
+    @Environment(\.pageEdge) private var edge
+    func body(content: Content) -> some View { content.padding(.horizontal, on ? edge : 16) }
 }
 
 // MARK: - Rows

@@ -27,6 +27,7 @@ struct Artwork: View {
     var body: some View {
         RemoteImage(url: artURL(url, size > 100 ? 544 : 226)) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
             .frame(width: size, height: size)
+            .scaleEffect(round && betterPhoto(url) != nil ? 1.4 : 1, anchor: UnitPoint(x: 0.5, y: 0.18))   // an album cover in a circle: zoom in on the face
             .clipShape(RoundedRectangle(cornerRadius: round ? size / 2 : max(6, size / 12)))
     }
 }
@@ -104,8 +105,8 @@ struct Shelf<Content: View>: View {
     let title: String; @ViewBuilder let content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.title2.weight(.semibold)).foregroundStyle(Theme.shared.accent).padding(.horizontal)
-            ScrollView(.horizontal, showsIndicators: false) { LazyHStack(alignment: .top, spacing: 14) { content }.padding(.horizontal) }
+            Text(title).font(.title2.weight(.semibold)).foregroundStyle(Theme.shared.accent).pageEdge()
+            ScrollView(.horizontal, showsIndicators: false) { LazyHStack(alignment: .top, spacing: 14) { content }.pageEdge() }
         }
     }
 }
@@ -520,6 +521,7 @@ struct RootView: View {
                 .ignoresSafeArea(.keyboard)
         }
         .sheet(isPresented: Binding(get: { showPlayer && !shape.wide }, set: { showPlayer = $0 })) { if spotify { SpotifyPlayer() } else { PlayerView() } }
+        .environment(\.pageEdge, shape.wide ? 24 : 16)
         .background(th.surface.ignoresSafeArea())
         .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }
         .overlay(alignment: .top) { UpdateBanner().animation(.spring(response: 0.4, dampingFraction: 0.8), value: Updater.shared.newVersion) }

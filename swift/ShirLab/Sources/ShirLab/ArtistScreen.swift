@@ -167,7 +167,7 @@ struct ArtistView: View {
                     .overlay(LinearGradient(colors: [.clear, th.surface.opacity(0.35), th.surface], startPoint: .center, endPoint: .bottom))
                     .overlay(alignment: .bottomLeading) {
                         Text(me.name).font(.system(size: 44, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.6)
-                            .shadow(color: .black.opacity(0.5), radius: 8).padding(.horizontal, 20).padding(.bottom, 10)
+                            .shadow(color: .black.opacity(0.5), radius: 8).pageEdge().padding(.bottom, 10)
                     }
                     .offset(y: -pull)
             }.frame(height: headerH)
@@ -187,10 +187,10 @@ struct ArtistView: View {
                     Image(systemName: "play.fill").font(.system(size: 26, weight: .bold))
                         .frame(width: 60, height: 60).background(th.accent, in: Circle()).foregroundStyle(th.onAccent)
                 }.buttonStyle(Press()).disabled(songs.isEmpty)
-            }.padding(.horizontal, 20)
+            }.pageEdge()
 
             if songs.isEmpty {
-                Text("No kosher songs found for this artist.").foregroundStyle(.secondary).padding(.horizontal, 20)
+                Text("No kosher songs found for this artist.").foregroundStyle(.secondary).pageEdge()
             } else {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Popular").font(.title2.bold())
@@ -201,7 +201,7 @@ struct ArtistView: View {
                         }
                     }
                     if songs.count > 5 { PillButton(title: more ? "Show less" : "Show more") { withAnimation { more.toggle() } }.padding(.top, 6) }
-                }.padding(.horizontal, 20)
+                }.pageEdge()
             }
 
             if !albums.isEmpty {
@@ -214,7 +214,7 @@ struct ArtistView: View {
                             .padding(.horizontal, 20).padding(.vertical, 10)
                             .overlay(Capsule().stroke(.secondary, lineWidth: 1))
                     }.buttonStyle(Press()).frame(maxWidth: .infinity)
-                }.padding(.horizontal, 20)
+                }.pageEdge()
             }
 
             if songs.count > 10 {

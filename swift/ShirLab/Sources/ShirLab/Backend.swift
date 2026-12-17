@@ -42,9 +42,18 @@ struct SearchResults: Codable { var songs: [Track] = []; var albums: [AlbumItem]
 struct ArtistPage: Codable { var name: String; var thumb: String; var songs: [Track]; var albums: [AlbumItem]; var artists: [ArtistItem]; var videos: [Track]? = nil; var pendingVideos: [Track]? = nil }
 struct AlbumPage: Codable { var title: String; var artists: [ArtistRef]; var year: String; var thumb: String; var songs: [Track] }
 
+/// Artists whose official YouTube picture is only a letter: the picture to show instead, found by the old picture's
+/// address so it works everywhere (search, artist page, recent searches, library).
+let artistPhotos = [
+    "AIdro_kY7HNCIB1hMEbSkhx4bGBhrUZ1uiDvY4GknlXlCViV400":   // Itzik Dadya: cover of his album FOREVER
+        "https://yt3.googleusercontent.com/s0H4wb5kixZVyI4s4O4-KFHEfN8ssAUeNmyXqm0yN0IZs4MgWfyIHwDoY52Nl6d4TFFCqiJJUowNlgcS",
+]
+func betterPhoto(_ s: String) -> String? { artistPhotos.first { s.contains($0.key) }?.value }
+
 /// Bigger artwork from a YouTube thumbnail URL (they come in at 60px).
 func artURL(_ s: String, _ size: Int = 544) -> URL? {
     guard !s.isEmpty else { return nil }
+    if let better = betterPhoto(s) { return URL(string: better + "=w\(size)-h\(size)-l90-rj") }
     let r = s.replacingOccurrences(of: #"=w\d+-h\d+"#, with: "=w\(size)-h\(size)", options: .regularExpression)
     return URL(string: r.hasPrefix("//") ? "https:" + r : r)
 }

@@ -56,7 +56,7 @@ struct SpotifyHome: View {
                                 Button { pick(i, t.query) } label: { SpChipLabel(text: t.title, on: false) }.buttonStyle(Press())
                             }
                         }
-                    }.padding(.horizontal, 16).padding(.vertical, 4)
+                    }.pageEdge().padding(.vertical, 4)
                 }
                 .padding(.top, 10).padding(.bottom, -8)
                 if chip != nil {
@@ -66,7 +66,7 @@ struct SpotifyHome: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Songs").font(.title2.bold()).foregroundStyle(.white)
                             ForEach(Array(chipSongs.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: chipSongs, i: i).id(t.id) }
-                        }.padding(.horizontal, 16)
+                        }.pageEdge()
                     }
                 } else if let h = k.home {
                     // 2-column grid of recent / speed dial items
@@ -74,7 +74,7 @@ struct SpotifyHome: View {
                     if !tiles.isEmpty {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 165), spacing: 8)], spacing: 8) {
                             ForEach(tiles, id: \.id) { SpotifyTile(item: $0) }
-                        }.padding(.horizontal, 16)
+                        }.pageEdge()
                     }
                     let picks = h.quickPicks.filter(k.okSong).map(Kosher.track)
                     if !lib.recent.isEmpty {
@@ -181,8 +181,8 @@ struct SpotifyFeature: View {
     let t: Track; let list: [Track]
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Picked for you").font(.subheadline).foregroundStyle(spGray).padding(.horizontal, 16)
-            Text(t.artistLine).font(.title2.bold()).foregroundStyle(.white).lineLimit(1).padding(.horizontal, 16)
+            Text("Picked for you").font(.subheadline).foregroundStyle(spGray).pageEdge()
+            Text(t.artistLine).font(.title2.bold()).foregroundStyle(.white).lineLimit(1).pageEdge()
             Button { Player.shared.play(list, at: 0) } label: {
                 HStack(alignment: .top, spacing: 0) {
                     Artwork(url: t.thumb, size: 150)
@@ -204,7 +204,7 @@ struct SpotifyFeature: View {
                 }
                 .frame(height: 150)
                 .background(spCard, in: RoundedRectangle(cornerRadius: 8)).clipShape(RoundedRectangle(cornerRadius: 8))
-            }.buttonStyle(Press()).padding(.horizontal, 16)
+            }.buttonStyle(Press()).pageEdge()
         }
     }
 }
@@ -213,8 +213,8 @@ struct SpShelf<Content: View>: View {
     let title: String; @ViewBuilder let content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(title).font(.system(size: 20, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 16)
-            ScrollView(.horizontal, showsIndicators: false) { LazyHStack(alignment: .top, spacing: 14) { content }.padding(.horizontal, 16) }
+            Text(title).font(.system(size: 20, weight: .bold)).foregroundStyle(.white).pageEdge()
+            ScrollView(.horizontal, showsIndicators: false) { LazyHStack(alignment: .top, spacing: 14) { content }.pageEdge() }
         }
     }
 }
@@ -504,7 +504,7 @@ struct SpotifyNewRelease: View {
                     Text("New release from").font(.subheadline).foregroundStyle(spGray)
                     Text(a.artists.first?.name ?? "").font(.title2.bold()).foregroundStyle(.white).lineLimit(1)
                 }
-            }.padding(.horizontal, 16)
+            }.pageEdge()
             NavigationLink(value: Route.album(a.id)) {
                 GeometryReader { g in
                     HStack(spacing: 0) {
@@ -526,7 +526,7 @@ struct SpotifyNewRelease: View {
                 }
                 .frame(height: 170)
                 .background(spCard, in: RoundedRectangle(cornerRadius: 8)).clipShape(RoundedRectangle(cornerRadius: 8))
-            }.buttonStyle(Press()).padding(.horizontal, 16)
+            }.buttonStyle(Press()).pageEdge()
         }
     }
 }
@@ -749,7 +749,7 @@ struct SpotifyBrowse: View {
                     }.buttonStyle(Press())
                 }
             }
-        }.padding(.horizontal, 16)
+        }.pageEdge()
     }
 }
 
@@ -859,10 +859,10 @@ struct SpotifyLibrary: View {
                     Spacer()
                     Button { withAnimation { searching.toggle(); if !searching { q = "" } } } label: { Image(systemName: "magnifyingglass").font(.title2) }
                     Button { let p = lib.newPlaylist("My Playlist #\(lib.playlists.count + 1)"); Nav.shared.open(.playlist(p.id)) } label: { Image(systemName: "plus").font(.title2) }
-                }.foregroundStyle(.white).padding(.horizontal, 16)
+                }.foregroundStyle(.white).pageEdge()
                 if searching {
                     TextField("Search in Library", text: $q).textFieldStyle(.plain).padding(10)
-                        .background(spCard, in: RoundedRectangle(cornerRadius: 6)).padding(.horizontal, 16)
+                        .background(spCard, in: RoundedRectangle(cornerRadius: 6)).pageEdge()
                 }
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
@@ -877,23 +877,23 @@ struct SpotifyLibrary: View {
                                 }.buttonStyle(Press())
                             }
                         }
-                    }.padding(.horizontal, 16)
+                    }.pageEdge()
                 }.foregroundStyle(.white)
                 HStack {
                     Label("Recents", systemImage: "arrow.up.arrow.down").font(.subheadline)
                     Spacer()
                     Button { withAnimation { grid.toggle() } } label: { Image(systemName: grid ? "list.bullet" : "square.grid.2x2") }
-                }.foregroundStyle(.white).padding(.horizontal, 16)
+                }.foregroundStyle(.white).pageEdge()
                 if grid {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 14, alignment: .top)], spacing: 18) {
                         ForEach(entries) { e in NavigationLink(value: route(e)) { cell(e, big: true) }.buttonStyle(Press()) }
-                    }.padding(.horizontal, 16)
+                    }.pageEdge()
                 } else {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         ForEach(entries) { e in NavigationLink(value: route(e)) { cell(e, big: false) }.buttonStyle(Press()) }
-                    }.padding(.horizontal, 16)
+                    }.pageEdge()
                 }
-            }.padding(.top, 8).padding(.bottom, 110)
+            }.padding(.top, 14).padding(.bottom, 110)
         }
         .background(spBase)
         .toolbar(.hidden, for: .navigationBar)
@@ -1049,7 +1049,7 @@ struct SpotifyAlbum: View {
                 if songs.isEmpty { Text("No kosher songs on this album.").foregroundStyle(spGray) }
             }.padding(.top, 8)
         }
-        .padding(.horizontal, 18).padding(.bottom, 120)
+        .pageEdge().padding(.bottom, 120)
         .frame(maxWidth: 720).frame(maxWidth: .infinity)
     }
 }
@@ -1127,7 +1127,7 @@ struct SpotifyListShell<Art: View>: View {
                 SpotifySongList(songs: songs, playlist: playlist).padding(.top, 6)
                 if songs.isEmpty { Text("Nothing here yet.").foregroundStyle(spGray).padding(.top, 20) }
             }
-            .padding(.horizontal, 18).padding(.bottom, 120)
+            .pageEdge().padding(.bottom, 120)
             .frame(maxWidth: 720).frame(maxWidth: .infinity)
         }
         .background(LinearGradient(colors: [tint, tint.opacity(0.45), spBase, spBase], startPoint: .top, endPoint: .bottom).ignoresSafeArea())

@@ -157,6 +157,17 @@ struct MiniFade: ViewModifier {
     }
 }
 
+// MARK: - Page margins
+
+private struct PageEdgeKey: EnvironmentKey { static let defaultValue: CGFloat = 16 }
+extension EnvironmentValues { var pageEdge: CGFloat { get { self[PageEdgeKey.self] } set { self[PageEdgeKey.self] = newValue } } }
+/// The space at the sides of a page: 16 on a phone, 24 on wide screens, the same on every page.
+private struct PageEdge: ViewModifier {
+    @Environment(\.pageEdge) private var edge
+    func body(content: Content) -> some View { content.padding(.horizontal, edge) }
+}
+extension View { func pageEdge() -> some View { modifier(PageEdge()) } }
+
 // MARK: - Small touches used everywhere
 
 /// Buttons, cards and rows sink slightly while pressed.
