@@ -353,16 +353,15 @@ struct SpotifyPlayer: View {
     @LabState private var pinned = false      // scrolled past the controls: a slim bar with the song stays at the top
     var body: some View {
         GeometryReader { g0 in
-            // Full-screen player on a wide/outer screen (iPhone Duo): like Spotify, the close and … buttons sit in a
-            // column on the right where the tab pill normally is, and the player keeps to the left of it.
-            // The Duo's outer screen keeps a system column (clock, battery) on the right: the buttons go there, under the clock.
+            // The Duo's outer screen keeps a system column (clock, battery, Dynamic Island) on the right. It grows and
+            // shrinks, so nothing of ours goes in it.
             let inset = g0.safeAreaInsets.trailing
             let rail = onClose == nil && inset >= 40
             let w = g0.size.width
             let g = (size: CGSize(width: w, height: g0.size.height), _x: 0)
             // Short and wide (the Duo's outer screen or an iPhone on its side): artwork on the left, controls on the right.
             let side = g.size.height < 520 && w > g.size.height * 1.15 && !showLyrics && !showQueue && p.current != nil
-            let art = max(80, min(w - 48, g.size.height * 0.45, g.size.height - 345))
+            let art = max(80, min(w - 48, g.size.height * 0.45, g.size.height - 360))
             HStack(spacing: 0) {
             ScrollView(showLyrics || showQueue ? [] : .vertical, showsIndicators: false) {
             VStack(spacing: 0) {
@@ -405,22 +404,6 @@ struct SpotifyPlayer: View {
             .coordinateSpace(name: "player")
             }
             .overlay(alignment: .top) { if pinned, !showLyrics, !showQueue, let t = p.current { pinnedBar(t).transition(.opacity) } }
-            .overlay(alignment: .topTrailing) {
-                if rail {
-                    VStack(spacing: 14) {
-                        Button { if let onClose { onClose() } else { dismiss() } } label: {
-                            Image(systemName: "chevron.down").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
-                                .frame(width: 52, height: 52).modifier(Glass(shape: Circle()))
-                        }.buttonStyle(Press())
-                        Button { sheetFor = p.current } label: {
-                            Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
-                                .frame(width: 52, height: 52).modifier(Glass(shape: Circle()))
-                        }.buttonStyle(Press())
-                        .trackSheet($sheetFor, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } })
-                    }
-                    .frame(width: inset).offset(x: inset).padding(.top, 150)
-                }
-            }
         }
         .background(LinearGradient(colors: [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .preferredColorScheme(.dark)
@@ -429,20 +412,30 @@ struct SpotifyPlayer: View {
         if p.videoOn { VideoCover(t: t, width: video.width, maxHeight: video.height) }
         else { Artwork(url: t.art, size: size).clipShape(RoundedRectangle(cornerRadius: 8)).compositingGroup().shadow(color: .black.opacity(0.4), radius: 20, y: 8) }
     }
+    /// Like Spotify: the arrow at the top left of the card, the three dots at the top right, what it's playing from between
+    /// them. The touch areas are 44 pt, but the icons line up with the edges of everything below.
     @ViewBuilder func header(rail: Bool) -> some View {
-                HStack {
-                    if !rail { Button { if let onClose { onClose() } else { dismiss() } } label: { Image(systemName: "chevron.down").font(.system(size: 20, weight: .semibold)) } }
-                    Spacer()
-                    VStack(spacing: 1) {
-                        if !rail { Text("PLAYING FROM ARTIST").font(.system(size: 10, weight: .semibold)).tracking(1).foregroundStyle(.white.opacity(0.8)) }
-                        Text((rail ? p.current?.album?.name : nil) ?? p.current?.artists.first?.name ?? "").font(rail ? .system(size: 16, weight: .bold) : .subheadline.weight(.bold)).lineLimit(1)
-                            .onTapGesture { if let t = p.current { Nav.shared.openArtist(of: t) } }
-                    }
-                    Spacer()
-                    if !rail { Button { sheetFor = p.current } label: { Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).frame(width: 30, height: 30) }.buttonStyle(Press())
-                        .trackSheet($sheetFor, beside: onClose != nil ? .leading : nil, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } }) }
-                }
-                .foregroundStyle(.white).padding(.top, rail ? 22 : 14).padding(.bottom, 10)
+        ZStack {
+            VStack(spacing: 1) {
+                if !rail { Text("PLAYING FROM ARTIST").font(.system(size: 10, weight: .semibold)).tracking(1).foregroundStyle(.white.opacity(0.8)) }
+                Text((rail ? p.current?.album?.name : nil) ?? p.current?.artists.first?.name ?? "").font(rail ? .system(size: 16, weight: .bold) : .subheadline.weight(.bold)).lineLimit(1)
+                    .onTapGesture { if let t = p.current { Nav.shared.openArtist(of: t) } }
+            }
+            .padding(.horizontal, 48)
+            HStack {
+                Button { if let onClose { onClose() } else { dismiss() } } label: {
+                    Image(systemName: "chevron.down").font(.system(size: 21, weight: .semibold)).frame(width: 44, height: 44, alignment: .leading)
+                }.buttonStyle(Press()).accessibilityLabel("Close")
+                Spacer(minLength: 0)
+                Button { sheetFor = p.current } label: {
+                    Image(systemName: "ellipsis").font(.system(size: 21, weight: .bold)).frame(width: 44, height: 44, alignment: .trailing)
+                }.buttonStyle(Press()).accessibilityLabel("More")
+                    .trackSheet($sheetFor, beside: onClose != nil ? .leading : nil, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } })
+            }
+        }
+        .foregroundStyle(.white).padding(.top, rail ? 14 : 8).padding(.bottom, 4)
+        // On the Duo's outer screen the card is close to the edge: a little more room around the buttons.
+        .padding(.horizontal, rail ? 8 : 0)
     }
     /// Title, seek bar and buttons.
     @ViewBuilder func controls(_ t: Track) -> some View {
