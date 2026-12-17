@@ -258,7 +258,7 @@ struct SpotifyNavBar: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(AppTab.allCases, id: \.rawValue) { t in
-                Button { if t == tab { Nav.shared.paths[t.rawValue] = [] }; withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = t } } label: {
+                Button { if t == tab { Nav.shared.paths[t.rawValue] = [] } else { Haptics.tab() }; withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = t } } label: {
                     VStack(spacing: 3) {
                         Image(systemName: icon(t, tab == t)).font(.system(size: 20, weight: tab == t ? .bold : .regular))
                         Text(label(t)).font(.system(size: 10, weight: .medium)).lineLimit(1)
@@ -342,6 +342,7 @@ struct SpotifyPlayer: View {
     @ObservedObject var th = Theme.shared
     @Environment(\.dismiss) private var dismiss
     @LabState private var showQueue = false
+    @LabState private var editingQueue = false
     @LabState private var showLyrics = false
     @LabState private var dragging: Double?
     func fmt(_ s: Double) -> String { let s = Int(max(0, s)); return String(format: "%d:%02d", s / 60, s % 60) }
@@ -365,6 +366,12 @@ struct SpotifyPlayer: View {
                         if let t = p.current {
                             Button { lib.isDownloaded(t) ? lib.removeDownload(t) : lib.download(t) } label: { Label(lib.isDownloaded(t) ? "Remove download" : "Download", systemImage: "arrow.down.circle") }
                             Button { p.radio.toggle() } label: { Label(p.radio ? "Autoplay on" : "Autoplay off", systemImage: "dot.radiowaves.left.and.right") }
+                            Button { p.startSongRadio() } label: { Label("Go to song radio", systemImage: "antenna.radiowaves.left.and.right") }
+                            Menu {
+                                ForEach([5, 15, 30, 45, 60], id: \.self) { m in Button("\(m) minutes") { p.setSleep(minutes: m) } }
+                                Button("End of song") { p.setSleepAtSongEnd() }
+                                if p.sleepLabel != nil { Button("Turn off timer", role: .destructive) { p.setSleep(minutes: nil) } }
+                            } label: { Label(p.sleepLabel.map { "Sleep timer: \($0)" } ?? "Sleep timer", systemImage: "moon.zzz") }
                         }
                     } label: { Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).frame(width: 30, height: 30) }
                 }
@@ -451,27 +458,38 @@ struct SpotifyPlayer: View {
     }
     var queue: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 16) {
                 Text("Queue").font(.title3.bold())
                 Spacer()
-                Button("Done") { withAnimation { showQueue = false } }.font(.subheadline.weight(.bold)).foregroundStyle(.white)
-            }
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array(p.queue.enumerated()), id: \.offset) { i, t in
-                        Button { p.jump(to: i) } label: {
-                            HStack(spacing: 12) {
-                                Artwork(url: t.thumb, size: 48).clipShape(RoundedRectangle(cornerRadius: 4))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(t.title).font(.subheadline.weight(.semibold)).foregroundStyle(i == p.index ? spGreen : .white).lineLimit(1)
-                                    Text(t.artistLine).font(.caption).foregroundStyle(spGray).lineLimit(1)
-                                }
-                                Spacer()
-                            }
-                        }.buttonStyle(.plain)
-                    }
+                if p.queue.count > 1 {
+                    Button("Clear") { withAnimation { p.clearQueue() } }.font(.subheadline.weight(.semibold)).foregroundStyle(spGray)
+                    Button(editingQueue ? "Done editing" : "Edit") { withAnimation { editingQueue.toggle() } }.font(.subheadline.weight(.semibold)).foregroundStyle(spGray)
                 }
+                Button("Done") { withAnimation { showQueue = false; editingQueue = false } }.font(.subheadline.weight(.bold)).foregroundStyle(.white)
             }
+            List {
+                ForEach(Array(p.queue.enumerated()), id: \.offset) { i, t in
+                    HStack(spacing: 12) {
+                        Artwork(url: t.thumb, size: 48).clipShape(RoundedRectangle(cornerRadius: 4))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t.title).font(.subheadline.weight(.semibold)).foregroundStyle(i == p.index ? spGreen : .white).lineLimit(1)
+                            Text(t.artistLine).font(.caption).foregroundStyle(spGray).lineLimit(1)
+                        }
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { if !editingQueue { p.jump(to: i) } }
+                    .deleteDisabled(i == p.index)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
+                }
+                .onDelete { idx in idx.sorted(by: >).forEach(p.removeFromQueue) }
+                .onMove { from, to in p.moveInQueue(from: from, to: to) }
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.editMode, .constant(editingQueue ? .active : .inactive))
         }.foregroundStyle(.white)
     }
 }
@@ -576,12 +594,14 @@ struct SpotifyRail: View {
                     }
                     if !held && abs(v.translation.height) > 6 { hold?.cancel(); withAnimation(.spring(response: 0.26, dampingFraction: 0.78)) { held = true } }
                     // keep the finger position in the expanded scale once grown
+                    if held && index(y, itemH) != index(fingerY, itemH) { Haptics.tab() }
                     fingerY = y
                 }
                 .onEnded { v in
                     hold?.cancel(); hold = nil
                     let t: AppTab
                     if held { t = items[index(fingerY, itemH)].0 } else { t = items[index(v.location.y - 3, itemH)].0 }   // a tap: straight to it
+                    if t != tab { Haptics.tab() }
                     if t == tab { Nav.shared.paths[t.rawValue] = [] }   // tapping the tab you're on goes back to its first page, like Spotify
                     withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { tab = t; held = false }
                 })

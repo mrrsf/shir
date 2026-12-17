@@ -44,7 +44,7 @@ final class Library: ObservableObject {
     func toggleFollow(_ a: ArtistItem) { if isFollowing(a.id) { followed.removeAll { $0.id == a.id } } else { followed.insert(a, at: 0) } }
 
     func isLiked(_ t: Track) -> Bool { liked.contains { $0.id == t.id } }
-    func toggleLike(_ t: Track) { if isLiked(t) { liked.removeAll { $0.id == t.id } } else { liked.insert(t, at: 0) } }
+    func toggleLike(_ t: Track) { if isLiked(t) { liked.removeAll { $0.id == t.id } } else { liked.insert(t, at: 0) }; Haptics.like() }
 
     func addRecent(_ t: Track) { recent.removeAll { $0.id == t.id }; recent.insert(t, at: 0); if recent.count > 50 { recent.removeLast(recent.count - 50) } }
 

@@ -49,6 +49,7 @@ final class Player: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.time = t.seconds.isFinite ? t.seconds : 0
+                if let s = self.sleepAt, Date() >= s { self.sleepAt = nil; self.pause() }
                 // The audio can be longer than the song (a video's outro or silence): stop at the song's real length.
                 if let cur = self.current, let real = self.realLength(cur), self.time >= real + 0.5,
                    let d = self.player.currentItem?.duration.seconds, d.isFinite, d > real + 3 {
@@ -87,6 +88,41 @@ final class Player: ObservableObject {
     func playNext(_ t: Track) { if queue.isEmpty { play(t) } else { queue.insert(t, at: index + 1) } }
     func addToQueue(_ t: Track) { if queue.isEmpty { play(t) } else { queue.append(t) } }
     func jump(to i: Int) { guard queue.indices.contains(i) else { return }; index = i; start() }
+    /// Drag to reorder (indices as in `queue`); the playing song keeps playing.
+    func moveInQueue(from: IndexSet, to: Int) {
+        let cur = current?.id
+        queue.move(fromOffsets: from, toOffset: to)
+        if let cur, let i = queue.firstIndex(where: { $0.id == cur }) { index = i }
+        prefetchAhead()
+    }
+    /// Removes everything except the song that's playing.
+    func clearQueue() {
+        guard let c = current else { return }
+        queue = [c]; index = 0; radioFor = c.id
+    }
+    /// Song radio: replaces what's coming up with kosher songs like the one playing.
+    func startSongRadio() {
+        guard let t = current else { return }
+        Task {
+            guard let more = try? await Backend.shared.upNext(t.id) else { return }
+            let add = more.filter { $0.id != t.id && Kosher.shared.ok($0) }.prefix(40)
+            guard current?.id == t.id else { return }
+            queue = [t] + add; index = 0; radioFor = t.id; radio = true
+            prefetchAhead()
+        }
+    }
+
+    // MARK: Sleep timer
+    @Published var sleepAt: Date?          // pause at this time
+    @Published var sleepAtSongEnd = false  // or when this song finishes
+    func setSleep(minutes: Int?) { sleepAtSongEnd = false; sleepAt = minutes.map { Date().addingTimeInterval(Double($0) * 60) } }
+    func setSleepAtSongEnd() { sleepAt = nil; sleepAtSongEnd = true }
+    var sleepLabel: String? {
+        if sleepAtSongEnd { return "End of song" }
+        guard let s = sleepAt else { return nil }
+        let m = Int(ceil(s.timeIntervalSinceNow / 60)); return m > 0 ? "\(m) min" : nil
+    }
+
     func removeFromQueue(at i: Int) { guard queue.indices.contains(i), i != index else { return }; queue.remove(at: i); if i < index { index -= 1 } }
 
     func next() {
@@ -110,6 +146,7 @@ final class Player: ObservableObject {
     func seek(_ s: Double) { player.seek(to: CMTime(seconds: s, preferredTimescale: 600)); time = s; updateNowPlaying() }
 
     private func trackEnded() {
+        if sleepAtSongEnd { sleepAtSongEnd = false; pause(); return }
         if repeatOne { seek(0); player.play(); return }
         if index + 1 < queue.count || shuffle { next() } else { isPlaying = false; updateNowPlaying() }
     }

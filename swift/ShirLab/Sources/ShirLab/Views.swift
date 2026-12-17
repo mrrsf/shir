@@ -158,7 +158,7 @@ struct SearchView: View {
                     HStack(spacing: 10) {
                         Image(systemName: "magnifyingglass").font(.title3.weight(.semibold))
                         TextField("", text: $q, prompt: Text("What do you want to listen to?").foregroundStyle(Color.black.opacity(0.6)))
-                            .submitLabel(.search).onSubmit { typing?.cancel(); run() }
+                            .submitLabel(.search).onSubmit { typing?.cancel(); RecentSearches.shared.add(q); run() }
                             .autocorrectionDisabled()
                         if !q.isEmpty { Button { q = "" } label: { Image(systemName: "xmark") } }
                     }
@@ -166,11 +166,11 @@ struct SearchView: View {
                     .padding(.horizontal, 14).frame(height: 48)
                     .background(.white, in: RoundedRectangle(cornerRadius: 8))
                     .padding(.horizontal, 16)
-                    if q.isEmpty { SpotifyBrowse() }
-                }
+                    if q.isEmpty { recentList; SpotifyBrowse() }
+                } else if q.isEmpty { recentList }
                 if searched.isEmpty || q != searched {
                     ForEach(k.suggestions(q), id: \.self) { s in
-                        Button { q = s; run() } label: {
+                        Button { q = s; RecentSearches.shared.add(s); run() } label: {
                             Label(s, systemImage: "magnifyingglass").font(.body).frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 6)
                         }.buttonStyle(.plain).padding(.horizontal)
                     }
@@ -211,13 +211,32 @@ struct SearchView: View {
         .scrollDismissesKeyboard(.immediately)
         .background(th.surface)
         .navigationTitle("Search")
-        .modifier(SystemSearch(on: th.style != .spotify, q: $q) { typing?.cancel(); run() })
+        .modifier(SystemSearch(on: th.style != .spotify, q: $q) { typing?.cancel(); RecentSearches.shared.add(q); run() })
         // Search while typing (short pause so every keystroke doesn't fire a search)
         .onChange(of: q) { _, v in
             typing?.cancel()
             let t = v.trimmingCharacters(in: .whitespaces)
             guard t.count >= 2, t != searched else { return }
             typing = Task { @MainActor in try? await Task.sleep(nanoseconds: 350_000_000); if !Task.isCancelled { run() } }
+        }
+    }
+    @ObservedObject var recent = RecentSearches.shared
+    @ViewBuilder var recentList: some View {
+        if !recent.items.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Recent searches").font(.system(size: 18, weight: .bold)).padding(.bottom, 4)
+                ForEach(recent.items, id: \.self) { r in
+                    HStack(spacing: 12) {
+                        Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary).frame(width: 24)
+                        Text(r).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        Button { recent.remove(r) } label: { Image(systemName: "xmark").foregroundStyle(.secondary).padding(8) }.buttonStyle(.plain)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { q = r; recent.add(r); typing?.cancel(); run() }
+                    .padding(.vertical, 4)
+                }
+                Button("Clear recent searches") { recent.clear() }.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 6)
+            }.padding(.horizontal, 16)
         }
     }
     func section<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
