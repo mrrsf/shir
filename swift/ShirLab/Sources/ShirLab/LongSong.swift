@@ -40,7 +40,7 @@ final class LongSong: NSObject, AVAssetResourceLoaderDelegate {
                     rows += String(format: "#EXTINF:%.5f,\n", sec) + "#EXT-X-BYTERANGE:\(ref)@\(at)\n\(url.absoluteString)\n"
                     at += ref; q += 12
                 }
-                guard at == length else { return nil }        // the index must cover the whole file
+                guard at <= length, length - at < 65_536 else { return nil }   // the index covers the file (a small index box may follow)
                 return "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:\(Int(longest.rounded(.up)))\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-PLAYLIST-TYPE:VOD\n"
                     + "#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-MAP:URI=\"\(url.absoluteString)\",BYTERANGE=\"\(initEnd)@0\"\n" + rows + "#EXT-X-ENDLIST\n"
             }
