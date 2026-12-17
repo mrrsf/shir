@@ -19,7 +19,8 @@ import SwiftUI
                   let p = try? PropertyListSerialization.propertyList(from: d, format: nil) as? [String: Any],
                   let items = p["items"] as? [[String: Any]], let meta = items.first?["metadata"] as? [String: Any],
                   let v = meta["bundle-version"] as? String else { return }
-            newVersion = Self.newer(v, than: mine) ? v : nil
+            // The page always holds the latest build, so any different number means an update (works even after renumbering).
+            newVersion = v != mine ? v : nil
         }
     }
     func install() {

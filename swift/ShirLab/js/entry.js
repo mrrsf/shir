@@ -79,13 +79,14 @@ const thumbOf = (x) => { const t = x?.thumbnail?.contents || x?.thumbnails || x?
 // (e.g. small labels like Baer Hatorah); then take the artist from that line so the kosher filter can see it.
 const artistsOf = (x) => {
   const pick = [x?.artists, x?.authors, x?.author ? [x.author] : null].find(a => Array.isArray(a) && a.length) || [];
-  let out = pick.map(a => ({ name: a.name || String(a), id: a.channel_id || a.id || '' })).filter(a => a.name);
+  // "N/A" is YouTube's placeholder (album tracks): treat it as no artist so the album's artist is used instead.
+  let out = pick.map(a => ({ name: a.name || String(a), id: a.channel_id || a.id || '' })).filter(a => a.name && !/^(n\/a|unknown)$/i.test(a.name.trim()));
   if (!out.length && Array.isArray(x?.flex_columns) && x.flex_columns.length > 1) {
     const line = x.flex_columns[1]?.title?.toString?.() || '';
     const first = line.split(' • ')[0].trim();
     const kinds = /^(song|video|single|album|ep|artist|playlist|episode|podcast)$/i;
     const name = kinds.test(first) ? (line.split(' • ')[1] || '').trim() : first;
-    if (name && !/^\d+:\d+$/.test(name)) out = name.split(/\s*(?:,|&)\s*/).filter(Boolean).map(n => ({ name: n, id: '' }));
+    if (name && !/^\d+:\d+$/.test(name)) out = name.split(/\s*(?:,|&)\s*/).filter(n => n && !/^(n\/a|unknown)$/i.test(n)).map(n => ({ name: n, id: '' }));
   }
   return out;
 };
