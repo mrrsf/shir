@@ -26,7 +26,6 @@ struct Root: View {
                 .tabViewStyle(.verticalPage)
             }
         }
-        .tint(green)
         .onAppear {
             if phone.state.song == nil && watch.current == nil { page = 1 }
             #if DEBUG
@@ -71,7 +70,7 @@ struct PlayerPage: View {
                     VStack(spacing: 10) {
                         Image(systemName: "music.note").font(.system(size: 30)).foregroundStyle(green)
                         Text("Nothing playing").font(.headline)
-                        Button("Your Library", action: openLibrary)
+                        Button("Your Library", action: openLibrary).tint(green)
                     }
                 }
             }
@@ -124,11 +123,11 @@ struct PlayerPage: View {
             ToolbarItemGroup(placement: .bottomBar) {
                 if watch.here { Image(systemName: "applewatch").font(.system(size: 15)).foregroundStyle(green).accessibilityLabel("Playing on this Watch") }
                 else {
-                    Button { WKInterfaceDevice.current().play(.click); phone.send("like") } label: { Image(systemName: phone.state.liked ? "checkmark.circle.fill" : "plus.circle").foregroundStyle(phone.state.liked ? green : .white) }
+                    Button { WKInterfaceDevice.current().play(.click); phone.send("like") } label: { Image(systemName: phone.state.liked ? "checkmark" : "plus").font(.system(size: 17, weight: .bold)).foregroundStyle(phone.state.liked ? green : .white) }
                         .accessibilityLabel(phone.state.liked ? "Liked" : "Like")
                 }
                 Spacer()
-                Button { more = true } label: { Image(systemName: "ellipsis") }.accessibilityLabel("More")
+                Button { more = true } label: { Image(systemName: "ellipsis").font(.system(size: 17, weight: .bold)).foregroundStyle(.white) }.accessibilityLabel("More")
             }
         }
     }
