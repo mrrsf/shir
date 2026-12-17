@@ -150,23 +150,48 @@ struct SearchView: View {
     @LabState private var searching = false
     @LabState private var searched = ""
     @LabState private var typing: Task<Void, Never>?
+    @FocusState private var focused: Bool
+    @LabState private var searchMode = false
+    var active: Bool { searchMode || focused || !q.isEmpty }
+    func cancelSearch() {
+        typing?.cancel()
+        withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) { q = ""; searched = ""; results = SearchResults(); extra = []; focused = false; searchMode = false }
+    }
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 18) {
                 if th.style == .spotify {
-                    HStack(spacing: 12) { SpProfileDot(); Text("Search").font(.system(size: 28, weight: .bold)) }.padding(.horizontal, 16).padding(.top, 14)
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass").font(.title3.weight(.semibold))
-                        TextField("", text: $q, prompt: Text("What do you want to listen to?").foregroundStyle(Color.black.opacity(0.6)))
-                            .submitLabel(.search).onSubmit { typing?.cancel(); RecentSearches.shared.add(q); run() }
-                            .autocorrectionDisabled()
-                        if !q.isEmpty { Button { q = "" } label: { Image(systemName: "xmark") } }
+                    if !active {
+                        HStack(spacing: 12) { SpProfileDot(); Text("Search").font(.system(size: 28, weight: .bold)) }.padding(.horizontal, 16).padding(.top, 14)
+                            .transition(.opacity)
                     }
-                    .font(.system(size: 16)).foregroundStyle(.black)
-                    .padding(.horizontal, 14).frame(height: 48)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 8))
-                    .padding(.horizontal, 16)
-                    if q.isEmpty { recentList; SpotifyBrowse() }
+                    // Tapping the box switches the page to search mode, like Spotify: a dark field with Cancel,
+                    // and your recent searches with pictures instead of the browse tiles.
+                    HStack(spacing: 10) {
+                        HStack(spacing: 10) {
+                            Image(systemName: "magnifyingglass").font(.title3.weight(.semibold))
+                            TextField("", text: $q, prompt: Text("What do you want to listen to?").foregroundStyle(active ? Color.white.opacity(0.55) : Color.black.opacity(0.6)))
+                                .focused($focused)
+                                .submitLabel(.search).onSubmit { typing?.cancel(); RecentSearches.shared.add(q); run() }
+                                .autocorrectionDisabled()
+                            if !q.isEmpty { Button { q = ""; searched = ""; results = SearchResults(); extra = [] } label: { Image(systemName: "xmark") } }
+                        }
+                        .font(.system(size: 16)).foregroundStyle(active ? .white : .black)
+                        .padding(.horizontal, 14).frame(height: 48)
+                        .background(active ? Color(white: 0.17) : .white, in: RoundedRectangle(cornerRadius: active ? 24 : 8, style: .continuous))
+                        .contentShape(Rectangle())
+                        .onTapGesture { focused = true }
+                        if active {
+                            Button("Cancel") { cancelSearch() }
+                                .font(.system(size: 16, weight: .medium)).foregroundStyle(.white)
+                                .padding(.horizontal, 16).frame(height: 44)
+                                .modifier(Glass(shape: Capsule()))
+                                .buttonStyle(.plain)
+                                .transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
+                    }
+                    .padding(.horizontal, 16).padding(.top, active ? 12 : 0)
+                    if q.isEmpty { if active { recentList } else { SpotifyBrowse() } }
                 } else if q.isEmpty { recentList }
                 if searched.isEmpty || q != searched {
                     ForEach(k.suggestions(q), id: \.self) { s in
@@ -188,18 +213,19 @@ struct SearchView: View {
                         }
                         .padding(14).background(th.container, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
                     }.buttonStyle(.plain).padding(.horizontal)
+                    .simultaneousGesture(TapGesture().onEnded { recent.add(.artist(top.id, top.name, top.thumb)) })
                 }
                 ForEach(Array(extra.enumerated()), id: \.offset) { _, sec in
-                    section(sec.0) { ForEach(Array(sec.1.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: sec.1, i: i).id(t.id) } }
+                    section(sec.0) { ForEach(Array(sec.1.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: sec.1, i: i).id(t.id).simultaneousGesture(TapGesture().onEnded { recent.add(.song(t)) }) } }
                 }
                 if !results.albums.isEmpty {
-                    Shelf(title: "Albums") { ForEach(results.albums) { AlbumCard(a: $0) } }
+                    Shelf(title: "Albums") { ForEach(results.albums) { a in AlbumCard(a: a).simultaneousGesture(TapGesture().onEnded { recent.add(.album(a)) }) } }
                 }
                 if !results.songs.isEmpty {
-                    section("Songs") { ForEach(Array(results.songs.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: results.songs, i: i).id(t.id) } }
+                    section("Songs") { ForEach(Array(results.songs.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: results.songs, i: i).id(t.id).simultaneousGesture(TapGesture().onEnded { recent.add(.song(t)) }) } }
                 }
                 if !results.artists.isEmpty {
-                    Shelf(title: "Artists") { ForEach(results.artists) { ArtistCard(a: $0) } }
+                    Shelf(title: "Artists") { ForEach(results.artists) { a in ArtistCard(a: a).simultaneousGesture(TapGesture().onEnded { recent.add(.artist(a.id, a.name, a.thumb)) }) } }
                 }
                 if searching { HStack { Spacer(); ProgressView(); Spacer() }.padding(.top, 30) }
                 if !searching && !searched.isEmpty && results.songs.isEmpty && results.albums.isEmpty && results.artists.isEmpty && extra.isEmpty {
@@ -211,6 +237,8 @@ struct SearchView: View {
         .scrollDismissesKeyboard(.immediately)
         .background(th.surface)
         .navigationTitle("Search")
+        .animation(.spring(response: 0.35, dampingFraction: 0.9), value: active)
+        .onChange(of: focused) { _, f in if f { searchMode = true } }
         .modifier(SystemSearch(on: th.style != .spotify, q: $q) { typing?.cancel(); RecentSearches.shared.add(q); run() })
         // Search while typing (short pause so every keystroke doesn't fire a search)
         .onChange(of: q) { _, v in
@@ -221,22 +249,48 @@ struct SearchView: View {
         }
     }
     @ObservedObject var recent = RecentSearches.shared
+    @ObservedObject var lib = Library.shared
     @ViewBuilder var recentList: some View {
         if !recent.items.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Recent searches").font(.system(size: 18, weight: .bold)).padding(.bottom, 4)
-                ForEach(recent.items, id: \.self) { r in
-                    HStack(spacing: 12) {
-                        Image(systemName: "clock.arrow.circlepath").foregroundStyle(.secondary).frame(width: 24)
-                        Text(r).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
-                        Button { recent.remove(r) } label: { Image(systemName: "xmark").foregroundStyle(.secondary).padding(8) }.buttonStyle(.plain)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Recent searches").font(.system(size: 22, weight: .bold)).padding(.bottom, 10)
+                ForEach(recent.items) { r in
+                    HStack(spacing: 14) {
+                        Group {
+                            if r.kind == .query { Image(systemName: "magnifyingglass").font(.system(size: 20)).foregroundStyle(.secondary).frame(width: 56, height: 56) }
+                            else { Artwork(url: r.thumb, size: 56, round: r.kind == .artist) }
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(r.title).font(.system(size: 16)).lineLimit(1)
+                            if !r.subtitle.isEmpty { Text(r.subtitle).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1) }
+                        }
+                        Spacer(minLength: 8)
+                        if r.kind == .song, let t = r.track {
+                            Button { lib.toggleLike(t) } label: {
+                                Image(systemName: lib.isLiked(t) ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 22))
+                                    .foregroundStyle(lib.isLiked(t) ? spGreen : .secondary).frame(width: 40, height: 40)
+                            }.buttonStyle(.plain)
+                        }
+                        Button { withAnimation { recent.remove(r) } } label: { Image(systemName: "xmark").font(.system(size: 17)).foregroundStyle(.secondary).frame(width: 40, height: 40) }.buttonStyle(.plain)
                     }
+                    .padding(.vertical, 6)
                     .contentShape(Rectangle())
-                    .onTapGesture { q = r; recent.add(r); typing?.cancel(); run() }
-                    .padding(.vertical, 4)
+                    .onTapGesture { openRecent(r) }
                 }
-                Button("Clear recent searches") { recent.clear() }.font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.top, 6)
+                Button("Clear recent searches") { withAnimation { recent.clear() } }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 18).frame(height: 38).overlay(Capsule().stroke(.secondary, lineWidth: 1))
+                    .buttonStyle(.plain).frame(maxWidth: .infinity).padding(.top, 14)
             }.padding(.horizontal, 16)
+        }
+    }
+    func openRecent(_ r: RecentItem) {
+        recent.add(r)
+        switch r.kind {
+        case .song: if let t = r.track { Player.shared.play(t) }
+        case .artist: focused = false; Nav.shared.open(.artist(r.id, r.title))
+        case .album: focused = false; Nav.shared.open(.album(r.id))
+        case .query: q = r.title; typing?.cancel(); run()
         }
     }
     func section<C: View>(_ title: String, @ViewBuilder _ c: () -> C) -> some View {
