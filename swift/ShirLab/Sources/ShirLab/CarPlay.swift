@@ -140,6 +140,15 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         if k.home == nil { k.loadHome() } else if k.pendingHome != nil { k.applyPending() }
         setUpNowPlaying()
         showRoot()
+        // With the phone locked, iOS stops the hidden page that fetches from YouTube if it's in the phone's (sleeping)
+        // window, and pages in the car stay empty. Out of any window it keeps running while the car is connected.
+        let phoneAway = !UIApplication.shared.connectedScenes.contains { $0 is UIWindowScene && $0.activationState == .foregroundActive }
+        Backend.shared.carMode(phoneAway)
+        let nc = NotificationCenter.default
+        nc.publisher(for: UIScene.didEnterBackgroundNotification).filter { $0.object is UIWindowScene }.receive(on: DispatchQueue.main)
+            .sink { _ in Backend.shared.carMode(true) }.store(in: &subs)
+        nc.publisher(for: UIScene.willEnterForegroundNotification).filter { $0.object is UIWindowScene }.receive(on: DispatchQueue.main)
+            .sink { _ in Backend.shared.carMode(false) }.store(in: &subs)
 
         // Anything that changes what's on screen. `receive(on:)` because @Published reports just before the change.
         let changes: [AnyPublisher<Void, Never>] = [
@@ -163,6 +172,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         running = false
         Backend.shared.addLog("carplay: disconnected")
         subs = []
+        Backend.shared.carMode(false)
         refreshTask?.cancel(); pictures.values.forEach { $0.cancel() }; pages.forEach { $0.cancel() }
         CPNowPlayingTemplate.shared.remove(self)
     }
@@ -551,6 +561,8 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
     /// Opens the page straight away with a spinner and fills it in when the answer comes.
     private func push(_ title: String, empty: String, _ load: @escaping () async throws -> Filled) {
         let t = CPListTemplate(title: title, sections: [])
+        t.emptyViewTitleVariants = ["Loading…"]          // set before it's on screen, or CarPlay may show nothing at all
+        if #available(iOS 18.4, *) { t.showsSpinnerWhileEmpty = true }
         guard navigate(to: t) else { return }
         fetch(t, empty, load)
     }
@@ -559,15 +571,18 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         if #available(iOS 18.4, *) { t.showsSpinnerWhileEmpty = true }
         work { [weak self, weak t] in
             do {
-                let f = try await load()
+                let f = try await withTimeout(20) { try await load() }      // never a blank page for ever
                 guard let self, let t, self.running, !Task.isCancelled else { return }
                 if #available(iOS 18.4, *) { t.showsSpinnerWhileEmpty = false }
                 t.emptyViewTitleVariants = [empty]
-                t.updateSections(f.isEmpty ? [] : f.sections)
+                if f.isEmpty {
+                    let none = CPListItem(text: empty, detailText: nil); none.isEnabled = false
+                    t.updateSections([CPListSection(items: [none])])
+                } else { t.updateSections(f.sections) }
                 await self.loadArt(f.art)
             } catch {
                 guard let self, let t, self.running, !Task.isCancelled else { return }
-                Backend.shared.addLog("carplay: page failed: \(error.localizedDescription)")
+                Backend.shared.addLog("carplay: page failed: \(error is EngineTimeout ? "no answer in 20 s" : error.localizedDescription)")
                 if #available(iOS 18.4, *) { t.showsSpinnerWhileEmpty = false }
                 let again = self.tileRow("Try again", "Couldn't load this. Check your signal.", "arrow.clockwise", [UIColor(white: 0.2, alpha: 1)], arrow: false) { [weak self, weak t] in
                     guard let self, let t else { return }

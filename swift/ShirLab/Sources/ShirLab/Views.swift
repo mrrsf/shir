@@ -699,7 +699,7 @@ struct NavBar: View {
 }
 
 struct HiddenWeb: UIViewRepresentable {
-    func makeUIView(context: Context) -> UIView { Backend.shared.webView }
+    func makeUIView(context: Context) -> UIView { Backend.shared.holder }
     func updateUIView(_ v: UIView, context: Context) {}
 }
 

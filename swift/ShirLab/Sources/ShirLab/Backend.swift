@@ -87,6 +87,13 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     @Published var ready = false
     @Published var log: [String] = []
     let webView: WKWebView
+    /// Holds the page in the app's window (see HiddenWeb). The car takes it out of the window, see carMode.
+    let holder = UIView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
+    func carMode(_ on: Bool) {
+        if on, webView.superview != nil { webView.removeFromSuperview(); addLog("carplay: engine out of the phone's window") }
+        if !on, webView.superview == nil { holder.addSubview(webView); addLog("carplay: engine back in the phone's window") }
+        if on { checkAlive() }
+    }
     /// Network session for everything the YouTube engine fetches. Replaced with a fresh one whenever the app comes
     /// back from the background: iOS drops the open connections while Shir is away, and requests on the old ones
     /// would hang until they time out (pages stuck loading while songs still played).
@@ -114,6 +121,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         cfg.preferences.inactiveSchedulingPolicy = .none   // started from the car, this page is never in a window: keep it running
         webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 2, height: 2), configuration: cfg)
         super.init()
+        holder.addSubview(webView)
         cfg.userContentController.add(self, name: "shir")
         cfg.userContentController.addScriptMessageHandler(self, contentWorld: .page, name: "net")
         webView.navigationDelegate = self
