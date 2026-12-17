@@ -195,14 +195,26 @@ async function lrclibGet(title, artist, dur) {
   if (!r.ok) return null; const j = await r.json();
   return j && (j.syncedLyrics || j.plainLyrics) ? { source: 'LRCLib', synced: j.syncedLyrics || null, plain: j.plainLyrics || null } : null;
 }
+// Text match helpers for lyrics: a search result is only used when it is clearly the same song.
+const lnorm = (x) => (x || '').toLowerCase().normalize('NFKD').replace(/[\u0591-\u05C7]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function sameSong(gotTitle, gotArtist, gotDur, title, artist, dur) {
+  const t1 = lnorm(cleanT(gotTitle)), t2 = lnorm(cleanT(title));
+  if (!t1 || !t2 || !(t1 === t2 || t1.includes(t2) || t2.includes(t1))) return false;
+  const names = (artist || '').split(/\s*(?:,|&| x | and )\s*/i).map(lnorm).filter(Boolean);
+  const ga = lnorm(gotArtist);
+  if (names.length && !names.some(n => ga.includes(n) || n.includes(ga))) return false;
+  if (dur && gotDur && Math.abs(gotDur - dur) > 6) return false;
+  return true;
+}
 async function lrclibSearch(title, artist, dur) {
   const u = new URL('https://lrclib.net/api/search'); u.searchParams.set('q', cleanT(title) + ' ' + artist);
   const r = await netFetch(u.toString(), { headers: { 'User-Agent': 'Shir (personal kosher music app)' } });
   if (!r.ok) return null; const list = await r.json(); if (!Array.isArray(list) || !list.length) return null;
-  const an = artist.toLowerCase();
-  const score = (x) => (x.syncedLyrics ? 2 : 0) + ((x.artistName || '').toLowerCase().includes(an.split(',')[0]) ? 3 : 0) + (dur && x.duration ? Math.max(0, 2 - Math.abs(x.duration - dur) / 5) : 0);
-  const best = list.sort((a, b) => score(b) - score(a))[0];
-  return best && (best.syncedLyrics || best.plainLyrics) ? { source: 'LRCLib search', synced: best.syncedLyrics || null, plain: best.plainLyrics || null } : null;
+  // Only results whose title AND artist match (and length, when known); never "the closest thing".
+  const ok = list.filter(x => sameSong(x.trackName, x.artistName, x.duration, title, artist, dur) && (x.syncedLyrics || x.plainLyrics));
+  ok.sort((a, b) => (b.syncedLyrics ? 1 : 0) - (a.syncedLyrics ? 1 : 0) || (dur ? Math.abs(a.duration - dur) - Math.abs(b.duration - dur) : 0));
+  const best = ok[0];
+  return best ? { source: 'LRCLib search', synced: best.syncedLyrics || null, plain: best.plainLyrics || null } : null;
 }
 async function ytLyrics(videoId) {
   try { const l = await yt.music.getLyrics(videoId); const t = l?.description?.toString?.(); return t ? { source: 'YouTube Music', synced: null, plain: t } : null; } catch { return null; }
@@ -283,8 +295,12 @@ const providers = {
 async function lyrics(videoId, title, artist, dur) {
   const names = Object.keys(providers);
   const res = (await Promise.all(names.map(n => Promise.race([providers[n](videoId, title, artist, dur).catch(() => null), new Promise(r => setTimeout(() => r(null), 9000))])))).filter(Boolean);
-  res.sort((a, b) => (b.synced ? 1 : 0) - (a.synced ? 1 : 0));
-  return res;
+  // Safety net for a kosher app: lyrics with crude words are never shown (a wrong match from any source).
+  const crude = /\b(fuck\w*|shit\w*|bitch\w*|nigg\w*|pussy|dick|cock|thots?|hoes?|twerk\w*|weed|cocaine|xanax|glocks?)\b/i;
+  const clean = res.filter(x => !crude.test((x.synced || '') + ' ' + (x.plain || '')));
+  if (clean.length < res.length) log('lyrics: dropped ' + (res.length - clean.length) + ' result(s) with crude words');
+  clean.sort((a, b) => (b.synced ? 1 : 0) - (a.synced ? 1 : 0));
+  return clean;
 }
 
 async function playerRequest(videoId, reloadCtx) {
