@@ -337,6 +337,7 @@ struct SettingsView: View {
                     ForEach(Theme.Style.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
             }
+            Section(header: Text("App icon")) { AppIconPicker() }
             Section(footer: Text("Off by default. When on, songs by female vocalists are shown too.")) {
                 Toggle("Female Music", isOn: $k.femaleMusic)
             }
@@ -412,7 +413,8 @@ struct PlayerView: View {
                     queueList
                 } else if let t = p.current {
                     Spacer(minLength: 0)
-                    Artwork(url: t.art, size: art).shadow(color: .black.opacity(0.5), radius: 24, y: 10)
+                    if p.videoOn { VideoCover(t: t, width: g.size.width - 48, maxHeight: art) }
+                    else { Artwork(url: t.art, size: art).shadow(color: .black.opacity(0.5), radius: 24, y: 10) }
                     HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(t.title).font(.title2.bold()).lineLimit(1)
@@ -579,6 +581,7 @@ struct RootView: View {
         .onAppear { updateShape(); Updater.shared.check(); th.update(for: player.current) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in updateShape(); Updater.shared.check() }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirClosePlayer"))) { _ in if !shape.wide { showPlayer = false } }
+        .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenPlayer"))) { _ in showPlayer = true }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenSettings"))) { _ in withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) { tab = .settings } }
         // Split screen: the window can move sides without changing size, so check where it sits once a second
         // (only changes state when something actually changed, so it costs nothing otherwise).

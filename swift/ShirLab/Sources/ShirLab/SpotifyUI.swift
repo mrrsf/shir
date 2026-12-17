@@ -375,12 +375,12 @@ struct SpotifyPlayer: View {
                     queue
                 } else if side, let t = p.current {
                     HStack(spacing: 30) {
-                        cover(t, min(g.size.height - 44, w * 0.42))
+                        cover(t, min(g.size.height - 44, w * 0.42), video: CGSize(width: w * 0.46, height: g.size.height - 110))
                         VStack(spacing: 0) { header(rail: rail); Spacer(minLength: 0); controls(t); Spacer(minLength: 0) }
                     }
                 } else if let t = p.current {
                     Spacer(minLength: 0)
-                    cover(t, art)
+                    cover(t, art, video: CGSize(width: min(w, 640) - (w < 430 ? 32 : 48), height: max(art, 160)))
                     Spacer(minLength: 0)
                     controls(t)
                     Spacer(minLength: 0)
@@ -425,8 +425,9 @@ struct SpotifyPlayer: View {
         .background(LinearGradient(colors: [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .preferredColorScheme(.dark)
     }
-    func cover(_ t: Track, _ size: CGFloat) -> some View {
-        Artwork(url: t.art, size: size).clipShape(RoundedRectangle(cornerRadius: 8)).compositingGroup().shadow(color: .black.opacity(0.4), radius: 20, y: 8)
+    @ViewBuilder func cover(_ t: Track, _ size: CGFloat, video: CGSize) -> some View {
+        if p.videoOn { VideoCover(t: t, width: video.width, maxHeight: video.height) }
+        else { Artwork(url: t.art, size: size).clipShape(RoundedRectangle(cornerRadius: 8)).compositingGroup().shadow(color: .black.opacity(0.4), radius: 20, y: 8) }
     }
     @ViewBuilder func header(rail: Bool) -> some View {
                 HStack {
@@ -1309,7 +1310,7 @@ struct SpotifyThemePage: View {
 }
 
 
-/// Opens the single/album page a song belongs to, at once; the page finds the album itself. Music videos open in the video player.
+/// Opens the single/album page a song belongs to, at once; the page finds the album itself. Music videos play in the player card.
 @MainActor func openAlbum(_ t: Track, orElse: @escaping () -> Void) {
-    if t.videoType == "video" { VideoScreen.shared.open(t) } else { Nav.shared.open(.songAlbum(t)) }
+    if t.videoType == "video" { Player.shared.watch(t) } else { Nav.shared.open(.songAlbum(t)) }
 }

@@ -16,6 +16,9 @@ targets:
         buildPhase: resources
       - path: Sources/ShirLab/Resources/logo.png
         buildPhase: resources
+      - path: Sources/ShirLab/Resources/icons
+        type: folder
+        buildPhase: resources
       - path: ../../iosApp/Assets.xcassets
     dependencies:
       - package: ShirKosher
@@ -50,4 +53,5 @@ targets:
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "Icon-Dark Icon-Midnight Icon-Black Icon-Light Icon-Gold Icon-Emerald Icon-Ocean"
         GENERATE_INFOPLIST_FILE: NO

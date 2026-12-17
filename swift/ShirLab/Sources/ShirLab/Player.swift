@@ -27,7 +27,23 @@ final class Player: ObservableObject {
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
 
-    private var player = AVPlayer()   // replaced when iOS breaks it, see installPlayer()
+    // Music videos play in this same player, so every control works the same; the player card shows the picture.
+    @Published private(set) var videoOn = false
+    @Published private(set) var videoAspect: CGFloat = 16 / 9
+    private var watching: String?             // the video you chose to watch; videos never start by themselves
+    /// Watch a music video (tapped on an artist page, in search or on Home).
+    func watch(_ t: Track) {
+        guard Kosher.shared.ok(t) else { return }
+        if current?.id == t.id, videoOn { if !isPlaying { resume() } }
+        else { watching = t.id; queue = [t]; index = 0; radioFor = nil; videoAspect = 16 / 9; start() }
+        NotificationCenter.default.post(name: .init("shirOpenPlayer"), object: nil)
+    }
+    /// From the video to the song itself, at the same spot.
+    func switchToSong() {
+        guard videoOn, let t = current else { return }
+        watching = nil; resumeAt = (t.id, time); start()
+    }
+    @Published private(set) var player = AVPlayer()   // replaced when iOS breaks it, see installPlayer()
     private var timeObs: Any?
     private var endObs: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
@@ -59,13 +75,13 @@ final class Player: ObservableObject {
             MainActor.assumeIsolated { if let self, let now = self.player.currentItem, ended == ObjectIdentifier(now) { self.trackEnded() } }
         }
         let c = MPRemoteCommandCenter.shared()
-        c.playCommand.addTarget { [weak self] _ in if VideoScreen.shared.isOpen { VideoScreen.shared.play() } else { self?.resume() }; return .success }
-        c.pauseCommand.addTarget { [weak self] _ in if VideoScreen.shared.isOpen { VideoScreen.shared.pause() } else { self?.pause() }; return .success }
-        c.togglePlayPauseCommand.addTarget { [weak self] _ in if VideoScreen.shared.isOpen { VideoScreen.shared.toggle() } else { self?.toggle() }; return .success }
-        c.nextTrackCommand.addTarget { [weak self] _ in VideoScreen.shared.close(); self?.next(); return .success }
-        c.previousTrackCommand.addTarget { [weak self] _ in VideoScreen.shared.close(); self?.previous(); return .success }
+        c.playCommand.addTarget { [weak self] _ in self?.resume(); return .success }
+        c.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in self?.toggle(); return .success }
+        c.nextTrackCommand.addTarget { [weak self] _ in self?.next(); return .success }
+        c.previousTrackCommand.addTarget { [weak self] _ in self?.previous(); return .success }
         c.changePlaybackPositionCommand.addTarget { [weak self] e in
-            if let e = e as? MPChangePlaybackPositionCommandEvent { if VideoScreen.shared.isOpen { VideoScreen.shared.seek(e.positionTime) } else { self?.seek(e.positionTime) } }
+            if let e = e as? MPChangePlaybackPositionCommandEvent { self?.seek(e.positionTime) }
             return .success
         }
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -157,7 +173,7 @@ final class Player: ObservableObject {
                 }
                 total += 1; quiet += 1
                 if let job, job.written != bytes { bytes = job.written; quiet = 0 }
-                guard quiet >= 80 || total >= 300 else { continue }
+                guard quiet >= (self.videoOn ? 200 : 80) || total >= 300 else { continue }      // a video needs longer to get going
                 self.logPlayerState(t, item, job)
                 if quiet >= 80, let job, !job.done { job.fail("download stuck") }   // the retry starts a new one
                 self.recover(t, at: from)
@@ -302,6 +318,7 @@ final class Player: ObservableObject {
         interrupted = false; resumeAt = nil; radioFor = nil; sleepAt = nil; sleepAtSongEnd = false
         player.pause(); player.replaceCurrentItem(with: nil)
         queue = []; index = 0; isPlaying = false; loading = false; error = nil; time = 0; duration = 0
+        videoOn = false; watching = nil
         UserDefaults.standard.removeObject(forKey: "lastSession")
         updateNowPlaying(); ShirActivity.shared.onPlayback()
     }
@@ -332,12 +349,13 @@ final class Player: ObservableObject {
     /// `auto`: started by itself after another song.
     private func start(again: Bool = false, auto: Bool = false) {
         guard let t = current else { return }
-        if VideoScreen.shared.isOpen { VideoScreen.shared.close() }
         loadTask?.cancel(); soundWatch?.cancel(); interrupted = false
         if !again { retriedId = nil }
         player.pause(); player.replaceCurrentItem(with: nil)
         time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; isPlaying = false; loading = true; loadingSince = Date()
-        if t.videoType == "video" { startSong(for: t, auto: auto); return }
+        player.automaticallyWaitsToMinimizeStalling = false
+        videoOn = t.videoType == "video" && !auto && watching == t.id && Prefs.shared.musicVideos
+        if t.videoType == "video" { if videoOn { startVideo(t, again: again) } else { startSong(for: t, auto: auto) }; return }
         if !again { Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t) }
         updateNowPlaying()
         let t0 = Date()
@@ -369,6 +387,46 @@ final class Player: ObservableObject {
         }
     }
 
+    private struct VideoLink: Codable { var url: String; var duration: Double }
+    private func startVideo(_ t: Track, again: Bool) {
+        if !again { Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t) }
+        updateNowPlaying()
+        let t0 = Date()
+        loadTask = Task { [weak self] in
+            let link = try? await Backend.shared.call("videoLink", [t.id], as: VideoLink?.self)
+            guard let self, !Task.isCancelled, self.current?.id == t.id else { return }
+            guard let link, let url = URL(string: link.url) else { self.noPicture(t, "no link"); return }
+            if link.duration > 20 { self.durations[t.id] = link.duration; self.duration = link.duration }
+            let item = AVPlayerItem(url: url)
+            self.streamJob = nil
+            self.player.automaticallyWaitsToMinimizeStalling = true
+            self.player.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible     // the sound carries on with the screen off
+            self.player.replaceCurrentItem(with: item)
+            if let r = self.resumeAt, r.id == t.id, r.t > 1 { self.player.seek(to: CMTime(seconds: r.t, preferredTimescale: 600), completionHandler: { _ in }); self.time = r.t }
+            self.resumeAt = nil
+            self.activateAudio()
+            self.player.play(); self.isPlaying = true
+            self.updateNowPlaying()
+            self.watchSound(t, item, from: self.time, since: t0)
+            self.fillRadioIfNeeded()       // songs like it come next
+            // The spinner stays until there's a picture; the card takes the video's own shape.
+            for _ in 0..<300 {
+                if item.status == .failed { self.noPicture(t, item.error?.localizedDescription ?? "failed"); return }
+                if item.status == .readyToPlay, item.presentationSize.height > 0 {
+                    self.videoAspect = min(2.4, max(0.6, item.presentationSize.width / item.presentationSize.height)); break
+                }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard !Task.isCancelled, self.current?.id == t.id, self.player.currentItem === item else { return }
+            }
+            self.loading = false
+            self.prefetchAhead()
+        }
+    }
+    /// The video can't be shown: play the song instead.
+    private func noPicture(_ t: Track, _ why: String) {
+        Backend.shared.addLog("video \(t.id): \(why) – playing the song instead")
+        watching = nil; resumeAt = (t.id, time); start()
+    }
     /// The song list never plays a music video: its studio song takes its place (own cover, title and length). A video
     /// with no studio song is skipped if it came up by itself; if you picked it, its sound plays.
     private func startSong(for v: Track, auto: Bool) {
@@ -391,7 +449,7 @@ final class Player: ObservableObject {
     }
     private var songs: [String: Track?] = [:]
     /// The studio song of a music video; nil if there's none or the filter doesn't allow it.
-    private func song(for v: Track) async -> Track? {
+    func song(for v: Track) async -> Track? {
         if let known = songs[v.id] { return known }
         let found: Track?
         do { found = try await Backend.shared.call("songVersion", [v.id, v.title, v.artists.first?.name ?? "", v.artists.first?.id ?? ""], as: Track?.self) } catch { return nil }
@@ -501,7 +559,8 @@ final class Player: ObservableObject {
         guard radio, !repeatAll, let t = current, index >= queue.count - 2, radioFor != t.id else { return }   // repeat all loops the queue instead
         radioFor = t.id
         Task {
-            guard let more = try? await Backend.shared.upNext(t.id), !queue.isEmpty else { return }
+            let seed = t.videoType == "video" ? await song(for: t)?.id ?? t.id : t.id
+            guard let more = try? await Backend.shared.upNext(seed), !queue.isEmpty else { return }
             let have = Set(queue.map(\.id))
             let add = more.filter { $0.videoType != "video" && !have.contains($0.id) && Kosher.shared.ok($0) }.prefix(20)
             queue.append(contentsOf: add)
@@ -510,9 +569,7 @@ final class Player: ObservableObject {
     }
 
     // MARK: Lock screen
-    func refreshNowPlaying() { updateNowPlaying() }
     private func updateNowPlaying() {
-        if VideoScreen.shared.isOpen { return }      // the lock screen shows the video
         guard let t = current else { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil; return }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: t.title,

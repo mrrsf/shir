@@ -72,7 +72,7 @@ struct ReleaseRow: View {
 struct VideoCard: View {
     let t: Track; let list: [Track]; let i: Int
     var body: some View {
-        Button { VideoScreen.shared.open(t) } label: {
+        Button { Player.shared.watch(t) } label: {
             VStack(alignment: .leading, spacing: 6) {
                 RemoteImage(url: artURL("https://i.ytimg.com/vi/\(t.id)/mqdefault.jpg")) { $0.resizable().scaledToFill() } placeholder: { Theme.shared.container }
                     .frame(width: 260, height: 146).clipShape(RoundedRectangle(cornerRadius: 12))

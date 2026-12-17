@@ -43,8 +43,10 @@ enum LRC {
         if let c = cache[t.id] { results = c; loading = false; return }
         results = []; loading = true
         Task {
-            let artist = t.artists.first?.name ?? ""
-            let r = (try? await Backend.shared.call("lyrics", [t.id, t.title, artist, t.duration], as: [LyricsResult].self)) ?? []
+            var s = t
+            if t.videoType == "video" { if let song = await Player.shared.song(for: t) { s = song } else { s.id = "" } }
+            let artist = s.artists.first?.name ?? ""
+            let r = (try? await Backend.shared.call("lyrics", [s.id, s.title, artist, s.duration], as: [LyricsResult].self)) ?? []
             cache[t.id] = r
             if forId == t.id { results = r; loading = false }
         }
