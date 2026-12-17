@@ -125,6 +125,17 @@ final class ShirKosherTests: XCTestCase {
         XCTAssertEqual(KosherSettingsKeys.homeFeedCache, "kosherHomeFeedCacheV3")
     }
 
+    func testBlockedSongs() throws {
+        var r = KosherRemoteRules.defaults
+        r.blockedSongs = ["kJnOQQ815LQ"]
+        let w = whitelist(r, female: false)
+        XCTAssertFalse(w.allowsSong(KosherSong(id: "kJnOQQ815LQ", title: "x", artists: ["Avraham Fried"])))
+        XCTAssertTrue(w.allowsSong(KosherSong(id: "other", title: "x", artists: ["Avraham Fried"])))
+        XCTAssertEqual(KosherRemoteRules.parseCache(KosherRemoteRules.toCache(r)), r)
+        let doc = #"{"fields":{"blockedSongs":{"arrayValue":{"values":[{"stringValue":" abc "}]}}}}"#
+        XCTAssertEqual(try KosherRemoteRules.parseFirestore(doc)?.blockedSongs, ["abc"])
+    }
+
     func testHomeFeedAssembly() throws {
         func song(_ id: String, _ a: String) -> KosherSong { KosherSong(id: id, title: id, artists: [a]) }
         let results: [(name: String, artist: KosherArtist?, songs: [KosherSong])] = (0 ..< 5).map { i in

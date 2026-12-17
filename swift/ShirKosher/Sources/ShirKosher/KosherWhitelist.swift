@@ -219,6 +219,12 @@ public final class KosherWhitelist: @unchecked Sendable {
         return namesAllowed(names)
     }
 
+    /// A single song/video the admin blocked by its YouTube ID.
+    public func isBlockedSong(_ id: String) -> Bool {
+        if id.isEmpty { return false }
+        return rules.current().blockedSongs.contains(id)
+    }
+
     /// True if an artist with this name may be shown (used for search suggestions).
     public func allowsArtistName(_ name: String) -> Bool {
         if !enabled { return true }
@@ -232,6 +238,7 @@ public final class KosherWhitelist: @unchecked Sendable {
     public func allowsSong(_ song: KosherSong) -> Bool {
         if !enabled || song.isLocal || song.isUploaded { return true }
         if Self.isPodcastSong(song) { return false }
+        if isBlockedSong(song.id) { return false }
         // Judge by the credited artists; the canonical list is only a fallback.
         let credited = song.artists.isEmpty ? (song.canonicalArtists ?? []) : song.artists
         return artistsAllowed(credited)

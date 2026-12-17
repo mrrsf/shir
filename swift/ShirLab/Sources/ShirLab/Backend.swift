@@ -51,6 +51,18 @@ func artURL(_ s: String, _ size: Int = 544) -> URL? {
 
 // MARK: - Backend: hidden WKWebView running youtubei.js + googlevideo + bgutils
 
+struct EngineTimeout: Error {}
+/// Runs `op`, throwing EngineTimeout if it takes longer than `seconds`.
+@MainActor func withTimeout<T>(_ seconds: Double, _ op: @escaping @MainActor () async throws -> T) async throws -> T {
+    try await withThrowingTaskGroup(of: T?.self) { g in
+        g.addTask { @MainActor in try await op() }
+        g.addTask { try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9)); return nil }
+        defer { g.cancelAll() }
+        guard let first = try await g.next(), let v = first else { throw EngineTimeout() }
+        return v
+    }
+}
+
 @MainActor
 final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScriptMessageHandlerWithReply, WKNavigationDelegate {
     static let shared = Backend()
@@ -106,17 +118,18 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         loadPage()
     }
 
-    /// The page can be gone (killed in the background) or frozen: ask it a trivial question, restart if no answer.
+    /// Asks the page a trivial question; false if it doesn't answer within 2.5 s.
+    func pingPage() async -> Bool {
+        await withTaskGroup(of: Bool.self) { g in
+            g.addTask { @MainActor in (try? await self.webView.callAsyncJavaScript("return typeof shir === 'object'", arguments: [:], in: nil, contentWorld: .page)) as? Bool ?? false }
+            g.addTask { try? await Task.sleep(nanoseconds: 2_500_000_000); return false }
+            let first = await g.next() ?? false; g.cancelAll(); return first
+        }
+    }
+    /// The page can be gone (killed in the background) or frozen: restart it if it doesn't answer.
     func checkAlive() {
         guard ready else { return }
-        Task {
-            let ok = await withTaskGroup(of: Bool.self) { g in
-                g.addTask { @MainActor in (try? await self.webView.callAsyncJavaScript("return typeof shir === 'object'", arguments: [:], in: nil, contentWorld: .page)) as? Bool ?? false }
-                g.addTask { try? await Task.sleep(nanoseconds: 2_500_000_000); return false }
-                let first = await g.next() ?? false; g.cancelAll(); return first
-            }
-            if !ok { restartEngine("no answer after coming back") }
-        }
+        Task { if !(await pingPage()) { restartEngine("no answer after coming back") } }
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { restarting = false; restartEngine("page was closed by iOS") }
@@ -144,6 +157,15 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         let argJSON = String(data: argData, encoding: .utf8)!
         let r: Any?
         do {
+            r = try await withTimeout(25) {
+                try await self.webView.callAsyncJavaScript("return JSON.stringify(await shir.\(fn)(...\(argJSON)))",
+                                                           arguments: [:], in: nil, contentWorld: .page)
+            }
+        } catch is EngineTimeout {
+            // No answer for 25 s: if the page itself doesn't answer either, it's stuck; restart it and try once more.
+            if await pingPage() { throw EngineTimeout() }
+            restartEngine("call \(fn) got no answer")
+            await waitReady()
             r = try await webView.callAsyncJavaScript("return JSON.stringify(await shir.\(fn)(...\(argJSON)))",
                                                       arguments: [:], in: nil, contentWorld: .page)
         } catch {

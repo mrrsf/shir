@@ -134,8 +134,28 @@ async function artist(id) {
   const c = clean(o);
   const vid = new Set(videos.map(v => v.id));
   const pop = dedupe([...popular, ...c.songs.filter(x => x.videoType === 'song')]).filter(x => !vid.has(x.id));
-  return { name: h?.title?.toString?.() || '', thumb: thumbOf(h), songs: pop, albums: c.albums, artists: c.artists, videos: dedupe(videos),
+  const name = h?.title?.toString?.() || '';
+  return { name, thumb: thumbOf(h), songs: pop, albums: c.albums, artists: c.artists, videos: await fullCredits(dedupe(videos), name),
            monthly: h?.monthly_listener_count?.toString?.() || h?.subscription_button?.subscriber_count?.toString?.() || '' };
+}
+// Artist-page video shelves only show the main artist. Look each video up so duets (e.g. with a female singer)
+// carry every credited artist and the kosher filter can judge them properly. Unverifiable videos are dropped.
+async function fullCredits(videos, artistName) {
+  const out = new Array(videos.length);
+  let next = 0;
+  const work = async () => {
+    while (next < videos.length) {
+      const i = next++, v = videos[i];
+      try {
+        const r = await yt.music.search(cleanT(v.title) + ' ' + artistName, { type: 'video' });
+        const o = bag(); collect(r.contents || r, o);
+        const hit = o.songs.find(x => x.id === v.id);
+        out[i] = hit && hit.artists?.length ? { ...v, artists: hit.artists } : (hit ? v : { ...v, unverified: true });
+      } catch { out[i] = { ...v, unverified: true }; }
+    }
+  };
+  await Promise.all([work(), work(), work(), work()]);
+  return out.filter(v => v && !v.unverified);
 }
 async function album(id) {
   const a = await yt.music.getAlbum(id);
@@ -175,7 +195,34 @@ const getJson = async (u, h = UA) => { const r = await netFetch(u, { headers: h 
 const msToLrc = (ms) => { const m = Math.floor(ms / 60000), s = (ms % 60000) / 1000; return `[${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}]`; };
 const ttmlTime = (t) => { if (!t) return 0; if (/^[\d.]+s$/.test(t)) return parseFloat(t) * 1000; const p = t.split(':').map(Number); return (p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p.length === 2 ? p[0] * 60 + p[1] : p[0]) * 1000; };
 const ttmlToLrc = (x) => { const out = []; for (const m of x.matchAll(/<p\b[^>]*\bbegin="([^"]+)"[^>]*>([\s\S]*?)<\/p>/g)) { const txt = m[2].replace(/<span[^>]*ttm:role="x-bg"[^>]*>[\s\S]*?<\/span>/g, ' ').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&apos;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim(); if (txt) out.push(msToLrc(ttmlTime(m[1])) + txt); } return out.join('\n'); };
+// Musixmatch through its free desktop-app token (the same method other music apps use). Musixmatch hands out a
+// dummy all-zero token when it's blocking a network; that returns the wrong song for everything, so it's refused,
+// and any match whose title/artist doesn't fit the song is thrown away too.
+let mxmToken = null, mxmTokenAt = 0;
+const MXM = 'https://apic-desktop.musixmatch.com/ws/1.1/', MXH = { cookie: 'x-mxm-token-guid=', 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Musixmatch/3.14 Electron' };
+async function musixmatch(t, a, d) {
+  if (!mxmToken || Date.now() - mxmTokenAt > 6 * 3600e3) {
+    const j = await getJson(MXM + 'token.get?app_id=web-desktop-app-v1.0&user_language=en&t=' + Date.now(), MXH);
+    const tok = j?.message?.body?.user_token || '';
+    if (!tok || /^0+$/.test(tok) || /upgrade/i.test(tok)) { log('musixmatch: no free token on this network'); return null; }
+    mxmToken = tok; mxmTokenAt = Date.now();
+  }
+  const q = new URLSearchParams({ format: 'json', namespace: 'lyrics_richsynched', subtitle_format: 'lrc', app_id: 'web-desktop-app-v1.0',
+    q_artist: a, q_track: cleanT(t), usertoken: mxmToken, t: String(Date.now()) });
+  if (d) q.set('q_duration', String(Math.round(d)));
+  const c = (await getJson(MXM + 'macro.subtitles.get?' + q, MXH))?.message?.body?.macro_calls || {};
+  const tr = c['matcher.track.get']?.message?.body?.track; if (!tr) return null;
+  const norm = (x) => (x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const want = norm(cleanT(t)), got = norm(tr.track_name), an = norm(a).split(' ')[0];
+  const titleOk = want && got && (got.includes(want) || want.includes(got));
+  const artistOk = !an || norm(tr.artist_name).includes(an);
+  if (!titleOk || !artistOk || (d && tr.track_length && Math.abs(tr.track_length - d) > 8)) return null;
+  const synced = c['track.subtitles.get']?.message?.body?.subtitle_list?.[0]?.subtitle?.subtitle_body || null;
+  const plain = c['track.lyrics.get']?.message?.body?.lyrics?.lyrics_body || null;
+  return synced || plain ? { source: 'Musixmatch', synced, plain } : null;
+}
 const providers = {
+  'Musixmatch': async (id, t, a, d) => musixmatch(t, a, d),
   'LRCLib': async (id, t, a, d) => lrclibGet(t, a, d),
   'LRCLib search': async (id, t, a, d) => lrclibSearch(t, a, d),
   'YouTube Music': async (id) => ytLyrics(id),

@@ -221,15 +221,9 @@ final class Player: ObservableObject {
         let lib = Library.shared
         var t = t0
         // Music video → play the studio song version instead, if YouTube has one.
-        if t.videoType == "video", !lib.hasAudio(t.id) {
-            let sid: String?
-            if let c = songIds[t.id] { sid = c.isEmpty ? nil : c }
-            else {
-                sid = try? await Backend.shared.call("songVersion", [t.id, t.title, t.artists.first?.name ?? "", t.artists.first?.id ?? ""], as: String?.self)
-                songIds[t.id] = sid ?? ""
-            }
-            if let sid { Backend.shared.addLog("song version \(t.id) → \(sid)"); t.id = sid }
-        }
+        t.id = await audioId(for: t0)
+        // The studio version must pass the filter too (e.g. a song blocked by the admin).
+        if t.id != t0.id && Kosher.shared.whitelist.isBlockedSong(t.id) { t.id = t0.id }
         if lib.hasAudio(t.id) {
             let url = lib.fileURL(t.id)
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
@@ -248,9 +242,22 @@ final class Player: ObservableObject {
 
     /// Fetches the next two songs in the background so skipping is instant.
     private func prefetchAhead() {
-        for t in queue.dropFirst(index + 1).prefix(2) where !Library.shared.hasAudio(t.id) {
-            _ = Library.shared.job(for: t.id)
+        for t in queue.dropFirst(index + 1).prefix(2) {
+            Task {
+                // Music videos play as their studio song version: fetch that one, not the video's audio.
+                let id = await audioId(for: t)
+                if !Library.shared.hasAudio(id) { _ = Library.shared.job(for: id) }
+            }
         }
+    }
+    /// The ID whose audio actually plays for this track (studio version for a music video, when YouTube has one).
+    private func audioId(for t: Track) async -> String {
+        guard t.videoType == "video", !Library.shared.hasAudio(t.id) else { return t.id }
+        if let c = songIds[t.id] { return c.isEmpty ? t.id : c }
+        let sid = try? await Backend.shared.call("songVersion", [t.id, t.title, t.artists.first?.name ?? "", t.artists.first?.id ?? ""], as: String?.self)
+        songIds[t.id] = sid ?? ""
+        if let sid { Backend.shared.addLog("song version \(t.id) → \(sid)") }
+        return sid ?? t.id
     }
 
     /// When near the end of the queue, adds kosher "up next" songs (like YouTube Music radio).

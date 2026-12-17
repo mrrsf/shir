@@ -22,10 +22,13 @@ public final class KosherRemoteRules: @unchecked Sendable {
         public var extraFemale: [String]
         /// Hash of the admin password (see `hashPassword`); empty = no password set yet.
         public var adminPasswordHash: String
+        /// Single songs/videos (YouTube video IDs) that are never shown, e.g. a duet credited only to a male singer.
+        /// Swift-only addition (not in the Kotlin app); kept out of the cache text when empty so it matches Kotlin.
+        public var blockedSongs: [String]
 
-        public init(trusted: [String], blocked: [String], extraArtists: [String], extraFemale: [String], adminPasswordHash: String) {
+        public init(trusted: [String], blocked: [String], extraArtists: [String], extraFemale: [String], adminPasswordHash: String, blockedSongs: [String] = []) {
             self.trusted = trusted; self.blocked = blocked; self.extraArtists = extraArtists
-            self.extraFemale = extraFemale; self.adminPasswordHash = adminPasswordHash
+            self.extraFemale = extraFemale; self.adminPasswordHash = adminPasswordHash; self.blockedSongs = blockedSongs
         }
     }
 
@@ -145,7 +148,8 @@ public final class KosherRemoteRules: @unchecked Sendable {
             blocked: try list("blocked") ?? defaults.blocked,
             extraArtists: try list("extraArtists") ?? [],
             extraFemale: try list("extraFemale") ?? [],
-            adminPasswordHash: try string("adminPasswordHash") ?? ""
+            adminPasswordHash: try string("adminPasswordHash") ?? "",
+            blockedSongs: try list("blockedSongs") ?? []
         )
     }
 
@@ -154,7 +158,8 @@ public final class KosherRemoteRules: @unchecked Sendable {
             ",\"blocked\":" + KJson.stringArray(r.blocked) +
             ",\"extraArtists\":" + KJson.stringArray(r.extraArtists) +
             ",\"extraFemale\":" + KJson.stringArray(r.extraFemale) +
-            ",\"adminPasswordHash\":" + KJson.quote(r.adminPasswordHash) + "}"
+            ",\"adminPasswordHash\":" + KJson.quote(r.adminPasswordHash) +
+            (r.blockedSongs.isEmpty ? "" : ",\"blockedSongs\":" + KJson.stringArray(r.blockedSongs)) + "}"
     }
 
     public static func parseCache(_ text: String) -> Rules? {
@@ -168,7 +173,8 @@ public final class KosherRemoteRules: @unchecked Sendable {
                 blocked: try list("blocked"),
                 extraArtists: try list("extraArtists"),
                 extraFemale: try list("extraFemale"),
-                adminPasswordHash: try KJson.contentOrNull(o["adminPasswordHash"]) ?? ""
+                adminPasswordHash: try KJson.contentOrNull(o["adminPasswordHash"]) ?? "",
+                blockedSongs: try list("blockedSongs")
             )
         } catch {
             return nil

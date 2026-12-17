@@ -258,7 +258,7 @@ struct SpotifyNavBar: View {
     var body: some View {
         HStack(spacing: 0) {
             ForEach(AppTab.allCases, id: \.rawValue) { t in
-                Button { withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = t } } label: {
+                Button { if t == tab { Nav.shared.paths[t.rawValue] = [] }; withAnimation(.spring(response: 0.38, dampingFraction: 0.78)) { tab = t } } label: {
                     VStack(spacing: 3) {
                         Image(systemName: icon(t, tab == t)).font(.system(size: 20, weight: tab == t ? .bold : .regular))
                         Text(label(t)).font(.system(size: 10, weight: .medium)).lineLimit(1)
@@ -582,6 +582,7 @@ struct SpotifyRail: View {
                     hold?.cancel(); hold = nil
                     let t: AppTab
                     if held { t = items[index(fingerY, itemH)].0 } else { t = items[index(v.location.y - 3, itemH)].0 }   // a tap: straight to it
+                    if t == tab { Nav.shared.paths[t.rawValue] = [] }   // tapping the tab you're on goes back to its first page, like Spotify
                     withAnimation(.spring(response: 0.45, dampingFraction: 0.6)) { tab = t; held = false }
                 })
             .modifier(Glass(shape: railShape))
