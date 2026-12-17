@@ -40,7 +40,6 @@ struct SpTrackSheet: View {
         // and on the big screen it opens as a glass popover next to the … button, just like Spotify.
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .frame(minWidth: 340, idealWidth: 420, minHeight: 420, idealHeight: 640)
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: page)
     }
 
@@ -115,10 +114,17 @@ struct SpTrackSheet: View {
 }
 
 extension View {
-    /// Shows the song sheet for `item`: a popover beside this view on big screens, a bottom sheet on phones.
-    func trackSheet(_ item: Binding<Track?>, onLyrics: (() -> Void)? = nil, onQueue: (() -> Void)? = nil) -> some View {
-        popover(item: item, arrowEdge: .leading) { t in
-            SpTrackSheet(t: t, onLyrics: onLyrics, onQueue: onQueue).presentationCompactAdaptation(.sheet)
+    /// Shows the song menu for `item`. `beside`: which side of the screen the button's free space is, for a popover next
+    /// to it on big screens (.leading = opens to its right, .trailing = to its left); nil slides a sheet up instead.
+    @ViewBuilder func trackSheet(_ item: Binding<Track?>, beside: Edge? = nil, onLyrics: (() -> Void)? = nil, onQueue: (() -> Void)? = nil) -> some View {
+        if let beside {
+            popover(item: item, arrowEdge: beside) { t in
+                SpTrackSheet(t: t, onLyrics: onLyrics, onQueue: onQueue)
+                    .frame(minWidth: 340, idealWidth: 420, minHeight: 420, idealHeight: 640)
+                    .presentationCompactAdaptation(.sheet)
+            }
+        } else {
+            sheet(item: item) { t in SpTrackSheet(t: t, onLyrics: onLyrics, onQueue: onQueue) }
         }
     }
 }

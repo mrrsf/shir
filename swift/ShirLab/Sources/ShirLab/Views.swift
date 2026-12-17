@@ -472,6 +472,7 @@ struct RootView: View {
     struct Shape: Equatable {
         var size = UIScreen.main.bounds.size
         var wide = false          // the player opens beside the page
+        var roomy = false         // a big screen either way up: wider margins
         var rail = false          // tab pill at the side
         var railLeft = false      // Shir is in the left part of a split screen: pill on the left, like Spotify
         var bottom: CGFloat = 0   // home indicator
@@ -490,7 +491,8 @@ struct RootView: View {
         let s = w.bounds.size, i = w.safeAreaInsets, usable = s.width - i.left - i.right
         guard usable > 100 else { return }
         var n = Shape(size: s, bottom: i.bottom)
-        n.wide = usable >= 700
+        n.wide = usable >= 700 && s.height >= 500     // an iPhone on its side is wide but far too short for a panel
+        n.roomy = usable >= 600 && s.height >= 500
         // Side pill on wide screens and on the Duo's outer screen (system column at the side, squarer than any iPhone).
         n.rail = usable >= 450 || i.right >= 40 || (usable >= 340 && s.height / s.width < 1.6)
         let f = w.convert(w.bounds, to: w.screen.coordinateSpace)
@@ -521,7 +523,7 @@ struct RootView: View {
                 .ignoresSafeArea(.keyboard)
         }
         .sheet(isPresented: Binding(get: { showPlayer && !shape.wide }, set: { showPlayer = $0 })) { if spotify { SpotifyPlayer() } else { PlayerView() } }
-        .environment(\.pageEdge, shape.wide ? 24 : 16)
+        .environment(\.pageEdge, shape.roomy ? 24 : 16)
         .background(th.surface.ignoresSafeArea())
         .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }
         .overlay(alignment: .top) { UpdateBanner().animation(.spring(response: 0.4, dampingFraction: 0.8), value: Updater.shared.newVersion) }

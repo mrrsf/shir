@@ -318,11 +318,75 @@ struct SpotifyPlayer: View {
             let rail = onClose == nil && inset >= 40
             let w = g0.size.width
             let g = (size: CGSize(width: w, height: g0.size.height), _x: 0)
-            let art = min(w - 48, g.size.height * 0.45)
+            // Short and wide (the Duo's outer screen or an iPhone on its side): artwork on the left, controls on the right.
+            let side = g.size.height < 520 && w > g.size.height * 1.15 && !showLyrics && !showQueue && p.current != nil
+            let art = max(80, min(w - 48, g.size.height * 0.45, g.size.height - 345))
             HStack(spacing: 0) {
             ScrollView(showLyrics || showQueue ? [] : .vertical, showsIndicators: false) {
             VStack(spacing: 0) {
             VStack(spacing: 0) {
+                if !side { header(rail: rail) }
+
+                if showLyrics {
+                    LyricsView { showLyrics = false }
+                } else if showQueue {
+                    queue
+                } else if side, let t = p.current {
+                    HStack(spacing: 30) {
+                        cover(t, min(g.size.height - 44, w * 0.42))
+                        VStack(spacing: 0) { header(rail: rail); Spacer(minLength: 0); controls(t); Spacer(minLength: 0) }
+                    }
+                } else if let t = p.current {
+                    Spacer(minLength: 0)
+                    cover(t, art)
+                    Spacer(minLength: 0)
+                    controls(t)
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(height: g.size.height - 20)
+            // Scroll down for lyrics, like Spotify
+            if !showLyrics && !showQueue && p.current != nil {
+                VStack(spacing: 14) {
+                    SpLyricsCard { withAnimation { showLyrics = true } }
+                    SpUpNextCard { withAnimation { showQueue = true } }
+                }.padding(.top, 8).padding(.bottom, 40)
+            }
+            }
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .named("player")).minY < -(g.size.height * 0.8) } action: { v in
+                withAnimation(.easeInOut(duration: 0.2)) { pinned = v }
+            }
+            // The system already keeps the camera side clear; don't add our margin on top of it.
+            .padding(.leading, g0.safeAreaInsets.leading >= 40 ? 4 : w < 430 ? 16 : 24).padding(.trailing, w < 430 ? 16 : side ? 32 : 24)
+            .frame(maxWidth: side ? .infinity : 640).frame(maxWidth: .infinity)
+            }
+            .coordinateSpace(name: "player")
+            }
+            .overlay(alignment: .top) { if pinned, !showLyrics, !showQueue, let t = p.current { pinnedBar(t).transition(.opacity) } }
+            .overlay(alignment: .topTrailing) {
+                if rail {
+                    VStack(spacing: 14) {
+                        Button { if let onClose { onClose() } else { dismiss() } } label: {
+                            Image(systemName: "chevron.down").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
+                                .frame(width: 52, height: 52).modifier(Glass(shape: Circle()))
+                        }.buttonStyle(Press())
+                        Button { sheetFor = p.current } label: {
+                            Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
+                                .frame(width: 52, height: 52).modifier(Glass(shape: Circle()))
+                        }.buttonStyle(Press())
+                        .trackSheet($sheetFor, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } })
+                    }
+                    .frame(width: inset).offset(x: inset).padding(.top, 150)
+                }
+            }
+        }
+        .background(LinearGradient(colors: [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .preferredColorScheme(.dark)
+    }
+    func cover(_ t: Track, _ size: CGFloat) -> some View {
+        Artwork(url: t.art, size: size).clipShape(RoundedRectangle(cornerRadius: 8)).compositingGroup().shadow(color: .black.opacity(0.4), radius: 20, y: 8)
+    }
+    @ViewBuilder func header(rail: Bool) -> some View {
                 HStack {
                     if !rail { Button { if let onClose { onClose() } else { dismiss() } } label: { Image(systemName: "chevron.down").font(.system(size: 20, weight: .semibold)) } }
                     Spacer()
@@ -333,18 +397,12 @@ struct SpotifyPlayer: View {
                     }
                     Spacer()
                     if !rail { Button { sheetFor = p.current } label: { Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).frame(width: 30, height: 30) }.buttonStyle(Press())
-                        .trackSheet($sheetFor, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } }) }
+                        .trackSheet($sheetFor, beside: onClose != nil ? .leading : nil, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } }) }
                 }
                 .foregroundStyle(.white).padding(.top, rail ? 22 : 14).padding(.bottom, 10)
-
-                if showLyrics {
-                    LyricsView { showLyrics = false }
-                } else if showQueue {
-                    queue
-                } else if let t = p.current {
-                    Spacer(minLength: 0)
-                    Artwork(url: t.art, size: art).clipShape(RoundedRectangle(cornerRadius: 8)).shadow(color: .black.opacity(0.4), radius: 20, y: 8).drawingGroup()
-                    Spacer(minLength: 0)
+    }
+    /// Title, seek bar and buttons.
+    @ViewBuilder func controls(_ t: Track) -> some View {
                     HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(t.title).font(.title2.bold()).lineLimit(1)
@@ -383,46 +441,6 @@ struct SpotifyPlayer: View {
                         ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
                         Button { withAnimation { showQueue = true } } label: { Image(systemName: "list.bullet").font(.system(size: 18)) }.buttonStyle(Press())
                     }.foregroundStyle(.white).padding(.top, 18)
-                    Spacer(minLength: 0)
-                }
-            }
-            .frame(height: g.size.height - 20)
-            // Scroll down for lyrics, like Spotify
-            if !showLyrics && !showQueue && p.current != nil {
-                VStack(spacing: 14) {
-                    SpLyricsCard { withAnimation { showLyrics = true } }
-                    SpUpNextCard { withAnimation { showQueue = true } }
-                }.padding(.top, 8).padding(.bottom, 40)
-            }
-            }
-            .onGeometryChange(for: Bool.self) { $0.frame(in: .named("player")).minY < -(g.size.height * 0.8) } action: { v in
-                withAnimation(.easeInOut(duration: 0.2)) { pinned = v }
-            }
-            .padding(.horizontal, w < 430 ? 16 : 24)
-            .frame(maxWidth: 640).frame(maxWidth: .infinity)
-            }
-            .coordinateSpace(name: "player")
-            }
-            .overlay(alignment: .top) { if pinned, !showLyrics, !showQueue, let t = p.current { pinnedBar(t).transition(.opacity) } }
-            .overlay(alignment: .topTrailing) {
-                if rail {
-                    VStack(spacing: 14) {
-                        Button { if let onClose { onClose() } else { dismiss() } } label: {
-                            Image(systemName: "chevron.down").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
-                                .frame(width: 52, height: 52).modifier(Glass(shape: Circle()))
-                        }.buttonStyle(Press())
-                        Button { sheetFor = p.current } label: {
-                            Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
-                                .frame(width: 52, height: 52).modifier(Glass(shape: Circle()))
-                        }.buttonStyle(Press())
-                        .trackSheet($sheetFor, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } })
-                    }
-                    .frame(width: inset).offset(x: inset).padding(.top, 150)
-                }
-            }
-        }
-        .background(LinearGradient(colors: [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
-        .preferredColorScheme(.dark)
     }
     func pinnedBar(_ t: Track) -> some View {
         VStack(spacing: 8) {
@@ -1060,7 +1078,6 @@ struct SpotifyAlbum: View {
 struct SpotifySongList: View {
     let songs: [Track]
     var playlist: Playlist? = nil
-    @LabState private var sheetFor: Track?
     @ObservedObject var now = NowID.shared
     @ObservedObject var lib = Library.shared
     var body: some View {
@@ -1082,14 +1099,24 @@ struct SpotifySongList: View {
                             Button(role: .destructive) { lib.remove(t, from: p) } label: { Label("Remove from this playlist", systemImage: "minus.circle") }
                         } label: { Image(systemName: "ellipsis").foregroundStyle(spGray).frame(width: 36, height: 36) }
                     } else {
-                        Button { sheetFor = t } label: { Image(systemName: "ellipsis").foregroundStyle(spGray).frame(width: 36, height: 36) }.buttonStyle(Press())
+                        MoreButton(t: t)
                     }
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { Player.shared.play(songs, at: i) }
             }
         }
-        .trackSheet($sheetFor)
+    }
+}
+
+/// The "…" on a song row.
+struct MoreButton: View {
+    let t: Track
+    @LabState private var item: Track?
+    @Environment(\.pageEdge) private var edge
+    var body: some View {
+        Button { item = t } label: { Image(systemName: "ellipsis").foregroundStyle(spGray).frame(width: 36, height: 36).contentShape(Rectangle()) }.buttonStyle(Press())
+            .trackSheet($item, beside: edge > 16 ? .trailing : nil)   // these buttons sit on the right, so the menu opens to their left
     }
 }
 
