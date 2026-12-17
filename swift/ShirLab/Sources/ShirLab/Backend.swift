@@ -120,14 +120,15 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     }
 
     private var restarting = false
-    /// Starts the YouTube engine again from scratch. Downloads that were running fail, so the player retries them.
+    /// Starts the YouTube engine again from scratch. Downloads the page was running fail, so the player retries them.
     func restartEngine(_ why: String) {
         guard !restarting else { return }
         restarting = true
         addLog("engine restart: " + why)
         ready = false
-        for (_, j) in jobs { j.fail("engine restarted") }
-        jobs = [:]
+        let lost = jobs.filter { !$0.value.native }
+        jobs = jobs.filter { $0.value.native }
+        for (_, j) in lost { j.fail("engine restarted") }
         webView.stopLoading()
         loadPage()
     }
@@ -253,6 +254,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     nonisolated static let ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
     nonisolated func rangeGet(_ url: URL, _ from: Int, _ to: Int) async throws -> (Int, Data) {
         var r = URLRequest(url: url)
+        r.timeoutInterval = 12
         r.setValue("bytes=\(from)-\(to)", forHTTPHeaderField: "Range")
         r.setValue(Self.ua, forHTTPHeaderField: "User-Agent")
         let (d, resp) = try await URLSession.shared.data(for: r)
@@ -281,6 +283,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     /// Plain range download of a direct link. Before writing anything it checks that YouTube serves past the
     /// first megabyte (links without a valid token stop there); if not, it falls back to the SABR stream.
     private func directDownload(_ job: DownloadJob, url: URL, length: Int, durationMs: Double) {
+        job.native = true
         Task {
             let t0 = Date()
             do {
@@ -321,6 +324,8 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
             } catch {
                 if job.written == 0 {
                     addLog("direct off for \(job.videoId): \(error.localizedDescription) – using SABR")
+                    await waitReady()
+                    job.native = false
                     let a = String(data: try! JSONSerialization.data(withJSONObject: [job.id, job.videoId, true]), encoding: .utf8)!
                     webView.evaluateJavaScript("shir.fetchAudio(...\(a)); 0", completionHandler: nil)
                 } else {

@@ -19,7 +19,7 @@ final class Player: ObservableObject {
 
     var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
 
-    private let player = AVPlayer()
+    private var player = AVPlayer()   // replaced when iOS breaks it, see installPlayer()
     private var timeObs: Any?
     private var endObs: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
@@ -43,22 +43,8 @@ final class Player: ObservableObject {
     }
 
     init() {
-        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        player.automaticallyWaitsToMinimizeStalling = false
-        timeObs = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                self.time = t.seconds.isFinite ? t.seconds : 0
-                if let s = self.sleepAt, Date() >= s { self.sleepAt = nil; self.pause() }
-                // The audio can be longer than the song (a video's outro or silence): stop at the song's real length.
-                if let cur = self.current, let real = self.realLength(cur), self.time >= real + 0.5,
-                   let d = self.player.currentItem?.duration.seconds, d.isFinite, d > real + 3 {
-                    self.trackEnded(); return
-                }
-                self.saveTick += 1; if self.saveTick % 10 == 0 { self.saveSession() }
-                if let c = self.current { if let real = self.realLength(c) { if abs(real - self.duration) > 0.5 { self.duration = real; self.updateNowPlaying() } } else if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, self.duration <= 0 { self.duration = d } }   // the real length always wins; the player's own estimate is only a stand-in until it arrives
-            }
-        }
+        installPlayer()
+        watchAudioSystem()
         endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.trackEnded() }
         }
@@ -76,6 +62,120 @@ final class Player: ObservableObject {
             MainActor.assumeIsolated { self?.saveSession() }
         }
         restoreSession()
+    }
+
+    /// Creates the audio player. Also used to replace it: after iOS resets its audio system (or the player gets
+    /// stuck) the old AVPlayer never plays again, whatever song it's given.
+    private func installPlayer() {
+        if let o = timeObs { player.removeTimeObserver(o); timeObs = nil }
+        player.pause(); player.replaceCurrentItem(with: nil)
+        player = AVPlayer()
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        player.automaticallyWaitsToMinimizeStalling = false
+        timeObs = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
+            MainActor.assumeIsolated {
+                guard let self, self.player.currentItem != nil else { return }
+                self.time = t.seconds.isFinite ? t.seconds : 0
+                if let s = self.sleepAt, Date() >= s { self.sleepAt = nil; self.pause() }
+                // The audio can be longer than the song (a video's outro or silence): stop at the song's real length.
+                if let cur = self.current, let real = self.realLength(cur), self.time >= real + 0.5,
+                   let d = self.player.currentItem?.duration.seconds, d.isFinite, d > real + 3 {
+                    self.trackEnded(); return
+                }
+                self.saveTick += 1; if self.saveTick % 10 == 0 { self.saveSession() }
+                if let c = self.current { if let real = self.realLength(c) { if abs(real - self.duration) > 0.5 { self.duration = real; self.updateNowPlaying() } } else if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, self.duration <= 0 { self.duration = d } }   // the real length always wins; the player's own estimate is only a stand-in until it arrives
+            }
+        }
+    }
+    private func activateAudio() {
+        do { try AVAudioSession.sharedInstance().setActive(true) }
+        catch { Backend.shared.addLog("audio session refused: \(error.localizedDescription) (\((error as NSError).code))") }
+    }
+    private var interrupted = false
+    private func watchAudioSystem() {
+        let nc = NotificationCenter.default, session = AVAudioSession.sharedInstance()
+        nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                Backend.shared.addLog("iOS reset its audio system: new player")
+                let go = self.isPlaying || self.loading, at = self.time
+                self.loadTask?.cancel(); self.soundWatch?.cancel()
+                self.installPlayer()
+                self.isPlaying = false; self.loading = false
+                guard let t = self.current else { return }
+                self.resumeAt = (t.id, at)
+                if go { self.start(again: true) } else { self.updateNowPlaying() }
+            }
+        }
+        // Phone calls, alarms, other apps: show as paused, and carry on afterwards when iOS says to.
+        nc.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] n in
+            let type = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt ?? 0
+            let opts = n.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if type == AVAudioSession.InterruptionType.began.rawValue {
+                    if self.isPlaying { self.pause(); self.interrupted = true; Backend.shared.addLog("sound interrupted by iOS") }
+                } else if self.interrupted {
+                    self.interrupted = false
+                    if AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume) { self.resume() }
+                }
+            }
+        }
+    }
+
+    // MARK: No-sound check
+    private var soundWatch: Task<Void, Never>?
+    private var retriedId: String?
+    private var streamJob: DownloadJob?   // the download the current song is streaming from, nil for a saved file
+    /// After pressing play: if the song doesn't actually move for 8 s (and its download isn't moving either),
+    /// tries once more with a new player, then says so instead of sitting there silently.
+    private func watchSound(_ t: Track, _ item: AVPlayerItem, from: Double, since t0: Date) {
+        soundWatch?.cancel()
+        let job = streamJob
+        soundWatch = Task { [weak self] in
+            var last = self?.player.currentTime().seconds ?? 0
+            var moved = 0, quiet = 0, total = 0, bytes = job?.written ?? 0
+            while true {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                guard let self, !Task.isCancelled, self.current?.id == t.id, self.player.currentItem === item, self.isPlaying else { return }
+                let now = self.player.currentTime().seconds, step = now - last
+                last = now
+                if step > 0.01, step < 1 { moved += 1 }
+                if moved >= 3 {
+                    Backend.shared.addLog(String(format: "timing \(t.id): sound after %.2fs", Date().timeIntervalSince(t0)))
+                    self.retriedId = nil; return
+                }
+                total += 1; quiet += 1
+                if let job, job.written != bytes { bytes = job.written; quiet = 0 }
+                guard quiet >= 80 || total >= 300 else { continue }
+                self.logPlayerState(t, item, job)
+                if quiet >= 80, let job, !job.done { job.fail("download stuck") }   // the retry starts a new one
+                self.recover(t, at: from)
+                return
+            }
+        }
+    }
+    private func recover(_ t: Track, at: Double) {
+        installPlayer()
+        resumeAt = (t.id, at)
+        if retriedId != t.id {
+            retriedId = t.id
+            Backend.shared.addLog("no sound \(t.id): trying again with a new player")
+            start(again: true)
+        } else {
+            retriedId = nil
+            Backend.shared.addLog("no sound \(t.id): gave up after the second try")
+            isPlaying = false; loading = false; time = at
+            error = "No sound – tap play to try again"
+            updateNowPlaying(); ShirActivity.shared.onPlayback()
+        }
+    }
+    private func logPlayerState(_ t: Track, _ item: AVPlayerItem, _ job: DownloadJob?) {
+        let s = AVAudioSession.sharedInstance()
+        Backend.shared.addLog("no sound \(t.id): player \(player.status.rawValue) \(player.error?.localizedDescription ?? "-"), item \(item.status.rawValue) \(item.error?.localizedDescription ?? "-"), "
+            + "state \(player.timeControlStatus.rawValue) \(player.reasonForWaitingToPlay?.rawValue ?? "-"), rate \(player.rate), "
+            + (job.map { "download \($0.written)/\($0.length)" } ?? "saved file")
+            + ", app \(UIApplication.shared.applicationState.rawValue), output \(s.currentRoute.outputs.map(\.portType.rawValue).joined(separator: "+")), other audio \(s.isOtherAudioPlaying)")
     }
 
     // MARK: Queue control
@@ -177,11 +277,17 @@ final class Player: ObservableObject {
         if let r = s.range(of: #"(?:v=|youtu\.be/|shorts/|embed/)[A-Za-z0-9_-]{11}"#, options: .regularExpression) { return (String(s[r].suffix(11)), true) }
         return (s.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil ? s : nil, false)
     }
-    func pause() { player.pause(); isPlaying = false; updateNowPlaying(); saveSession(); ShirActivity.shared.onPlayback() }
+    func pause() { interrupted = false; soundWatch?.cancel(); player.pause(); isPlaying = false; updateNowPlaying(); saveSession(); ShirActivity.shared.onPlayback() }
     func resume() {
-        guard player.currentItem != nil else { if current != nil { start() }; return }
-        try? AVAudioSession.sharedInstance().setActive(true)
+        guard let t = current else { return }
+        guard let item = player.currentItem, item.status != .failed else {
+            if time > 1, resumeAt == nil { resumeAt = (t.id, time) }
+            start(); return
+        }
+        if duration > 5, time >= duration - 1 { seek(0) }   // finished: play it again
+        activateAudio()
         player.play(); isPlaying = true; updateNowPlaying(); ShirActivity.shared.onPlayback()
+        watchSound(t, item, from: time, since: Date())
     }
     func seek(_ s: Double) { player.seek(to: CMTime(seconds: s, preferredTimescale: 600)); time = s; updateNowPlaying(); ShirActivity.shared.onPlayback() }
 
@@ -192,13 +298,14 @@ final class Player: ObservableObject {
     }
 
     // MARK: Loading
-    private func start() {
+    /// `again`: another try at the same song, so it isn't counted as a new play.
+    private func start(again: Bool = false) {
         guard let t = current else { return }
-        loadTask?.cancel()
+        loadTask?.cancel(); soundWatch?.cancel(); interrupted = false
+        if !again { retriedId = nil }
         player.pause(); player.replaceCurrentItem(with: nil)
         time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; isPlaying = false; loading = true
-        Library.shared.addRecent(t)
-        ShirActivity.shared.onTrackChanged(t)
+        if !again { Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t) }
         updateNowPlaying()
         let t0 = Date()
         loadTask = Task { [weak self] in
@@ -210,11 +317,11 @@ final class Player: ObservableObject {
                 self.player.replaceCurrentItem(with: item)
                 if let r = self.resumeAt, r.id == t.id, r.t > 1 { self.player.seek(to: CMTime(seconds: r.t, preferredTimescale: 600), completionHandler: { _ in }); self.time = r.t }
                 self.resumeAt = nil
-                try? AVAudioSession.sharedInstance().setActive(true)
+                self.activateAudio()
                 self.player.play(); self.isPlaying = true; self.loading = false
                 self.updateNowPlaying()
                 self.watchStream(t, item)
-                self.logFirstAudio(t, item, t0)
+                self.watchSound(t, item, from: self.time, since: t0)
                 // Don't let the next songs' downloads compete with this one: wait until it's in (max 4 s).
                 Task { @MainActor in
                     for _ in 0..<40 { if Library.shared.hasAudio(t.id) || self.current?.id != t.id { break }; try? await Task.sleep(nanoseconds: 100_000_000) }
@@ -231,18 +338,6 @@ final class Player: ObservableObject {
 
     private var streamLoader: StreamLoader?
 
-    private func logFirstAudio(_ t: Track, _ item: AVPlayerItem, _ t0: Date) {
-        Task {
-            for _ in 0..<100 {
-                try? await Task.sleep(nanoseconds: 100_000_000)
-                if player.currentItem !== item { return }
-                if player.currentTime().seconds > 0.05 {
-                    Backend.shared.addLog(String(format: "timing \(t.id): sound after %.2fs", Date().timeIntervalSince(t0))); return
-                }
-            }
-        }
-    }
-
     /// Safety net: if streaming fails, play the finished download from where it stopped.
     private func watchStream(_ t: Track, _ item: AVPlayerItem) {
         Task {
@@ -252,11 +347,17 @@ final class Player: ObservableObject {
                 if item.status == .failed {
                     Backend.shared.addLog("stream failed, using file: \(item.error?.localizedDescription ?? "")")
                     loading = true
-                    guard let url = try? await Library.shared.job(for: t.id).finished(), current?.id == t.id else { loading = false; return }
-                    let at = time
-                    player.replaceCurrentItem(with: AVPlayerItem(url: url))
+                    guard let url = try? await Library.shared.job(for: t.id).finished(), current?.id == t.id else {
+                        if current?.id == t.id, player.currentItem === item { recover(t, at: time) }
+                        return
+                    }
+                    guard player.currentItem === item else { return }   // already being retried
+                    let at = time, file = AVPlayerItem(url: url)
+                    streamJob = nil
+                    player.replaceCurrentItem(with: file)
                     if at > 1 { player.seek(to: CMTime(seconds: at, preferredTimescale: 600), completionHandler: { _ in }) }
                     player.play(); isPlaying = true; loading = false
+                    watchSound(t, file, from: at, since: Date())
                     return
                 }
                 if item.status == .readyToPlay, Library.shared.hasAudio(t.id) { return }
@@ -298,6 +399,7 @@ final class Player: ObservableObject {
     private func makeItem(_ t0: Track) async throws -> AVPlayerItem {
         let lib = Library.shared
         var t = t0
+        streamJob = nil
         // Music video → play the studio song version instead, if YouTube has one.
         t.id = await audioId(for: t0)
         // The studio version must pass the filter too (e.g. a song blocked by the admin).
@@ -315,6 +417,7 @@ final class Player: ObservableObject {
         if job.done { return AVPlayerItem(url: lib.fileURL(t.id)) }
         let loader = StreamLoader(job: job)
         streamLoader = loader
+        if current?.id == t0.id { streamJob = job }
         return AVPlayerItem(asset: loader.asset())
     }
 

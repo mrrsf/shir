@@ -14,6 +14,8 @@ final class DownloadJob {
     private(set) var durationMs: Double = 0
     private(set) var done = false
     private(set) var error: String?
+    /// Downloaded by the app itself, so it carries on when the hidden page restarts.
+    var native = false
     private let writer: FileHandle?
     private var waiters: [CheckedContinuation<URL, Error>] = []
     private var startWaiters: [CheckedContinuation<Void, Error>] = []
@@ -43,8 +45,9 @@ final class DownloadJob {
     }
 
     func started(length: Int, durationMs: Double = 0) { self.length = length; self.durationMs = durationMs; startWaiters.forEach { $0.resume() }; startWaiters = []; notify() }
-    func append(_ d: Data) { writer?.write(d); written += d.count; if length == 0 { length = 0 }; notify() }
+    func append(_ d: Data) { guard !done, error == nil else { return }; writer?.write(d); written += d.count; if length == 0 { length = 0 }; notify() }
     func complete() {
+        guard !done, error == nil else { return }   // a newer job may already be using the same file
         try? writer?.close()
         if length == 0 || length < written { length = written }
         try? FileManager.default.removeItem(at: dest)
@@ -55,6 +58,7 @@ final class DownloadJob {
         notify()
     }
     func fail(_ msg: String) {
+        guard !done, error == nil else { return }
         try? writer?.close(); error = msg
         let e = NSError(domain: "Shir", code: 2, userInfo: [NSLocalizedDescriptionKey: msg])
         waiters.forEach { $0.resume(throwing: e) }; waiters = []
