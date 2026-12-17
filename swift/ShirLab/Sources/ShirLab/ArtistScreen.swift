@@ -73,7 +73,7 @@ struct VideoCard: View {
     var body: some View {
         Button { Player.shared.play(list, at: i) } label: {
             VStack(alignment: .leading, spacing: 6) {
-                AsyncImage(url: URL(string: "https://i.ytimg.com/vi/\(t.id)/hqdefault.jpg")) { $0.resizable().scaledToFill() } placeholder: { Theme.shared.container }
+                RemoteImage(url: URL(string: "https://i.ytimg.com/vi/\(t.id)/hqdefault.jpg")) { $0.resizable().scaledToFill() } placeholder: { Theme.shared.container }
                     .frame(width: 260, height: 146).clipShape(RoundedRectangle(cornerRadius: 12))
                     .overlay(Image(systemName: "play.circle.fill").font(.largeTitle).foregroundStyle(.white.opacity(0.9)))
                 Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)
@@ -155,7 +155,7 @@ struct ArtistView: View {
         VStack(alignment: .leading, spacing: 26) {
             GeometryReader { g in
                 let pull = max(0, g.frame(in: .named("artistScroll")).minY)
-                AsyncImage(url: artURL(p.thumb, 1080)) { img in
+                RemoteImage(url: artURL(p.thumb, 1080)) { img in
                     // Keep the top of the photo (where the face is) instead of the middle.
                     img.resizable().scaledToFill().frame(width: g.size.width, height: headerH + pull, alignment: .top)
                 } placeholder: { th.container }

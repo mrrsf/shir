@@ -325,7 +325,7 @@ final class Player: ObservableObject {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
         } else if let u = artURL(t.art) {
             Task {
-                if let (d, _) = try? await URLSession.shared.data(from: u), let img = UIImage(data: d) {
+                if let img = await ImageStore.shared.load(u) {
                     self.artCache[t.id] = img
                     if self.current?.id == t.id { self.updateNowPlaying() }
                 }

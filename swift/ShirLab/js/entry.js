@@ -157,6 +157,10 @@ async function fullCredits(videos, artistName) {
   await Promise.all([work(), work(), work(), work()]);
   return out.filter(v => v && !v.unverified);
 }
+// The album (or single) a song belongs to: browse ID, or null.
+async function songAlbum(videoId) {
+  try { const u = await yt.music.getUpNext(videoId); const f = (u.contents || []).find(x => x.video_id === videoId) || u.contents?.[0]; return f?.album?.id || null; } catch { return null; }
+}
 async function album(id) {
   const a = await yt.music.getAlbum(id);
   const h = a.header; const art = artistsOf(h?.strapline_text_one ? { artists: h.strapline_text_one.runs?.filter(r => r.endpoint).map(r => ({ name: r.text, channel_id: r.endpoint?.payload?.browseId })) } : h);
@@ -401,7 +405,7 @@ const errText2 = errText;
 window.shir = {
   init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
   ready: () => !!yt,
-  search, artist, album, upNext, prepare, lyrics, songVersion, trueLength,
+  search, artist, album, upNext, prepare, lyrics, songVersion, trueLength, songAlbum,
   fetchAudio: (job, id, sabrOnly) => fetchAudio(job, id, sabrOnly).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
   cancel
 };

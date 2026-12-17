@@ -36,10 +36,11 @@ struct SpTrackSheet: View {
             }
         }
         .foregroundStyle(.white)
+        // No custom background: iOS draws it in Liquid Glass (half height) and turns it solid when pulled up,
+        // and on the big screen it opens as a glass popover next to the … button, just like Spotify.
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-        .presentationBackground(Color(white: 0.11))
-        .presentationCornerRadius(28)
+        .frame(minWidth: 340, idealWidth: 420, minHeight: 420, idealHeight: 640)
         .animation(.spring(response: 0.3, dampingFraction: 0.9), value: page)
     }
 
@@ -110,5 +111,14 @@ struct SpTrackSheet: View {
             }
         }
         if let a = t.album, !a.name.isEmpty { row("opticaldisc", "Album: \(a.name)") {} }
+    }
+}
+
+extension View {
+    /// Shows the song sheet for `item`: a popover beside this view on big screens, a bottom sheet on phones.
+    func trackSheet(_ item: Binding<Track?>, onLyrics: (() -> Void)? = nil, onQueue: (() -> Void)? = nil) -> some View {
+        popover(item: item, arrowEdge: .leading) { t in
+            SpTrackSheet(t: t, onLyrics: onLyrics, onQueue: onQueue).presentationCompactAdaptation(.sheet)
+        }
     }
 }

@@ -25,7 +25,7 @@ enum Route: Hashable { case artist(String, String), album(String), playlist(Stri
 struct Artwork: View {
     let url: String; var size: CGFloat = 48; var round = false
     var body: some View {
-        AsyncImage(url: artURL(url, size > 100 ? 544 : 226)) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
+        RemoteImage(url: artURL(url, size > 100 ? 544 : 226)) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: round ? size / 2 : max(6, size / 12)))
     }
@@ -873,7 +873,7 @@ struct SpeedDial: View {
     }
     func tileBody(_ thumb: String, _ title: String, chevron: Bool, _ shape: AnyShape) -> some View {
         Color.clear.aspectRatio(1, contentMode: .fit)
-            .overlay(AsyncImage(url: artURL(thumb, 400)) { $0.resizable().scaledToFill() } placeholder: { th.container })
+            .overlay(RemoteImage(url: artURL(thumb, 400)) { $0.resizable().scaledToFill() } placeholder: { th.container })
             .overlay(LinearGradient(colors: [.clear, .clear, .black.opacity(0.6)], startPoint: .top, endPoint: .bottom))
             .clipShape(shape)
             .overlay(alignment: .bottomLeading) {

@@ -161,7 +161,13 @@ struct SpotifyTile: View {
         }
         .frame(height: 46).background(spCard, in: RoundedRectangle(cornerRadius: 4)).clipShape(RoundedRectangle(cornerRadius: 4))
         switch item {
-        case let .song(s): Button { Player.shared.play(Kosher.track(s)) } label: { label }.buttonStyle(.plain)
+        // A song tile opens its album / single page, like Spotify (plays it only if YouTube has no album for it).
+        case let .song(s): Button {
+            Task {
+                if let id = try? await Backend.shared.call("songAlbum", [s.id], as: String?.self), !id.isEmpty { Nav.shared.open(.album(id)) }
+                else { Player.shared.play(Kosher.track(s)) }
+            }
+        } label: { label }.buttonStyle(.plain)
         case let .album(a): NavigationLink(value: Route.album(a.id)) { label }.buttonStyle(.plain)
         case let .artist(a): NavigationLink(value: Route.artist(a.id, a.title)) { label }.buttonStyle(.plain)
         }
@@ -351,9 +357,10 @@ struct SpotifyPlayer: View {
         GeometryReader { g0 in
             // Full-screen player on a wide/outer screen (iPhone Duo): like Spotify, the close and … buttons sit in a
             // column on the right where the tab pill normally is, and the player keeps to the left of it.
-            let rail = onClose == nil && (g0.size.width >= 450 || (g0.size.width >= 340 && g0.size.height / max(1, g0.size.width) < 1.8))
-            let railW: CGFloat = rail ? 90 : 0
-            let w = g0.size.width - railW
+            // The Duo's outer screen keeps a system column (clock, battery) on the right: the buttons go there, under the clock.
+            let inset = g0.safeAreaInsets.trailing
+            let rail = onClose == nil && inset >= 40
+            let w = g0.size.width
             let g = (size: CGSize(width: w, height: g0.size.height), _x: 0)
             let art = min(w - 48, g.size.height * 0.45)
             HStack(spacing: 0) {
@@ -369,7 +376,8 @@ struct SpotifyPlayer: View {
                             .onTapGesture { if let t = p.current { Nav.shared.openArtist(of: t) } }
                     }
                     Spacer()
-                    if !rail { Button { sheetFor = p.current } label: { Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).frame(width: 30, height: 30) }.buttonStyle(.plain) }
+                    if !rail { Button { sheetFor = p.current } label: { Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).frame(width: 30, height: 30) }.buttonStyle(.plain)
+                        .trackSheet($sheetFor, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } }) }
                 }
                 .foregroundStyle(.white).padding(.top, rail ? 22 : 14).padding(.bottom, 10)
 
@@ -448,25 +456,26 @@ struct SpotifyPlayer: View {
             .padding(.horizontal, w < 430 ? 16 : 24)
             .frame(maxWidth: 640).frame(maxWidth: .infinity)
             }
-            if rail {
-                VStack(spacing: 14) {
-                    Button { if let onClose { onClose() } else { dismiss() } } label: {
-                        Image(systemName: "chevron.down").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
-                            .frame(width: 52, height: 52).modifier(Glass(shape: Circle()))
-                    }.buttonStyle(.plain)
-                    Button { sheetFor = p.current } label: {
-                        Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
-                            .frame(width: 52, height: 52).modifier(Glass(shape: Circle()))
-                    }.buttonStyle(.plain)
-                    Spacer()
-                }
-                .frame(width: railW).padding(.top, 110)
             }
+            .overlay(alignment: .topTrailing) {
+                if rail {
+                    VStack(spacing: 14) {
+                        Button { if let onClose { onClose() } else { dismiss() } } label: {
+                            Image(systemName: "chevron.down").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
+                                .frame(width: 52, height: 52).modifier(Glass(shape: Circle()))
+                        }.buttonStyle(.plain)
+                        Button { sheetFor = p.current } label: {
+                            Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
+                                .frame(width: 52, height: 52).modifier(Glass(shape: Circle()))
+                        }.buttonStyle(.plain)
+                        .trackSheet($sheetFor, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } })
+                    }
+                    .frame(width: inset).offset(x: inset).padding(.top, 150)
+                }
             }
         }
         .background(LinearGradient(colors: [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .preferredColorScheme(.dark)
-        .sheet(item: $sheetFor) { t in SpTrackSheet(t: t, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } }) }
     }
     var queue: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -981,7 +990,7 @@ struct SpotifySongList: View {
                 .onTapGesture { Player.shared.play(songs, at: i) }
             }
         }
-        .sheet(item: $sheetFor) { t in SpTrackSheet(t: t) }
+        .trackSheet($sheetFor)
     }
 }
 

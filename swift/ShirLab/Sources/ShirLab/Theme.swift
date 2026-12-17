@@ -42,15 +42,14 @@ final class Theme: ObservableObject {
         guard let t, t.id != lastId, let url = artURL(t.art, 120) else { return }
         lastId = t.id
         Task {
-            guard let (d, _) = try? await URLSession.shared.data(from: url), let img = UIImage(data: d),
-                  let rgb = averageColor(img) else { return }
+            guard let img = await ImageStore.shared.load(url), let rgb = averageColor(img) else { lastId = nil; return }   // try again next time
             apply(rgb)
         }
     }
 
     /// A deep colour from any artwork (for page backgrounds like Spotify's album header).
     func deepColor(_ thumb: String) async -> Color? {
-        guard let url = artURL(thumb, 120), let (d, _) = try? await URLSession.shared.data(from: url), let img = UIImage(data: d), let rgb = averageColor(img) else { return nil }
+        guard let url = artURL(thumb, 120), let img = await ImageStore.shared.load(url), let rgb = averageColor(img) else { return nil }
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         UIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
         return Color(hue: h, saturation: min(0.65, max(0.12, s)), brightness: min(0.55, max(0.3, b * 0.85)))
