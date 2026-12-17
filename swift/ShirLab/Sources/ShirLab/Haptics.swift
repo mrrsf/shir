@@ -41,5 +41,7 @@ struct RecentItem: Codable, Hashable, Identifiable {
     }
     func remove(_ item: RecentItem) { items.removeAll { $0.id == item.id }; save() }
     func clear() { items = []; save() }
-    private func save() { if let d = try? JSONEncoder().encode(items) { UserDefaults.standard.set(d, forKey: "recentSearchItems") } }
+    /// Used by account sync (another phone's list).
+    func replaceAll(_ v: [RecentItem]) { items = v; if let d = try? JSONEncoder().encode(items) { UserDefaults.standard.set(d, forKey: "recentSearchItems") } }
+    private func save() { if let d = try? JSONEncoder().encode(items) { UserDefaults.standard.set(d, forKey: "recentSearchItems") }; Account.shared.localChanged() }
 }

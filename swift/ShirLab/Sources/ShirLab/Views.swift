@@ -284,6 +284,7 @@ struct SettingsView: View {
     }
     var body: some View {
         Form {
+            AccountSection()
             Section(header: Text("Theme"), footer: Text("Material You takes its colours from the song that's playing.")) {
                 Picker("Theme", selection: Binding(get: { Theme.shared.style }, set: { Theme.shared.setStyle($0) })) {
                     ForEach(Theme.Style.allCases, id: \.self) { Text($0.rawValue).tag($0) }

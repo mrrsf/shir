@@ -38,6 +38,7 @@ final class Library: ObservableObject {
         guard !loading else { return }
         let s = Store(liked: liked, playlists: playlists, downloads: downloads, recent: recent, followed: followed)
         if let d = try? JSONEncoder().encode(s) { try? d.write(to: storeURL, options: .atomic) }
+        Account.shared.localChanged()
     }
 
     func isFollowing(_ id: String) -> Bool { followed.contains { $0.id == id } }
