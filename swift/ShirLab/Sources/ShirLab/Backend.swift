@@ -177,6 +177,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
                                                            arguments: [:], in: nil, contentWorld: .page)
             }
         } catch is EngineTimeout {
+            if Task.isCancelled { throw CancellationError() }   // the screen that asked is gone; the engine is fine
             // No answer for 25 s: if the page itself doesn't answer either, it's stuck; restart it and try once more.
             if await pingPage() { throw EngineTimeout() }
             restartEngine("call \(fn) got no answer")

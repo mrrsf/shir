@@ -88,7 +88,14 @@ final class Kosher: ObservableObject {
         whitelist.rulesChanged(); rulesVersion += 1
     }
 
-    func suggestions(_ q: String) -> [String] { KosherSearch.artistSuggestions(q, whitelist: whitelist) }
+    /// Kosher artist names for what's typed. The list of names is prepared once, and again when the rules or switches change.
+    func suggestions(_ q: String) -> [String] {
+        let key = "\(rulesVersion) \(femaleMusic) \(filterEnabled)"
+        if names == nil || namesKey != key { names = KosherSearch.ArtistIndex(whitelist: whitelist); namesKey = key }
+        return names!.suggest(q)
+    }
+    private var names: KosherSearch.ArtistIndex?
+    private var namesKey = ""
 
     func unlock(_ pw: String) -> Bool { let ok = whitelist.rules.tryUnlock(pw); adminUnlocked = ok; return ok }
     func lock() { whitelist.rules.lockAdmin(); adminUnlocked = false; filterEnabled = true }

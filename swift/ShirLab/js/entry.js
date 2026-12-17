@@ -131,6 +131,18 @@ async function search(q, type) {
   if (type === 'song' && r.songs) collect(r.songs, o);
   return clean(o);
 }
+// As-you-type: YouTube's completions plus the artists/songs/albums it would show, in one small request (~0.15 s).
+async function suggest(q) {
+  const r = await yt.music.getSearchSuggestions(q);
+  const o = bag(), texts = [];
+  for (const sec of r || []) for (const c of sec.contents || []) {
+    if (c.type === 'SearchSuggestion' || c.type === 'HistorySuggestion') { const t = c.suggestion?.toString?.(); if (t) texts.push(t); }
+    else collect(c, o);
+  }
+  // Some videos come with only "Video • 24K views": that isn't an artist.
+  o.songs = o.songs.filter(s => s.artists.length && !s.artists.every(a => /\d\S* (views|plays)$/i.test(a.name)));
+  return { texts, ...clean(o) };
+}
 // Artist page in two steps so it opens fast: the page itself straight away (one request), then the full song list and
 // the credit check of the music videos in the background (artistMore).
 async function artist(id) {
@@ -481,7 +493,7 @@ const errText2 = errText;
 window.shir = {
   init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
   ready: () => !!yt,
-  search, artist, album, upNext, prepare, lyrics, songVersion, trueLength, songAlbum, artistMore,
+  search, suggest, artist, album, upNext, prepare, lyrics, songVersion, trueLength, songAlbum, artistMore,
   fetchAudio: (job, id, sabrOnly) => fetchAudio(job, id, sabrOnly).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
   cancel
 };

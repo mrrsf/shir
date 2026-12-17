@@ -1,0 +1,493 @@
+import SwiftUI
+import ShirKosher
+
+/// What YouTube Music offers while you type: texts to complete, and matching artists, songs and albums.
+/// One small request (~0.15 s; a full search takes ~0.55 s).
+struct Suggest: Codable { var texts: [String] = []; var songs: [Track] = []; var albums: [AlbumItem] = []; var artists: [ArtistItem] = [] }
+
+/// One row of search results.
+enum SearchHit: Identifiable, Hashable {
+    case artist(ArtistItem), song(Track), album(AlbumItem)
+    var id: String { switch self { case let .artist(a): "a:" + a.id; case let .song(t): "s:" + t.id; case let .album(a): "l:" + a.id } }
+    /// Text the typed words are matched against.
+    var text: String {
+        switch self {
+        case let .artist(a): a.name
+        case let .song(t): t.title + " " + t.artistLine
+        case let .album(a): a.title + " " + a.artists.map(\.name).joined(separator: " ")
+        }
+    }
+}
+enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", artists = "Artists", albums = "Albums" }
+
+/// Search as you type, in three steps that each add to the list without moving it around:
+/// at once (kosher artist names + your own music), ~0.2 s (YouTube's suggestions), then the full search once typing stops.
+@MainActor final class SearchModel: ObservableObject {
+    struct Section { var title: String; var songs: [Track] }
+    @Published private(set) var suggestions: [String] = []
+    @Published private(set) var hits: [SearchHit] = []
+    @Published private(set) var versions: [Section] = []   // kosher versions of songs the filter hid
+    @Published private(set) var waiting = false
+    @Published private(set) var submitted = false
+    @Published private(set) var filter = SearchFilter.all
+    private(set) var query = ""
+    private var gen = 0            // answers for an older query are ignored
+    private let k = Kosher.shared
+
+    // MARK: Typing
+    func update(_ raw: String) {
+        let q = raw.trimmingCharacters(in: .whitespaces)
+        guard q != query else { return }
+        query = q; gen += 1; submitted = false; filter = .all; versions = []
+        guard !q.isEmpty else { suggestions = []; hits = []; waiting = false; return }
+        let g = gen
+        let names = k.suggestions(q), local = localHits(q)
+        // The artist you're probably typing: their songs are looked up too, so "it" already shows Itzik Dadya.
+        let qn = KosherWhitelist.normalize(q)
+        let guesses = Array(names.filter { let n = KosherWhitelist.normalize($0); return n != qn && n.hasPrefix(qn) }.prefix(2))
+        suggestions = texts(names, cached("suggest", q)?.texts ?? [])
+        // Straight away: your own matches, plus whatever on screen still fits what's typed.
+        let kept = local + hits.filter { matches($0, qn) }
+        if !kept.isEmpty { hits = merged([], kept) }
+        waiting = true
+        Task {
+            if cached("suggest", q) == nil { try? await Task.sleep(nanoseconds: 60_000_000) }
+            guard g == gen else { return }
+            let jobs = ([q] + guesses).map { s in Task { await self.fetch("suggest", s) } }
+            var got: [Suggest] = []
+            for j in jobs { got.append(await j.value ?? Suggest()) }
+            guard g == gen else { return }
+            suggestions = texts(names, got[0].texts)
+            let quick = got.flatMap(allowed)
+            if !quick.isEmpty { hits = merged(submitted ? hits : local, ranked(quick, qn)) }
+            // Full search only once typing pauses.
+            try? await Task.sleep(nanoseconds: 220_000_000)
+            guard g == gen else { return }
+            async let a = fetch("", guesses.first ?? q)
+            async let b = fetch(guesses.isEmpty ? "song" : "", q)
+            let full = await [a, b]
+            guard g == gen else { return }
+            let more = ranked(full.compactMap { $0 }.flatMap(allowed), qn)
+            // Nothing quick matched: what's on screen belongs to the previous words, so replace it.
+            hits = merged(quick.isEmpty && !submitted ? local : hits, more)
+            if !submitted { waiting = false }
+            await prepareTop(g)
+            if !submitted && hits.isEmpty { await findVersions(g) }
+        }
+    }
+
+    /// The Search key or a tapped suggestion: the complete results, with kosher versions of hidden songs.
+    func submit() {
+        guard !query.isEmpty, !submitted else { return }
+        submitted = true; waiting = true
+        let g = gen, q = query, qn = KosherWhitelist.normalize(q)
+        RecentSearches.shared.add(q)
+        Task {
+            async let a = fetch("", q)
+            async let b = fetch("song", q)
+            let full = await [a, b]
+            guard g == gen else { return }
+            let more = ranked(full.compactMap { $0 }.flatMap(allowed), qn)
+            let fits = hits.filter { matches($0, qn) }
+            hits = merged(fits, more)
+            waiting = false
+            await prepareTop(g)
+            await findVersions(g)
+        }
+    }
+
+    func setFilter(_ f: SearchFilter) {
+        filter = f
+        let type: String
+        switch f { case .all: return; case .songs: type = "song"; case .artists: type = "artist"; case .albums: type = "album" }
+        let g = gen, q = query
+        Task {
+            let r = await fetch(type, q)
+            guard g == gen, let r else { return }
+            hits = merged(hits, ranked(allowed(r), KosherWhitelist.normalize(q)))
+        }
+    }
+    func show(_ h: SearchHit) -> Bool {
+        switch (filter, h) { case (.all, _), (.songs, .song), (.artists, .artist), (.albums, .album): true; default: false }
+    }
+    /// The kosher rules or switches changed: drop what's no longer allowed.
+    func refilter() { hits = hits.filter(ok); versions = versions.map { Section(title: $0.title, songs: $0.songs.filter(k.ok)) }; suggestions = [] }
+
+    // MARK: Building the list
+    private func ok(_ h: SearchHit) -> Bool { switch h { case let .artist(a): k.ok(a); case let .song(t): k.ok(t); case let .album(a): k.ok(a) } }
+    private func allowed(_ r: Suggest) -> [SearchHit] {
+        (r.artists.map(SearchHit.artist) + r.songs.map(SearchHit.song) + r.albums.map(SearchHit.album)).filter(ok)
+    }
+    /// Adds `more` under `list` without moving what's already there. The same song twice (song + video) shows once.
+    private func merged(_ list: [SearchHit], _ more: [SearchHit]) -> [SearchHit] {
+        var out: [SearchHit] = [], at: [String: Int] = [:], names = Set<String>()
+        for h in list + more {
+            if let i = at[h.id] {
+                // Suggestions come without the length; the full search has it.
+                if case let .song(old) = out[i], case let .song(new) = h, old.duration == 0, new.duration > 0 { out[i] = h }
+                continue
+            }
+            if case .song = h { guard names.insert(words(h).joined(separator: " ")).inserted else { continue } }
+            at[h.id] = out.count; out.append(h)
+        }
+        return out
+    }
+    private func ranked(_ list: [SearchHit], _ qn: String) -> [SearchHit] {
+        func score(_ h: SearchHit) -> Int {
+            let m = matches(h, qn)
+            switch h {
+            case let .artist(a):
+                let n = KosherWhitelist.normalize(a.name)
+                return n == qn ? 0 : n.hasPrefix(qn) ? 1 : m ? 2 : 5
+            case .song: return m ? 3 : 6
+            case .album: return m ? 4 : 7
+            }
+        }
+        return list.enumerated().map { ($0.offset, score($0.element), $0.element) }
+            .sorted { ($0.1, $0.0) < ($1.1, $1.0) }.map(\.2)
+    }
+    private var wordCache: [String: [String]] = [:]
+    private func words(_ h: SearchHit) -> [String] {
+        if let w = wordCache[h.id] { return w }
+        if wordCache.count > 6000 { wordCache = [:] }
+        let w = KosherWhitelist.normalize(h.text).split(separator: " ").map(String.init)
+        wordCache[h.id] = w
+        return w
+    }
+    /// Every typed word starts some word of the title or artist.
+    private func matches(_ h: SearchHit, _ qn: String) -> Bool {
+        let w = words(h)
+        return !qn.isEmpty && qn.split(separator: " ").allSatisfy { t in w.contains { $0.hasPrefix(t) } }
+    }
+    /// Your own music and what you opened from search before: shown before any network answer.
+    private func localHits(_ q: String) -> [SearchHit] {
+        let qn = KosherWhitelist.normalize(q)
+        guard qn.count >= 2 else { return [] }
+        let lib = Library.shared
+        let seen = RecentSearches.shared.items.compactMap { r -> SearchHit? in
+            switch r.kind {
+            case .artist: return .artist(ArtistItem(id: r.id, name: r.title, thumb: r.thumb))
+            case .song: return r.track.map(SearchHit.song)
+            default: return nil
+            }
+        }
+        let artists = seen.filter { if case .artist = $0 { true } else { false } } + lib.followed.map(SearchHit.artist)
+        let songs = seen.filter { if case .song = $0 { true } else { false } }
+            + (lib.recent + lib.liked + lib.downloads + lib.playlists.flatMap(\.tracks)).map(SearchHit.song)
+        func pick(_ list: [SearchHit], _ n: Int) -> [SearchHit] {
+            var out: [SearchHit] = [], ids = Set<String>()
+            for h in list where out.count < n && matches(h, qn) && ids.insert(h.id).inserted && ok(h) { out.append(h) }
+            return out
+        }
+        return pick(artists, 2) + pick(songs, 2)
+    }
+    /// Up to five completions: kosher artist names first, then YouTube's own ones that name an allowed artist.
+    private func texts(_ names: [String], _ yt: [String]) -> [String] {
+        var out: [String] = [], seen = Set<String>()
+        func add(_ s: String) { if out.count < 5, seen.insert(KosherWhitelist.normalize(s)).inserted { out.append(s.lowercased()) } }
+        names.prefix(yt.isEmpty ? 5 : 3).forEach(add)
+        yt.filter(namesAllowedArtist).forEach(add)
+        names.forEach(add)
+        return out
+    }
+    private func namesAllowedArtist(_ s: String) -> Bool {
+        let w = KosherWhitelist.normalize(s).split(separator: " ")
+        guard k.whitelist.enabled else { return true }
+        guard w.count > 1 else { return k.whitelist.allowsArtistName(s) }
+        for n in 2...max(2, min(4, w.count)) {
+            for i in 0...(w.count - n) where n <= w.count { if k.whitelist.allowsArtistName(w[i ..< i + n].joined(separator: " ")) { return true } }
+            if n == w.count { break }
+        }
+        return false
+    }
+
+    // MARK: Fetching (answers are kept 10 minutes, so deleting a letter is instant)
+    private var answers: [String: (Date, Suggest)] = [:]
+    private var inflight: [String: Task<Suggest?, Never>] = [:]
+    private func key(_ kind: String, _ q: String) -> String { kind + "|" + q.lowercased() }
+    private func cached(_ kind: String, _ q: String) -> Suggest? {
+        answers[key(kind, q)].flatMap { Date().timeIntervalSince($0.0) < 600 ? $0.1 : nil }
+    }
+    /// `kind`: "suggest", "" (everything) or a search type (song, artist, album).
+    private func fetch(_ kind: String, _ q: String) async -> Suggest? {
+        if let c = cached(kind, q) { return c }
+        let key = key(kind, q)
+        if let t = inflight[key] { return await t.value }
+        let t = Task { () -> Suggest? in
+            if kind == "suggest" { return try? await Backend.shared.call("suggest", [q], as: Suggest.self) }
+            guard let r = try? await Backend.shared.search(q, kind.isEmpty ? nil : kind) else { return nil }
+            return Suggest(songs: r.songs, albums: r.albums, artists: r.artists)
+        }
+        inflight[key] = t
+        let r = await t.value
+        inflight[key] = nil
+        if let r { if answers.count > 200 { answers = [:] }; answers[key] = (Date(), r) }
+        return r
+    }
+    /// Gets the first songs ready to play, only once you've stopped on these results.
+    private func prepareTop(_ g: Int) async {
+        try? await Task.sleep(nanoseconds: 400_000_000)
+        guard g == gen else { return }
+        Backend.shared.prepare(Array(hits.compactMap { if case let .song(t) = $0 { t } else { nil } }.prefix(4)))
+    }
+    /// Kosher versions (covers) of songs the filter hid. Several searches, so only for finished searches.
+    private func findVersions(_ g: Int) async {
+        let q = query, qn = KosherWhitelist.normalize(q)
+        async let a = fetch("", q)
+        async let b = fetch("song", q)
+        let raw = await [a, b].compactMap { $0 }.flatMap(\.songs)
+        guard g == gen else { return }
+        let kept = raw.filter(k.ok)
+        if kept.isEmpty && raw.contains(where: { $0.artists.contains { KosherWhitelist.normalize($0.name) == qn } }) { return }   // a hidden artist
+        let secs = await KosherSearch.enrich(
+            query: q, unfiltered: [KosherSearchSection(title: "Songs", songs: raw.map(Kosher.ks))],
+            filtered: kept.isEmpty ? [] : [KosherSearchSection(title: "Songs", songs: kept.map(Kosher.ks))],
+            whitelist: k.whitelist, quickPicks: hits.isEmpty ? k.home?.quickPicks ?? [] : []) { v in
+                (await self.fetch("song", v)?.songs ?? []).map(Kosher.ks)
+            }
+        guard g == gen else { return }
+        versions = secs.filter { $0.title != "Songs" }.map { Section(title: $0.title, songs: $0.songs.map(Kosher.track).filter(k.ok)) }
+    }
+}
+
+// MARK: - Screen
+
+struct SearchView: View {
+    @ObservedObject var k = Kosher.shared
+    @ObservedObject var th = Theme.shared
+    @ObservedObject var recent = RecentSearches.shared
+    @ObservedObject var lib = Library.shared
+    @StateObject private var m = SearchModel()
+    @LabState private var q = ""
+    @LabState private var searchMode = false
+    @FocusState private var focused: Bool
+    var spotify: Bool { th.style == .spotify }
+    var active: Bool { searchMode || focused || !q.isEmpty }
+    /// Results stay in a comfortable column on wide screens, like Spotify.
+    let column: CGFloat = 672
+
+    var body: some View {
+        GeometryReader { g in
+            // Room for the side pill where there's no system column beside the page.
+            let side: CGFloat = spotify && g.size.width >= 450 && g.safeAreaInsets.trailing < 40 ? max(0, 80 - max(0, (g.size.width - column) / 2)) : 0
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    if !q.isEmpty { results }
+                    else if active || !spotify { recentList.padding(.top, 8) }
+                    else { SpotifyBrowse() }
+                }
+                .frame(maxWidth: active ? column : .infinity).frame(maxWidth: .infinity)
+                .padding(.trailing, side).padding(.top, 6).padding(.bottom, 90)
+            }
+            .scrollDismissesKeyboard(.immediately)
+            .safeAreaInset(edge: .top, spacing: 0) { if spotify { header.padding(.trailing, side) } }
+        }
+        .background(th.surface)
+        .navigationTitle("Search")
+        .modifier(SystemSearch(on: !spotify, q: $q) { submit() })
+        .animation(.spring(response: 0.32, dampingFraction: 0.9), value: active)
+        .onChange(of: focused) { _, f in if f { searchMode = true } }
+        .onChange(of: q) { _, v in m.update(v) }
+        .onChange(of: k.rulesVersion) { _, _ in m.refilter() }
+        .onChange(of: k.femaleMusic) { _, _ in m.refilter() }
+        .onChange(of: k.filterEnabled) { _, _ in m.refilter() }
+    }
+
+    // The search box stays at the top while the results scroll under it.
+    var header: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if !active {
+                HStack(spacing: 12) { SpProfileDot(); Text("Search").font(.system(size: 28, weight: .bold)) }.transition(.opacity)
+            }
+            HStack(spacing: 8) {
+                HStack(spacing: 10) {
+                    if !active { Image(systemName: "magnifyingglass").font(.title3.weight(.semibold)) }
+                    TextField("", text: $q, prompt: Text("What do you want to listen to?").foregroundStyle(active ? Color.white.opacity(0.55) : Color.black.opacity(0.6)))
+                        .focused($focused).submitLabel(.search).onSubmit(submit)
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    if !q.isEmpty {
+                        Button { q = ""; focused = true } label: {
+                            Image(systemName: "xmark.circle.fill").font(.system(size: 18)).foregroundStyle(.white.opacity(0.75)).frame(width: 32, height: 40).contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                    }
+                }
+                .font(.system(size: 16)).foregroundStyle(active ? .white : .black)
+                .padding(.leading, 14).padding(.trailing, q.isEmpty ? 14 : 6).frame(height: active ? 42 : 48)
+                .background(active ? Color(white: 0.19) : .white, in: RoundedRectangle(cornerRadius: active ? 21 : 8, style: .continuous))
+                .contentShape(Rectangle())
+                .onTapGesture { focused = true }
+                if active {
+                    Button { cancel() } label: {
+                        Text("Cancel").font(.system(size: 14, weight: .medium)).foregroundStyle(.white).padding(.horizontal, 13).frame(height: 42)
+                            .modifier(Glass(shape: Capsule()))
+                    }
+                    .buttonStyle(.plain)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            if m.submitted && !q.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(SearchFilter.allCases, id: \.self) { f in
+                        Button { m.setFilter(f) } label: { SpChipLabel(text: f.rawValue, on: m.filter == f) }.buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 16).padding(.top, active ? 10 : 14).padding(.bottom, 8)
+        .frame(maxWidth: active ? column : .infinity, alignment: .leading).frame(maxWidth: .infinity)
+        .background(th.surface.ignoresSafeArea(edges: .top))
+    }
+
+    @ViewBuilder var results: some View {
+        if !m.submitted {
+            ForEach(m.suggestions, id: \.self) { s in
+                SuggestionRow(text: s, typed: m.query, pick: { q = s; m.update(s); submit() }, fill: { q = s; focused = true })
+            }
+            if !m.suggestions.isEmpty { Color.clear.frame(height: 10) }
+        }
+        ForEach(m.hits.filter(m.show)) { h in SearchHitRow(h: h) { focused = false } }
+        ForEach(Array(m.versions.enumerated()), id: \.offset) { _, s in
+            if !s.songs.isEmpty && (m.filter == .all || m.filter == .songs) {
+                Text(s.title).font(.system(size: 18, weight: .bold)).padding(.horizontal, 16).padding(.top, 20).padding(.bottom, 6)
+                ForEach(s.songs) { t in SearchHitRow(h: .song(t)) { focused = false } }
+            }
+        }
+        if m.hits.isEmpty && m.versions.isEmpty {
+            if m.waiting { if m.suggestions.isEmpty || m.submitted { ProgressView().frame(maxWidth: .infinity).padding(.top, 30) } }
+            else { Text("No kosher results for \"\(m.query)\"").foregroundStyle(.secondary).padding(16) }
+        }
+    }
+
+    func submit() { m.update(q); m.submit(); focused = false }
+    func cancel() { q = ""; m.update(""); focused = false; searchMode = false }
+
+    @ViewBuilder var recentList: some View {
+        if !recent.items.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Recent searches").font(.system(size: 22, weight: .bold)).padding(.bottom, 10)
+                ForEach(recent.items) { r in
+                    HStack(spacing: 12) {
+                        Group {
+                            if r.kind == .query { Image(systemName: "magnifyingglass").font(.system(size: 20)).foregroundStyle(.secondary).frame(width: 48, height: 48) }
+                            else { Artwork(url: r.thumb, size: 48, round: r.kind == .artist) }
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(r.title).font(.system(size: 16)).lineLimit(1)
+                            if !r.subtitle.isEmpty { Text(r.subtitle).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1) }
+                        }
+                        Spacer(minLength: 8)
+                        if r.kind == .song, let t = r.track { LikeButton(t: t) }
+                        Button { withAnimation { recent.remove(r) } } label: { Image(systemName: "xmark").font(.system(size: 17)).foregroundStyle(.secondary).frame(width: 40, height: 40) }.buttonStyle(.plain)
+                    }
+                    .padding(.vertical, 7)
+                    .contentShape(Rectangle())
+                    .onTapGesture { openRecent(r) }
+                }
+                Button("Clear recent searches") { withAnimation { recent.clear() } }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 18).frame(height: 38).overlay(Capsule().stroke(.secondary, lineWidth: 1))
+                    .buttonStyle(.plain).frame(maxWidth: .infinity).padding(.top, 14)
+            }.padding(.horizontal, 16)
+        }
+    }
+    func openRecent(_ r: RecentItem) {
+        switch r.kind {
+        case .song: recent.add(r); if let t = r.track { Player.shared.play(t) }
+        case .artist: recent.add(r); focused = false; Nav.shared.open(.artist(r.id, r.title))
+        case .album: recent.add(r); focused = false; Nav.shared.open(.album(r.id))
+        case .query: q = r.title; submit()
+        }
+    }
+}
+
+// MARK: - Rows
+
+/// Dims and shrinks slightly while pressed, like Spotify's rows.
+struct PressRow: ButtonStyle {
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label.opacity(c.isPressed ? 0.6 : 1).scaleEffect(c.isPressed ? 0.98 : 1)
+            .animation(.easeOut(duration: 0.12), value: c.isPressed)
+    }
+}
+
+/// A completion: tap to search it, or the arrow to put it in the box and keep typing.
+struct SuggestionRow: View {
+    let text: String, typed: String
+    let pick: () -> Void, fill: () -> Void
+    /// The part you typed is grey, the rest white.
+    var label: AttributedString {
+        var a = AttributedString(text)
+        a.foregroundColor = .white
+        if let r = a.range(of: typed, options: [.caseInsensitive, .anchored]) { a[r].foregroundColor = Color(white: 0.6) }
+        return a
+    }
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: pick) {
+                HStack(spacing: 16) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 17)).frame(width: 34)
+                    Text(label).font(.system(size: 16)).lineLimit(1)
+                    Spacer(minLength: 8)
+                }.frame(height: 42).contentShape(Rectangle())
+            }.buttonStyle(PressRow())
+            Button(action: fill) { Image(systemName: "arrow.up.left").font(.system(size: 16)).frame(width: 44, height: 42).contentShape(Rectangle()) }.buttonStyle(.plain)
+        }
+        .foregroundStyle(.white).padding(.leading, 14).padding(.trailing, 10)
+    }
+}
+
+struct LikeButton: View {
+    let t: Track
+    @ObservedObject var lib = Library.shared
+    var body: some View {
+        let on = lib.isLiked(t)
+        Button { lib.toggleLike(t) } label: {
+            Image(systemName: on ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 21))
+                .foregroundStyle(on ? AnyShapeStyle(spGreen) : AnyShapeStyle(.secondary)).frame(width: 40, height: 44).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+    }
+}
+
+struct SearchHitRow: View {
+    let h: SearchHit
+    let opened: () -> Void     // hides the keyboard
+    @ObservedObject var now = NowID.shared
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: open) {
+                HStack(spacing: 12) {
+                    Artwork(url: art, size: 48, round: round)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(title).font(.system(size: 16)).foregroundStyle(playing ? Theme.shared.accent : .white).lineLimit(1)
+                        Text(subtitle).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                }.contentShape(Rectangle())
+            }.buttonStyle(PressRow())
+            if case let .song(t) = h {
+                Menu { TrackMenu(t: t) } label: { Image(systemName: "ellipsis").font(.system(size: 16)).foregroundStyle(.secondary).frame(width: 40, height: 44).contentShape(Rectangle()) }
+                LikeButton(t: t)
+            }
+        }
+        .padding(.leading, 16).padding(.trailing, 10).frame(height: 63)
+    }
+    var playing: Bool { if case let .song(t) = h { now.id == t.id } else { false } }
+    var round: Bool { if case .artist = h { true } else { false } }
+    var art: String { switch h { case let .artist(a): a.thumb; case let .song(t): t.art; case let .album(a): a.thumb } }
+    var title: String { switch h { case let .artist(a): a.name; case let .song(t): t.title; case let .album(a): a.title } }
+    var subtitle: String {
+        switch h {
+        case .artist: "Artist"
+        case let .song(t): (t.videoType == "video" ? "Video • " : "Song • ") + t.artistLine
+        case let .album(a): [a.kind ?? "Album", a.artists.map(\.name).joined(separator: ", "), a.year ?? ""].filter { !$0.isEmpty }.joined(separator: " • ")
+        }
+    }
+    func open() {
+        opened()
+        switch h {
+        case let .song(t): RecentSearches.shared.add(.song(t)); Player.shared.play(t)     // similar kosher songs follow
+        case let .artist(a): RecentSearches.shared.add(.artist(a.id, a.name, a.thumb)); Nav.shared.open(.artist(a.id, a.name))
+        case let .album(a): RecentSearches.shared.add(.album(a)); Nav.shared.open(.album(a.id))
+        }
+    }
+}

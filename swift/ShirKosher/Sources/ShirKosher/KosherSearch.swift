@@ -19,33 +19,45 @@ public enum KosherSearch {
 
     /// Kosher artist names matching what the user has typed so far, best matches first.
     public static func artistSuggestions(_ query: String, limit: Int = 6, whitelist: KosherWhitelist) -> [String] {
-        if !whitelist.enabled { return [] }
-        let q = KosherWhitelist.normalize(query)
-        if q.isEmpty { return [] }
-        let rules = whitelist.rules.current()
-        let preferred = Set((rules.trusted + KosherHomeFeed.featuredNames).map(KosherWhitelist.normalize))
-        var seen = Set<String>()
-        var ranked: [(name: String, rank: Int, pref: Int, order: Int)] = []
-        for name in rules.trusted + rules.extraArtists + KosherSeed.artists {
-            let n = KosherWhitelist.normalize(name)
-            guard seen.insert(n).inserted else { continue } // distinctBy(normalize)
-            guard whitelist.allowsArtistName(name) else { continue }
-            let rank: Int
-            if n.hasPrefix(q) { rank = 0 }
-            else if n.split(separator: " ", omittingEmptySubsequences: false).contains(where: { $0.hasPrefix(q) }) { rank = 1 }
-            else if KotlinString.length(q) >= 3 && n.contains(q) { rank = 2 }
-            else { continue }
-            ranked.append((name, rank, preferred.contains(n) ? 0 : 1, ranked.count))
+        ArtistIndex(whitelist: whitelist).suggest(query, limit: limit)
+    }
+
+    /// The allowed artist names, normalised once, so looking up each typed letter is cheap.
+    public struct ArtistIndex: Sendable {
+        private struct Row: Sendable { let name: String, norm: String, pref: Int, length: Int }
+        private let rows: [Row]
+        public init(whitelist: KosherWhitelist) {
+            guard whitelist.enabled else { rows = []; return }
+            let rules = whitelist.rules.current()
+            let preferred = Set((rules.trusted + KosherHomeFeed.featuredNames).map(KosherWhitelist.normalize))
+            var seen = Set<String>(), out: [Row] = []
+            for name in rules.trusted + rules.extraArtists + KosherSeed.artists {
+                let n = KosherWhitelist.normalize(name)
+                guard seen.insert(n).inserted else { continue } // distinctBy(normalize)
+                guard whitelist.allowsArtistName(name) else { continue }
+                out.append(Row(name: name, norm: n, pref: preferred.contains(n) ? 0 : 1, length: KotlinString.length(name)))
+            }
+            rows = out
         }
-        // Kotlin's sortedWith is stable, so ties keep list order.
-        ranked.sort { a, b in
-            if a.rank != b.rank { return a.rank < b.rank }
-            if a.pref != b.pref { return a.pref < b.pref }
-            let la = KotlinString.length(a.name), lb = KotlinString.length(b.name)
-            if la != lb { return la < lb }
-            return a.order < b.order
+        public func suggest(_ query: String, limit: Int = 6) -> [String] {
+            let q = KosherWhitelist.normalize(query)
+            if q.isEmpty { return [] }
+            let long = KotlinString.length(q) >= 3
+            var ranked: [(row: Row, rank: Int, order: Int)] = []
+            for r in rows {
+                let rank: Int
+                if r.norm.hasPrefix(q) { rank = 0 }
+                else if r.norm.contains(" " + q) { rank = 1 }
+                else if long && r.norm.contains(q) { rank = 2 }
+                else { continue }
+                ranked.append((r, rank, ranked.count))
+            }
+            // Kotlin's sortedWith is stable, so ties keep list order.
+            ranked.sort { a, b in
+                (a.rank, a.row.pref, a.row.length, a.order) < (b.rank, b.row.pref, b.row.length, b.order)
+            }
+            return ranked.prefix(limit).map(\.row.name)
         }
-        return ranked.prefix(limit).map(\.name)
     }
 
     /// The title cleaning used to look for kosher covers of hidden songs ("Song (Official Video) - X" -> "Song").
