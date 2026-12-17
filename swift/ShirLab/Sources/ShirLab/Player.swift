@@ -137,18 +137,33 @@ final class Player: ObservableObject {
         if index > 0 { index -= 1; start() } else { seek(0) }
     }
     func toggle() { isPlaying ? pause() : resume() }
-    func pause() { player.pause(); isPlaying = false; updateNowPlaying(); saveSession() }
+    /// A playback command sent by the admin from the Shir admin page.
+    func remote(action: String, trackId: String, title: String, artist: String, posSec: Double?) {
+        switch action {
+        case "pause": pause()
+        case "resume": resume()
+        case "toggle": toggle()
+        case "next": next()
+        case "prev", "previous": previous()
+        case "seek": if let s = posSec { seek(s) }
+        case "play", "playTrack":
+            if trackId.isEmpty { resume() }
+            else { play(Track(id: trackId, title: title.isEmpty ? "Track" : title, artists: [ArtistRef(name: artist, id: "")], album: nil, thumb: "", duration: 0, videoType: nil)) }
+        default: break
+        }
+    }
+    func pause() { player.pause(); isPlaying = false; updateNowPlaying(); saveSession(); ShirActivity.shared.onPlayback() }
     func resume() {
         guard player.currentItem != nil else { if current != nil { start() }; return }
         try? AVAudioSession.sharedInstance().setActive(true)
-        player.play(); isPlaying = true; updateNowPlaying()
+        player.play(); isPlaying = true; updateNowPlaying(); ShirActivity.shared.onPlayback()
     }
-    func seek(_ s: Double) { player.seek(to: CMTime(seconds: s, preferredTimescale: 600)); time = s; updateNowPlaying() }
+    func seek(_ s: Double) { player.seek(to: CMTime(seconds: s, preferredTimescale: 600)); time = s; updateNowPlaying(); ShirActivity.shared.onPlayback() }
 
     private func trackEnded() {
         if sleepAtSongEnd { sleepAtSongEnd = false; pause(); return }
         if repeatOne { seek(0); player.play(); return }
-        if index + 1 < queue.count || shuffle { next() } else { isPlaying = false; updateNowPlaying() }
+        if index + 1 < queue.count || shuffle { next() } else { isPlaying = false; updateNowPlaying(); ShirActivity.shared.onPlayback() }
     }
 
     // MARK: Loading
@@ -158,6 +173,7 @@ final class Player: ObservableObject {
         player.pause(); player.replaceCurrentItem(with: nil)
         time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; isPlaying = false; loading = true
         Library.shared.addRecent(t)
+        ShirActivity.shared.onTrackChanged(t)
         updateNowPlaying()
         let t0 = Date()
         loadTask = Task { [weak self] in

@@ -573,8 +573,9 @@ struct SpotifyRail: View {
     @LabState private var fingerY: CGFloat = 0
     @LabState private var hold: Task<Void, Never>?
     let items: [(AppTab, String)] = [(.home, "Home"), (.search, "Search"), (.library, "Library")]
-    var itemH: CGFloat { held ? 62 : 54 }
-    var width: CGFloat { held ? 80 : 56 }
+    // Measured from Spotify on the Duo: resting 47 pt wide, 50 pt per tab; held 76 pt wide, 58 pt per tab.
+    var itemH: CGFloat { held ? 58 : 50 }
+    var width: CGFloat { held ? 76 : 47 }
     var sel: Int { items.firstIndex { $0.0 == tab } ?? 0 }
     func index(_ y: CGFloat) -> Int { max(0, min(items.count - 1, Int(y / itemH))) }
     var under: Int { held ? index(fingerY) : sel }
@@ -582,20 +583,20 @@ struct SpotifyRail: View {
         held ? min(max(itemH / 2, fingerY), itemH * (CGFloat(items.count) - 0.5)) : itemH * (CGFloat(sel) + 0.5)
     }
     var body: some View {
-        VStack(alignment: .center, spacing: 12) {
+        VStack(alignment: .center, spacing: 13) {
             ZStack(alignment: .top) {
                 // 1. the pill (glass)
                 Capsule().fill(Color.clear)
                     .frame(width: width, height: itemH * CGFloat(items.count) + 8)
                     .modifier(Glass(shape: Capsule()))
                 // dark dot behind the selected tab while resting
-                Circle().fill(Color.black.opacity(0.55)).frame(width: 46, height: 46)
-                    .offset(y: 4 + lensCenter - 23)
+                Capsule().fill(Color.black.opacity(0.55)).frame(width: 41, height: 54)
+                    .offset(y: 4 + lensCenter - 27)
                     .opacity(held ? 0 : 1)
                 // 2. the lens: a clear glass drop, wider than the pill, with a rainbow fringe; grows out of the selected tab
                 SpLens()
-                    .frame(width: width * 1.32, height: itemH + 26)
-                    .offset(y: 4 + lensCenter - (itemH + 26) / 2)
+                    .frame(width: 90, height: 85)
+                    .offset(y: 4 + lensCenter - 85 / 2)
                     .scaleEffect(held ? 1 : 0.6, anchor: .center)
                     .opacity(held ? 1 : 0)
                     .allowsHitTesting(false)
@@ -604,8 +605,8 @@ struct SpotifyRail: View {
                     ForEach(Array(items.enumerated()), id: \.offset) { i, it in
                         let on = i == under
                         VStack(spacing: 3) {
-                            SpTabIcon(tab: it.0, filled: on).frame(width: 24, height: 24)
-                            if held { Text(it.1).font(.system(size: 11, weight: .bold)).lineLimit(1).fixedSize().transition(.opacity.combined(with: .scale(scale: 0.8))) }
+                            SpTabIcon(tab: it.0, filled: on).frame(width: 22, height: 22)
+                            if held { Text(it.1).font(.system(size: 13, weight: .semibold)).lineLimit(1).fixedSize().transition(.opacity.combined(with: .scale(scale: 0.8))) }
                         }
                         .foregroundStyle(.white)
                         .scaleEffect(held && on ? 1.12 : 1)
@@ -613,7 +614,7 @@ struct SpotifyRail: View {
                     }
                 }.padding(.top, 4)
             }
-            .frame(width: width * 1.32, height: itemH * CGFloat(items.count) + 8, alignment: .top)
+            .frame(width: 90, height: itemH * CGFloat(items.count) + 8, alignment: .top)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { v in
@@ -621,10 +622,10 @@ struct SpotifyRail: View {
                     if hold == nil && !held {
                         hold = Task { @MainActor in
                             try? await Task.sleep(nanoseconds: 130_000_000)
-                            if !Task.isCancelled { fingerY = itemH * (CGFloat(sel) + 0.5) * 62 / 54; withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) { held = true } }
+                            if !Task.isCancelled { fingerY = itemH * (CGFloat(sel) + 0.5) * 58 / 50; withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) { held = true; RailState.shared.held = true } }
                         }
                     }
-                    if !held && abs(v.translation.height) > 6 { hold?.cancel(); withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) { held = true } }
+                    if !held && abs(v.translation.height) > 6 { hold?.cancel(); withAnimation(.spring(response: 0.32, dampingFraction: 0.62)) { held = true; RailState.shared.held = true } }
                     if held {
                         if index(y) != index(fingerY) { Haptics.tab() }
                         fingerY = y
@@ -634,22 +635,28 @@ struct SpotifyRail: View {
                     hold?.cancel(); hold = nil
                     let t = items[held ? index(fingerY) : index(v.location.y - 4)].0
                     if t != tab { Haptics.tab() } else { Nav.shared.paths[t.rawValue] = [] }
-                    withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { tab = t; held = false }
+                    withAnimation(.spring(response: 0.4, dampingFraction: 0.7)) { tab = t; held = false; RailState.shared.held = false }
                 })
             .animation(.interactiveSpring(response: 0.2, dampingFraction: 0.72), value: fingerY)
             Button { withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { tab = .settings } } label: {
                 Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 20)).foregroundStyle(.white)
-                    .frame(width: 56, height: 56)
+                    .frame(width: 47, height: 47)
                     .modifier(Glass(shape: Circle()))
             }.buttonStyle(.plain)
         }
     }
 }
 
+/// Lets the mini player move aside while the pill is held wide.
+@MainActor final class RailState: ObservableObject {
+    static let shared = RailState()
+    @Published var held = false
+}
+
 /// Spotify's lens: an almost-round squircle of clear glass with a thin rainbow fringe and a bright top edge.
 struct SpLens: View {
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 34, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 40, style: .continuous)
         ZStack {
             if #available(iOS 26.0, *) {
                 Color.clear.glassEffect(.clear, in: shape)

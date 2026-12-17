@@ -6,6 +6,7 @@ struct ShirApp: App {
         _ = Backend.shared
         _ = Player.shared
         _ = Kosher.shared
+        ShirActivity.shared.start()
     }
     var body: some Scene { WindowGroup { RootView() } }
 }

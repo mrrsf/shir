@@ -233,7 +233,7 @@ struct SearchView: View {
                 }
             }.padding(.vertical).padding(.bottom, 80)
         }
-        .ignoresSafeArea(.container, edges: .trailing)
+        // Keeps clear of the Duo's system column (clock) like Spotify's search page.
         .scrollDismissesKeyboard(.immediately)
         .background(th.surface)
         .navigationTitle("Search")
@@ -465,6 +465,7 @@ struct SettingsView: View {
     @ObservedObject var k = Kosher.shared
     @ObservedObject var p = Player.shared
     @ObservedObject var lib = Library.shared
+    @ObservedObject var act = ShirActivity.shared
     @LabState private var pw = ""
     @LabState private var pwWrong = false
     var version: String {
@@ -486,6 +487,11 @@ struct SettingsView: View {
             }
             Section(footer: Text("When the queue ends, keep playing similar kosher songs.")) {
                 Toggle("Autoplay similar songs", isOn: $p.radio)
+            }
+            Section(footer: Text(act.enabled
+                ? "On. The app admin can see what you're playing and can control playback (pause, skip, change the song) from their side."
+                : "Off. When the admin turns this on, they can see what you're playing and control playback from their side.")) {
+                LabeledContent("Listening activity", value: act.enabled ? "On" : "Off")
             }
             Section("Admin") {
                 if k.adminUnlocked {
@@ -653,6 +659,7 @@ struct RootView: View {
     @LabState private var showPlayer = false
     @ObservedObject var prefs = Prefs.shared
     @ObservedObject var nav = Nav.shared
+    @ObservedObject var rail = RailState.shared
     @LabState private var sideWide = false
     @LabState private var spRail = false
     @LabState private var railLeft = false
@@ -707,7 +714,8 @@ struct RootView: View {
                 stack(.settings) { SettingsView() }
             }
             .safeAreaInset(edge: .bottom) {
-                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { showPlayer = true } }.padding(railLeft ? .leading : .trailing, th.style == .spotify && spRail ? 90 : 0).padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
+                if player.current != nil && !(showPlayer && sideWide) { miniBar { withAnimation(.spring(response: 0.45, dampingFraction: 0.86)) { showPlayer = true } }.padding(railLeft ? .leading : .trailing, th.style == .spotify && spRail ? (rail.held ? 118 : 90) : 0)   // the bar moves aside when the pill widens, like Spotify
+                    .animation(.spring(response: 0.3, dampingFraction: 0.8), value: rail.held).padding(.bottom, 6).ignoresSafeArea(.container, edges: .trailing) }
             }
             if th.style != .spotify { NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing) }
             else if !spRail { SpotifyNavBar(tab: $tab) }
