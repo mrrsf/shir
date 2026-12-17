@@ -21,12 +21,18 @@ targets:
       path: build/Info.plist
       properties:
         CFBundleDisplayName: Shir
+        CADisableMinimumFrameDurationOnPhone: true      # 120 fps on ProMotion iPhones, as in Info.plist
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UIBackgroundModes: [audio]
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    # Same keychain group as the builds made on the Pi, so an update doesn't sign anyone out.
+    entitlements:
+      path: build/Shir.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)*"]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.shirmusic.app

@@ -26,6 +26,7 @@ import UIKit
     private var pictureFrom: CGFloat = 0   // where `p` was when the picture was taken
     private var link: CADisplayLink?
     private var target: CGFloat = 0, speed: CGFloat = 0, last: CFTimeInterval = 0, wait = 0
+    private var settled: CFTimeInterval = 0
     private let omega: CGFloat = 15        // settles in about 0.4 s without bouncing, as measured from Spotify
 
     func register(_ v: UIView?, tab: Int) { navs[tab] = Weak(view: v) }
@@ -68,6 +69,7 @@ import UIKit
         }
         PanelLayout.shared.narrow = p == 0
         wait = 2   // let the new layout settle before anything moves
+        settled = CACurrentMediaTime() + 0.05
         apply()
     }
 
@@ -93,7 +95,21 @@ import UIKit
             Task { try? await Task.sleep(nanoseconds: 60_000_000); if self.link == nil && self.p == self.target { self.clearPicture() } }
         } else { clearPicture() }
     }
-    private func clearPicture() { picture?.removeFromSuperview(); picture = nil }
+    private func clearPicture() { picture?.removeFromSuperview(); picture = nil; refreshEdges() }
+
+    /// iOS works out a page's side margins (and where its scroll bar goes) from where the page is drawn. If it did that
+    /// while the page was still moved over, the scroll bar stayed in the middle of the screen: have it look again at rest.
+    private func refreshEdges() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.link == nil, self.picture == nil, let v = self.navs[self.tab]?.view, v.window != nil,
+                  let nc = v.next as? UINavigationController else { return }
+            let insets = nc.additionalSafeAreaInsets
+            nc.additionalSafeAreaInsets.right = insets.right + 1
+            v.layoutIfNeeded()
+            nc.additionalSafeAreaInsets = insets
+            v.layoutIfNeeded()
+        }
+    }
 
     private func apply() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
@@ -101,7 +117,9 @@ import UIKit
             s.layer.transform = CATransform3DMakeTranslation(shift * (p - pictureFrom), 0, 0)
             s.alpha = 1 - min(1, max(0, (abs(p - pictureFrom) - 0.08) / 0.5))
         }
-        let x = PanelLayout.shared.narrow ? shift * (p - 1) : shift * p
+        // While the new layout settles (hidden under the picture) the page stays where it really is.
+        let hidden = picture != nil && CACurrentMediaTime() < settled
+        let x = hidden ? 0 : PanelLayout.shared.narrow ? shift * (p - 1) : shift * p
         for (t, w) in navs {
             // sublayerTransform moves what's drawn without changing any frame, so nothing is laid out again.
             w.view?.layer.sublayerTransform = t == tab && x != 0 ? CATransform3DMakeTranslation(x, 0, 0) : CATransform3DIdentity

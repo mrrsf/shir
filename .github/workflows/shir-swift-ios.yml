@@ -78,6 +78,22 @@ jobs:
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" "${AUTH[@]}"
           ls -la "$RUNNER_TEMP/out"
 
+      - name: Check the app before publishing
+        run: |
+          mkdir "$RUNNER_TEMP/check" && cd "$RUNNER_TEMP/check" && unzip -q "$RUNNER_TEMP"/out/*.ipa && cd Payload/*.app
+          get() { /usr/libexec/PlistBuddy -c "Print :$1" Info.plist; }
+          [ "$(get CFBundleIdentifier)" = "com.shirmusic.app" ]
+          [ "$(get CFBundleShortVersionString)" = "$VER" ]
+          [ "$(get CADisableMinimumFrameDurationOnPhone)" = "true" ]
+          [ "$(get UIBackgroundModes:0)" = "audio" ]
+          get DTSDKName | grep -q "iphoneos27.2"
+          [ -n "$(find . -name shir.js)" ]
+          [ -n "$(find . -name kosher_seed.json)" ]
+          codesign --verify --deep --strict .
+          codesign -d --entitlements - --xml . 2>/dev/null > "$RUNNER_TEMP/check/ent.plist"
+          /usr/libexec/PlistBuddy -c "Print :keychain-access-groups:0" "$RUNNER_TEMP/check/ent.plist" | grep -qE '^[A-Z0-9]{10}\.\*$'
+          echo "All checks passed for Shir $VER"
+
       - uses: google-github-actions/setup-gcloud@v2
 
       - name: Publish install page
