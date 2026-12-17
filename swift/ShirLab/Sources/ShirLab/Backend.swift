@@ -74,11 +74,22 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     @Published var ready = false
     @Published var log: [String] = []
     let webView: WKWebView
-    private let session: URLSession = {
+    /// Network session for everything the YouTube engine fetches. Replaced with a fresh one whenever the app comes
+    /// back from the background: iOS drops the open connections while Shir is away, and requests on the old ones
+    /// would hang until they time out (pages stuck loading while songs still played).
+    nonisolated(unsafe) private var session: URLSession = Backend.makeSession()
+    nonisolated static func makeSession() -> URLSession {
         let c = URLSessionConfiguration.default
         c.httpCookieStorage = HTTPCookieStorage.shared
+        c.timeoutIntervalForRequest = 12
+        c.waitsForConnectivity = false
         return URLSession(configuration: c)
-    }()
+    }
+    func freshSession() {
+        let old = session
+        session = Backend.makeSession()
+        old.finishTasksAndInvalidate()
+    }
     private var readyWaiters: [CheckedContinuation<Void, Never>] = []
 
     // Audio download jobs (see DownloadJob).
@@ -96,7 +107,10 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         loadPage()
         // iOS may kill the hidden page while Shir is in the background; check it whenever the app comes back.
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkAlive() }
+            MainActor.assumeIsolated { self?.freshSession(); self?.checkAlive() }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.freshSession() }
         }
     }
 
@@ -332,7 +346,21 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         for (k, v) in d["headers"] as? [String: String] ?? [:] { req.setValue(v, forHTTPHeaderField: k) }
         if req.value(forHTTPHeaderField: "User-Agent") == nil { req.setValue(webView.customUserAgent, forHTTPHeaderField: "User-Agent") }
         if let b = d["body"] as? String { req.httpBody = Data(base64Encoded: b) }
-        session.dataTask(with: req) { data, resp, err in
+        send(req, retry: true, replyHandler)
+    }
+    /// Runs one request for the page; a timeout or dropped connection is retried once on a fresh session.
+    private func send(_ req: URLRequest, retry: Bool, _ replyHandler: @escaping (Any?, String?) -> Void) {
+        session.dataTask(with: req) { [weak self] data, resp, err in
+            if let e = err as? URLError, resp == nil, retry,
+               [.timedOut, .networkConnectionLost, .notConnectedToInternet, .cannotConnectToHost, .secureConnectionFailed].contains(e.code) {
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.addLog("net retry after \(e.code.rawValue): \(req.url?.host ?? "")")
+                    self.freshSession()
+                    self.send(req, retry: false, replyHandler)
+                }
+                return
+            }
             let http = resp as? HTTPURLResponse
             var headers: [String: String] = [:]
             for (k, v) in http?.allHeaderFields ?? [:] where "\(k)".lowercased() != "content-encoding" { headers["\(k)"] = "\(v)" }

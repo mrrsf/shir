@@ -343,39 +343,35 @@ struct SpotifyPlayer: View {
     @Environment(\.dismiss) private var dismiss
     @LabState private var showQueue = false
     @LabState private var editingQueue = false
+    @LabState private var sheetFor: Track?
     @LabState private var showLyrics = false
     @LabState private var dragging: Double?
     func fmt(_ s: Double) -> String { let s = Int(max(0, s)); return String(format: "%d:%02d", s / 60, s % 60) }
     var body: some View {
-        GeometryReader { g in
-            let w = g.size.width
+        GeometryReader { g0 in
+            // Full-screen player on a wide/outer screen (iPhone Duo): like Spotify, the close and … buttons sit in a
+            // column on the right where the tab pill normally is, and the player keeps to the left of it.
+            let rail = onClose == nil && (g0.size.width >= 450 || (g0.size.width >= 340 && g0.size.height / max(1, g0.size.width) < 1.8))
+            let railW: CGFloat = rail ? 90 : 0
+            let w = g0.size.width - railW
+            let g = (size: CGSize(width: w, height: g0.size.height), _x: 0)
             let art = min(w - 48, g.size.height * 0.45)
+            HStack(spacing: 0) {
             ScrollView(showLyrics || showQueue ? [] : .vertical, showsIndicators: false) {
             VStack(spacing: 0) {
             VStack(spacing: 0) {
                 HStack {
-                    Button { if let onClose { onClose() } else { dismiss() } } label: { Image(systemName: "chevron.down").font(.system(size: 20, weight: .semibold)) }
+                    if !rail { Button { if let onClose { onClose() } else { dismiss() } } label: { Image(systemName: "chevron.down").font(.system(size: 20, weight: .semibold)) } }
                     Spacer()
                     VStack(spacing: 1) {
-                        Text("PLAYING FROM ARTIST").font(.system(size: 10, weight: .semibold)).tracking(1).foregroundStyle(.white.opacity(0.8))
-                        Text(p.current?.artists.first?.name ?? "").font(.subheadline.weight(.bold)).lineLimit(1)
+                        if !rail { Text("PLAYING FROM ARTIST").font(.system(size: 10, weight: .semibold)).tracking(1).foregroundStyle(.white.opacity(0.8)) }
+                        Text((rail ? p.current?.album?.name : nil) ?? p.current?.artists.first?.name ?? "").font(rail ? .system(size: 16, weight: .bold) : .subheadline.weight(.bold)).lineLimit(1)
                             .onTapGesture { if let t = p.current { Nav.shared.openArtist(of: t) } }
                     }
                     Spacer()
-                    Menu {
-                        if let t = p.current {
-                            Button { lib.isDownloaded(t) ? lib.removeDownload(t) : lib.download(t) } label: { Label(lib.isDownloaded(t) ? "Remove download" : "Download", systemImage: "arrow.down.circle") }
-                            Button { p.radio.toggle() } label: { Label(p.radio ? "Autoplay on" : "Autoplay off", systemImage: "dot.radiowaves.left.and.right") }
-                            Button { p.startSongRadio() } label: { Label("Go to song radio", systemImage: "antenna.radiowaves.left.and.right") }
-                            Menu {
-                                ForEach([5, 15, 30, 45, 60], id: \.self) { m in Button("\(m) minutes") { p.setSleep(minutes: m) } }
-                                Button("End of song") { p.setSleepAtSongEnd() }
-                                if p.sleepLabel != nil { Button("Turn off timer", role: .destructive) { p.setSleep(minutes: nil) } }
-                            } label: { Label(p.sleepLabel.map { "Sleep timer: \($0)" } ?? "Sleep timer", systemImage: "moon.zzz") }
-                        }
-                    } label: { Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).frame(width: 30, height: 30) }
+                    if !rail { Button { sheetFor = p.current } label: { Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).frame(width: 30, height: 30) }.buttonStyle(.plain) }
                 }
-                .foregroundStyle(.white).padding(.top, 14).padding(.bottom, 10)
+                .foregroundStyle(.white).padding(.top, rail ? 22 : 14).padding(.bottom, 10)
 
                 if showLyrics {
                     LyricsView { showLyrics = false }
@@ -452,9 +448,25 @@ struct SpotifyPlayer: View {
             .padding(.horizontal, w < 430 ? 16 : 24)
             .frame(maxWidth: 640).frame(maxWidth: .infinity)
             }
+            if rail {
+                VStack(spacing: 14) {
+                    Button { if let onClose { onClose() } else { dismiss() } } label: {
+                        Image(systemName: "chevron.down").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 52, height: 52).modifier(Glass(shape: Circle()))
+                    }.buttonStyle(.plain)
+                    Button { sheetFor = p.current } label: {
+                        Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).foregroundStyle(.white)
+                            .frame(width: 52, height: 52).modifier(Glass(shape: Circle()))
+                    }.buttonStyle(.plain)
+                    Spacer()
+                }
+                .frame(width: railW).padding(.top, 110)
+            }
+            }
         }
         .background(LinearGradient(colors: [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .preferredColorScheme(.dark)
+        .sheet(item: $sheetFor) { t in SpTrackSheet(t: t, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } }) }
     }
     var queue: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -940,6 +952,7 @@ struct SpotifyAlbum: View {
 struct SpotifySongList: View {
     let songs: [Track]
     var playlist: Playlist? = nil
+    @LabState private var sheetFor: Track?
     @ObservedObject var now = NowID.shared
     @ObservedObject var lib = Library.shared
     var body: some View {
@@ -955,15 +968,20 @@ struct SpotifySongList: View {
                         }
                     }
                     Spacer(minLength: 8)
-                    Menu {
-                        TrackMenu(t: t)
-                        if let p = playlist { Button(role: .destructive) { lib.remove(t, from: p) } label: { Label("Remove from this playlist", systemImage: "minus.circle") } }
-                    } label: { Image(systemName: "ellipsis").foregroundStyle(spGray).frame(width: 36, height: 36) }
+                    if let p = playlist {
+                        Menu {
+                            TrackMenu(t: t)
+                            Button(role: .destructive) { lib.remove(t, from: p) } label: { Label("Remove from this playlist", systemImage: "minus.circle") }
+                        } label: { Image(systemName: "ellipsis").foregroundStyle(spGray).frame(width: 36, height: 36) }
+                    } else {
+                        Button { sheetFor = t } label: { Image(systemName: "ellipsis").foregroundStyle(spGray).frame(width: 36, height: 36) }.buttonStyle(.plain)
+                    }
                 }
                 .contentShape(Rectangle())
                 .onTapGesture { Player.shared.play(songs, at: i) }
             }
         }
+        .sheet(item: $sheetFor) { t in SpTrackSheet(t: t) }
     }
 }
 
