@@ -250,8 +250,45 @@ async function musixmatch(t, a, d) {
   const plain = c['track.lyrics.get']?.message?.body?.lyrics?.lyrics_body || null;
   return synced || plain ? { source: 'Musixmatch', synced, plain } : null;
 }
+// Musixmatch the way the "musicxmatch-api" project does it: read the website's signing key out of its own scripts,
+// then sign each request (HMAC-SHA256 of url + yyyymmdd). Used when the free desktop token isn't given out.
+let mxwSecret = null, mxwSecretAt = 0;
+const MXW_UA = { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36', Cookie: 'mxm_bab=AB' };
+async function mxwKey() {
+  if (mxwSecret && Date.now() - mxwSecretAt < 12 * 3600e3) return mxwSecret;
+  const page = await netFetch('https://www.musixmatch.com/search', { headers: MXW_UA }); if (!page.ok) { log('musixmatch web: page ' + page.status); return null; }
+  const html = await page.text();
+  const srcs = [...html.matchAll(/src="([^"]+\.js)"/g)].map(m => m[1]);
+  for (const src of srcs) {
+    const r = await netFetch(src.startsWith('http') ? src : 'https://www.musixmatch.com' + src, { headers: MXW_UA }); if (!r.ok) continue;
+    const m = (await r.text()).match(/from\(\s*"([^"]+)"\s*\.split/);
+    if (m) { mxwSecret = atob(m[1].split('').reverse().join('')); mxwSecretAt = Date.now(); return mxwSecret; }
+  }
+  log('musixmatch web: key not found'); return null;
+}
+async function mxwGet(ep) {
+  const key = await mxwKey(); if (!key) return null;
+  const url = 'https://www.musixmatch.com/ws/1.1/' + ep + (ep.includes('?') ? '&' : '?') + 'app_id=community-app-v1.0&format=json';
+  const d = new Date(), stamp = '' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(url + stamp)))));
+  const r = await netFetch(url + '&signature=' + encodeURIComponent(sig) + '&signature_protocol=sha256', { headers: MXW_UA });
+  const text = await r.text(); try { return JSON.parse(text); } catch { log('musixmatch web: not json (' + r.status + ')'); return null; }
+}
+async function musixmatchWeb(t, a, d) {
+  const s = await mxwGet('track.search?f_has_lyrics=true&page_size=5&page=1&q_track=' + encodeURIComponent(cleanT(t)) + '&q_artist=' + encodeURIComponent(a));
+  const list = (s?.message?.body?.track_list || []).map(x => x.track);
+  const norm = (x) => (x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+  const want = norm(cleanT(t)), an = norm(a).split(' ')[0];
+  const tr = list.find(x => { const g = norm(x.track_name); return g && (g.includes(want) || want.includes(g)) && (!an || norm(x.artist_name).includes(an)) && (!d || !x.track_length || Math.abs(x.track_length - d) <= 8); });
+  if (!tr) return null;
+  let synced = null, plain = null;
+  if (tr.has_subtitles) { const sub = await mxwGet('track.subtitle.get?subtitle_format=lrc&track_id=' + tr.track_id); synced = sub?.message?.body?.subtitle?.subtitle_body || null; }
+  if (!synced) { const ly = await mxwGet('track.lyrics.get?track_id=' + tr.track_id); plain = ly?.message?.body?.lyrics?.lyrics_body || null; }
+  return synced || plain ? { source: 'Musixmatch', synced, plain } : null;
+}
 const providers = {
-  'Musixmatch': async (id, t, a, d) => musixmatch(t, a, d),
+  'Musixmatch': async (id, t, a, d) => (await musixmatch(t, a, d).catch(() => null)) || musixmatchWeb(t, a, d),
   'LRCLib': async (id, t, a, d) => lrclibGet(t, a, d),
   'LRCLib search': async (id, t, a, d) => lrclibSearch(t, a, d),
   'YouTube Music': async (id) => ytLyrics(id),
