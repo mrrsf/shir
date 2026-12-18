@@ -848,6 +848,7 @@ struct SpLyricsCard: View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Lyrics").font(.headline.bold())
+                if let r = s.current { Text("· \(r.source)").font(.subheadline.weight(.semibold)).opacity(0.7).lineLimit(1) }
                 Spacer()
                 Image(systemName: "arrow.up.left.and.arrow.down.right").font(.subheadline.weight(.bold))
                     .frame(width: 32, height: 32).background(.black.opacity(0.25), in: Circle())

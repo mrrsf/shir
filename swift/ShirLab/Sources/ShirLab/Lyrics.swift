@@ -35,6 +35,8 @@ enum LRC {
     @Published var chosen = 0
     @Published var loading = false
     @Published var forId: String?
+    /// The lyrics being shown.
+    var current: LyricsResult? { results.isEmpty ? nil : results[min(chosen, results.count - 1)] }
     private var cache: [String: [LyricsResult]] = [:]
 
     func load(_ t: Track) {
@@ -98,24 +100,8 @@ struct LyricsView: View {
             HStack {
                 Text("Lyrics").font(.title2.bold())
                 Spacer()
+                if !s.results.isEmpty { LyricsSourceMenu() }
                 TonalButton(icon: "chevron.down", size: 44) { withAnimation { close() } }
-            }
-            if s.results.count > 1 {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        ForEach(Array(s.results.enumerated()), id: \.offset) { i, r in
-                            Button { s.chosen = i } label: {
-                                HStack(spacing: 4) {
-                                    Text(r.source)
-                                    if r.synced != nil { Image(systemName: "clock") }
-                                }
-                                .font(.subheadline.weight(.semibold))
-                                .padding(.horizontal, 12).padding(.vertical, 7)
-                                .background(Capsule().fill(.white.opacity(i == s.chosen ? 0.3 : 0.1)))
-                            }.buttonStyle(Press())
-                        }
-                    }
-                }
             }
             content
         }
@@ -184,6 +170,33 @@ struct SyncedLyrics: View {
                 withAnimation(.spring(response: 0.5, dampingFraction: 0.9)) { cur = c; proxy.scrollTo(max(c, 0), anchor: .center) }
             }
             .onAppear { cur = Self.line(lines, Player.shared.time); proxy.scrollTo(max(cur, 0), anchor: .center) }
+        }
+    }
+}
+
+/// Small menu next to the lyrics: shows where they come from and lets you pick another source.
+struct LyricsSourceMenu: View {
+    @ObservedObject var s = LyricsStore.shared
+    var body: some View {
+        if let cur = s.current {
+            Menu {
+                Picker("Lyrics source", selection: $s.chosen) {
+                    ForEach(Array(s.results.enumerated()), id: \.offset) { i, r in
+                        Label(r.synced != nil ? "\(r.source) · synced" : r.source,
+                              systemImage: r.synced != nil ? "clock" : "text.alignleft").tag(i)
+                    }
+                }
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: cur.synced != nil ? "clock" : "text.alignleft")
+                    Text(cur.source).lineLimit(1)
+                    if s.results.count > 1 { Image(systemName: "chevron.down").font(.caption2.weight(.bold)) }
+                }
+                .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background(Capsule().fill(.white.opacity(0.15)))
+            }
+            .accessibilityLabel("Lyrics from \(cur.source)")
         }
     }
 }

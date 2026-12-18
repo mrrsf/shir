@@ -283,6 +283,14 @@ enum MXM {
         return re.matches(in: s, range: NSRange(s.startIndex..., in: s)).compactMap { Range($0.range(at: 1), in: s).map { String(s[$0]) } }
     }
 
+    /// The start of a non-JSON reply as one line, to see what a refusal page says (no token is ever in it).
+    static func snippet(_ d: Data) -> String {
+        let t = String(decoding: d.prefix(4000), as: UTF8.self)
+        let title = first(#"<title>([^<]{1,120})</title>"#, in: t)
+        let s = (title ?? t).replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
+        return String(s.prefix(100))
+    }
+
     /// Same output as JS `URLSearchParams` (application/x-www-form-urlencoded).
     static func form(_ s: String) -> String {
         var out = ""
@@ -352,16 +360,31 @@ actor MusixmatchAPI {
         return s?.isEmpty == false ? s : nil
     }
 
+    /// Set once musixmatch.com has refused the app's own requests: from then on they go through the web view.
+    private var useWeb = false
+
     private func get(_ url: String, headers: [String: String]) async throws -> (Int, Data) {
         guard let u = URL(string: url) else { throw MXMError(description: "bad url") }
+        let site = u.host == "www.musixmatch.com"
+        let webHeaders = headers.filter { $0.key.lowercased().hasPrefix("x-mxm") }   // the browser sets its own User-Agent etc.
+        if useWeb, site { return try await MXMWebTransport.get(url, headers: webHeaders) }
         var req = URLRequest(url: u, timeoutInterval: 20)
         for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+        let status: Int, data: Data
         do {
             let (d, r) = try await MXM.session.data(for: req)
-            return ((r as? HTTPURLResponse)?.statusCode ?? 0, d)
+            (status, data) = ((r as? HTTPURLResponse)?.statusCode ?? 0, d)
         } catch let e as URLError where e.code == .timedOut {
             throw MXMError(description: "Musixmatch request timed out")
         }
+        // Musixmatch's bot protection blocks some networks unless the request comes from a real browser.
+        if site, [403, 429, 503].contains(status), data.first != UInt8(ascii: "{") {
+            let why = MXM.snippet(data)
+            await MainActor.run { Backend.shared.addLog("musixmatch: site refused the app (HTTP \(status): \(why)), using the web view") }
+            useWeb = true
+            return try await MXMWebTransport.get(url, headers: webHeaders)
+        }
+        return (status, data)
     }
 
     private func query(_ endpoint: String, _ params: [(String, String)], login: MusixmatchLogin, retryWith: Secret? = nil) async throws -> Any? {
@@ -378,7 +401,7 @@ actor MusixmatchAPI {
         guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let msg = json["message"] as? [String: Any],
               let code = ((msg["header"] as? [String: Any])?["status_code"] as? NSNumber)?.intValue else {
-            throw MXMError(description: "Musixmatch returned an invalid response (HTTP \(status))")
+            throw MXMError(description: "Musixmatch returned an invalid response (HTTP \(status): \(MXM.snippet(data)))")
         }
         if code == 401 || code == 403 {
             // The signing key, the app id or the user token could each be the cause, so the login is never touched here.
@@ -519,5 +542,74 @@ enum Musixmatch {
             await MainActor.run { Backend.shared.addLog(msg) }
             return nil
         }
+    }
+}
+
+// MARK: - Browser transport
+
+/// A hidden web view on musixmatch.com. Requests made from inside the page are real Safari requests with the
+/// site's own cookies (including any bot-check cookie it sets), which networks that block apps still let through.
+@MainActor final class MXMWebTransport: NSObject, WKNavigationDelegate {
+    static let shared = MXMWebTransport()
+    private var web: WKWebView?
+    private var ready = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    static func get(_ url: String, headers: [String: String]) async throws -> (Int, Data) {
+        try await shared.fetch(url, headers: headers)
+    }
+
+    private func ensure() async {
+        if ready, web != nil { return }
+        if web == nil {
+            // The default (persistent) store keeps the site's bot-check cookie between launches. It's separate from
+            // the login sheet, which uses its own private session.
+            let cfg = WKWebViewConfiguration()
+            cfg.preferences.inactiveSchedulingPolicy = .none
+            let w = WKWebView(frame: CGRect(x: 0, y: 0, width: 2, height: 2), configuration: cfg)
+            w.customUserAgent = MusixmatchLoginModel.userAgent
+            w.navigationDelegate = self
+            Backend.shared.holder.addSubview(w)
+            web = w
+            w.load(URLRequest(url: MusixmatchLoginModel.home))
+            Task { try? await Task.sleep(nanoseconds: 20_000_000_000); self.markReady() }   // never wait forever
+        }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    private func markReady() {
+        ready = true
+        let w = waiters; waiters = []
+        w.forEach { $0.resume() }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { markReady() }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { markReady() }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { markReady() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { ready = false; web?.removeFromSuperview(); web = nil }
+
+    private func fetch(_ url: String, headers: [String: String]) async throws -> (Int, Data) {
+        await ensure()
+        guard let web else { throw MXMError(description: "Musixmatch web view unavailable") }
+        let api = url.contains("/ws/1.1/")
+        for attempt in 0..<3 {
+            let r = try await web.callAsyncJavaScript("""
+                const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 20000);
+                try { const r = await fetch(url, { headers: h, credentials: 'include', cache: 'no-store', signal: ctl.signal });
+                      return [r.status, await r.text()]; }
+                finally { clearTimeout(t); }
+                """, arguments: ["url": url, "h": headers], in: nil, contentWorld: .defaultClient)
+            guard let a = r as? [Any], a.count == 2, let status = (a[0] as? NSNumber)?.intValue, let body = a[1] as? String else {
+                throw MXMError(description: "Musixmatch web view gave no answer")
+            }
+            // A bot check that is still being solved answers with an HTML page: give it a moment and try again.
+            if api, [403, 429, 503].contains(status), !body.hasPrefix("{"), attempt < 2 {
+                if attempt == 0 { web.reload() }
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                continue
+            }
+            return (status, Data(body.utf8))
+        }
+        throw MXMError(description: "Musixmatch web view: still refused")
     }
 }

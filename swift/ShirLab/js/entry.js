@@ -289,15 +289,18 @@ const providers = {
     const j = await getJson(u.toString()); if (!j?.ttml) return null; const lrc = ttmlToLrc(j.ttml);
     return lrc ? { source: 'BetterLyrics', synced: lrc, plain: null } : null;
   },
-  'Lrcred': async (id, t, a, d) => {
-    const u = new URL('https://lrc.red/api/v1/search'); u.searchParams.set('q', `${cleanT(t)} ${a}`);
-    const j = await getJson(u.toString()); const list = j?.results || []; if (!list.length) return null;
-    const an = a.toLowerCase().split(',')[0];
-    const best = list.find(x => (x.artist_name || '').toLowerCase().includes(an) && (!d || !x.duration || Math.abs(x.duration - d) < 6)) || null;
-    if (!best?.lyricsUrl) return null;
-    const url = best.lyricsUrl.startsWith('/') ? 'https://lrc.red' + best.lyricsUrl : best.lyricsUrl;
-    const r = await netFetch(url, { headers: UA }); if (!r.ok) return null; const lrc = ttmlToLrc(await r.text());
-    return lrc ? { source: 'Lrcred', synced: lrc, plain: null } : null;
+  // lrc.red (since Dec 2026): /search.json?q= gives hits with an ISRC, the lyrics are /s/<ISRC>.lrc.
+  'lrc.red': async (id, t, a, d) => {
+    const j = await getJson('https://lrc.red/search.json?q=' + encodeURIComponent(`${cleanT(t)} ${a}`));
+    const ok = (j?.hits || []).filter(x => x?.isrc && sameSong(x.title, x.artist, x.duration, t, a, d));
+    if (d) ok.sort((x, y) => Math.abs((x.duration || 0) - d) - Math.abs((y.duration || 0) - d));
+    const best = ok[0]; if (!best) return null;
+    const r = await netFetch(`https://lrc.red/s/${encodeURIComponent(best.isrc)}.lrc`, { headers: UA }); if (!r.ok) return null;
+    const lines = (await r.text()).split('\n');
+    const timed = lines.filter(l => /^\[\d+:\d/.test(l));
+    if (timed.length) return { source: 'lrc.red', synced: timed.join('\n'), plain: null };
+    const plain = lines.filter(l => !/^\[[a-z]+:[^\]]*\]\s*$/i.test(l)).join('\n').trim();
+    return plain ? { source: 'lrc.red', synced: null, plain } : null;
   },
 };
 async function lyrics(videoId, title, artist, dur) {
