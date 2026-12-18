@@ -198,7 +198,12 @@ async function songAlbum(videoId) {
 }
 async function album(id) {
   const a = await yt.music.getAlbum(id);
-  const h = a.header; const art = artistsOf(h?.strapline_text_one ? { artists: h.strapline_text_one.runs?.filter(r => r.endpoint).map(r => ({ name: r.text, channel_id: r.endpoint?.payload?.browseId })) } : h);
+  const h = a.header; const st = h?.strapline_text_one;
+  // Small labels (e.g. Baer Hatorah) have the artist in the strapline as plain text with no channel link:
+  // then use that text, otherwise the album has no artist and the kosher filter hides every song on it.
+  const linked = (st?.runs || []).filter(r => r.endpoint).map(r => ({ name: r.text, channel_id: r.endpoint?.payload?.browseId }));
+  const plain = (st?.toString?.() || '').split(/\s*(?:,| • )\s*/).filter(n => n && !/^various artists$/i.test(n)).map(name => ({ name }));
+  const art = artistsOf(st ? { artists: linked.length ? linked : plain } : h);
   const songs = (a.contents || []).map(songOf).filter(Boolean).map(s => ({ ...s, artists: s.artists.length ? s.artists : art, thumb: s.thumb || thumbOf(h), album: { id, name: h?.title?.toString?.() || '' } }));
   return { title: h?.title?.toString?.() || '', artists: art, year: h?.subtitle?.toString?.().match(/\d{4}/)?.[0] || '', thumb: thumbOf(h), songs };
 }
