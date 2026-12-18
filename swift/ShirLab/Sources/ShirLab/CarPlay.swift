@@ -14,7 +14,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var car: CarApp?
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didConnect controller: CPInterfaceController) {
         car?.stop()
-        car = CarApp(controller)
+        car = CarApp(controller, screen: scene.carWindow.bounds.size)
         car?.start()
     }
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnectInterfaceController controller: CPInterfaceController) {
@@ -85,7 +85,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
 
 @MainActor
 final class CarApp: NSObject, CPNowPlayingTemplateObserver {
-    private enum Tab: CaseIterable { case home, recents, browse, library }
+    private enum Tab: CaseIterable { case home, search, recents, browse, library }
     private final class Weak { weak var item: CPListItem?; init(_ i: CPListItem) { item = i } }
     /// A picture still to be fetched for a row.
     private struct Art { let item: Weak; let url: String; let round: Bool }
@@ -112,6 +112,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
     private static let maxSongs = 200
 
     private let ic: CPInterfaceController
+    private let screen: CGSize
     private let k = Kosher.shared, lib = Library.shared, p = Player.shared, acct = Account.shared
     private var bar: CPTabBarTemplate?
     private var tabs: [(tab: Tab, page: CPListTemplate)] = []
@@ -125,7 +126,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
     private var lastWake = Date.distantPast
     private var running = false
 
-    init(_ controller: CPInterfaceController) { ic = controller; super.init() }
+    init(_ controller: CPInterfaceController, screen: CGSize) { ic = controller; self.screen = screen; super.init() }
 
     // MARK: Start / stop
 
@@ -166,6 +167,8 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         p.$shuffle.map { _ in }.merge(with: p.$repeatOne.map { _ in }, p.$repeatAll.map { _ in }).receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.syncModes() }.store(in: &subs)
         p.$error.compactMap { $0 }.receive(on: DispatchQueue.main).sink { [weak self] in self?.alert($0) }.store(in: &subs)
+        finder.$hits.map { _ in }.merge(with: finder.$suggestions.map { _ in }, finder.$waiting.map { _ in }, finder.$versions.map { _ in })
+            .receive(on: DispatchQueue.main).sink { [weak self] in self?.drawSearchSoon() }.store(in: &subs)
     }
 
     func stop() {
@@ -201,8 +204,11 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
             return
         }
         guard bar == nil else { return }
-        let room = CPTabBarTemplate.maximumTabCount
-        tabs = Tab.allCases.filter { room >= 4 || $0 != .recents }.prefix(max(1, room)).map { ($0, page($0)) }
+        // Not every car takes five tabs: Recents goes first (it moves into Your Library), then Browse.
+        let room = max(1, CPTabBarTemplate.maximumTabCount)
+        var want = Tab.allCases
+        for drop in [Tab.recents, .browse, .library] where want.count > room { want.removeAll { $0 == drop } }
+        tabs = want.prefix(room).map { ($0, page($0)) }
         for t in tabs { fill(t.tab, t.page) }
         let b = CPTabBarTemplate(templates: tabs.map(\.page))
         bar = b
@@ -212,6 +218,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
     private func page(_ tab: Tab) -> CPListTemplate {
         let (title, icon): (String, String) = switch tab {
         case .home: ("Home", "house.fill")
+        case .search: ("Search", "magnifyingglass")
         case .recents: ("Recents", "clock.fill")
         case .browse: ("Browse", "square.grid.2x2.fill")
         case .library: ("Your Library", "books.vertical.fill")
@@ -258,12 +265,13 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
             pictures[tab] = Task { [weak self] in
                 for r in rows { if Task.isCancelled { return }; await self?.loadRow(r) }
             }
+        case .search: searchPage = page; drawSearch()
         case .recents: show(tab, page, sig: lib.recent.map(\.id)) { [self] in songs(Array(lib.recent.prefix(50))) }
         case .browse:
             let seen = recentSearches(), artists = featuredArtists()
             show(tab, page, sig: seen.map(\.id) + ["/"] + artists.map(\.id)) { [self] in browse(seen, artists) }
         case .library:
-            let sig = ["\(lib.liked.count)", "\(lib.downloads.count)"] + lib.playlists.map { "\($0.id)\($0.name)\($0.tracks.count)\($0.tracks.first?.id ?? "")" } + lib.followed.map(\.id)
+            let sig = ["\(lib.liked.count)", "\(lib.downloads.count)", hasRecentsTab ? "" : lib.recent.first?.id ?? ""] + lib.playlists.map { "\($0.id)\($0.name)\($0.tracks.count)\($0.tracks.first?.id ?? "")" } + lib.followed.map(\.id)
             show(tab, page, sig: sig) { [self] in library() }
         }
     }
@@ -328,7 +336,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         else if #available(iOS 17.4, *) { row = CPListImageRowItem(text: s.title, images: images, imageTitles: cards.map(\.title)) }
         else { row = CPListImageRowItem(text: s.title, images: images) }
         row.handler = { [weak self] _, done in self?.openShelf(s); done() }
-        row.listImageRowHandler = { [weak self] _, i, done in if cards.indices.contains(i) { self?.open(cards[i]) }; done() }
+        row.listImageRowHandler = { [weak self] _, i, done in if cards.indices.contains(i) { self?.open(cards[i], in: s.title) }; done() }
         return Row(row: row, cards: cards, size: size)
     }
     @available(iOS 26.0, *)
@@ -383,7 +391,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         return f
     }
     private func cardItem(_ c: Card, into f: inout Filled) -> CPListItem {
-        if case let .song(l, i) = c { return songItem(l, i, into: &f) }
+        if case let .song(l, i) = c { return songItem(l, i, into: &f) }      // in a list a song plays, as on an album
         return row(c.title, c.subtitle, art: c.art, round: c.round, arrow: true, into: &f) { [weak self] in self?.open(c) }
     }
     private func cardList(_ cards: [Card]) -> Filled {
@@ -439,14 +447,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         }
         f.sections.append(CPListSection(items: themes, header: "Browse all", sectionIndexTitle: nil))
         if !seen.isEmpty {
-            let items = seen.map { r -> CPListItem in
-                switch r.kind {
-                case .song: return songItem([r.track!], 0, into: &f)
-                case .artist: return cardItem(.artist(ArtistItem(id: r.id, name: r.title, thumb: r.thumb)), into: &f)
-                case .album: return row(r.title, r.subtitle, art: r.thumb, arrow: true, into: &f) { [weak self] in self?.openAlbum(r.id, r.title) }
-                case .query: return tileRow(r.title, "Search", "magnifyingglass", [UIColor(white: 0.2, alpha: 1)]) { [weak self] in self?.openSearch(r.title) }
-                }
-            }
+            let items = seen.map { recentRow($0, into: &f) { [weak self] q in self?.openSearch(q) } }
             f.sections.append(CPListSection(items: items, header: "Recent searches", sectionIndexTitle: nil))
         }
         if !artists.isEmpty {
@@ -455,8 +456,18 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         return f
     }
 
+    private func recentRow(_ r: RecentItem, into f: inout Filled, query: @escaping (String) -> Void) -> CPListItem {
+        switch r.kind {
+        case .song: return songItem([r.track!], 0, into: &f)
+        case .artist: return cardItem(.artist(ArtistItem(id: r.id, name: r.title, thumb: r.thumb)), into: &f)
+        case .album: return row(r.title, r.subtitle, art: r.thumb, arrow: true, into: &f) { [weak self] in self?.openAlbum(r.id, r.title) }
+        case .query: return tileRow(r.title, "Search", "magnifyingglass", [UIColor(white: 0.2, alpha: 1)]) { query(r.title) }
+        }
+    }
+
     // MARK: Your Library
 
+    private var hasRecentsTab: Bool { tabs.contains { $0.tab == .recents } }
     private func count(_ n: Int) -> String { n == 1 ? "1 song" : "\(n) songs" }
     private func library() -> Filled {
         var f = Filled()
@@ -470,6 +481,11 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
                         guard let self else { return }
                         self.push("Downloaded", self.songs(self.lib.downloads, shuffle: true), empty: "No downloads yet") },
         ]
+        if !hasRecentsTab {
+            top.insert(tileRow("Recently played", count(lib.recent.count), "clock.fill", [UIColor(red: 0.9, green: 0.45, blue: 0.1, alpha: 1)]) { [weak self] in
+                guard let self else { return }
+                self.push("Recently played", self.songs(Array(self.lib.recent.prefix(50))), empty: "Nothing played yet") }, at: 0)
+        }
         for pl in lib.playlists {
             let id = pl.id
             top.append(row(pl.name, "Playlist • " + count(pl.tracks.count), art: pl.tracks.first?.art ?? "", arrow: true, into: &f) { [weak self] in
@@ -484,17 +500,231 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         return f
     }
 
+    // MARK: Search
+    // CarPlay only gives navigation apps a keyboard, so Search has its own: rows of letter keys (each key is one
+    // picture in a row of pictures, which CarPlay lets you tap one by one). The results come from the same
+    // search as on the phone (SearchModel), so they are the same and go through the same kosher filter.
+
+    private enum Keys { case abc, hebrew, numbers }
+    private static let letters: [Keys: [String]] = [
+        .abc: "abcdefghijklmnopqrstuvwxyz".map(String.init),
+        .hebrew: "אבגדהוזחטיכךלמםנןסעפףצץקרשת".map(String.init),
+        .numbers: "1234567890".map(String.init) + ["'", "-", "&", "."],
+    ]
+    private let finder = SearchModel()
+    private var typed = ""
+    private var keyMode = Keys.abc
+    private weak var searchPage: CPListTemplate?
+    private var typedRow: CPListItem?
+    private var keyRows: [CPListImageRowItem] = []
+    private var keyImages: [String: UIImage] = [:]
+    private var searchSig = ""
+    private var searchDraw: Task<Void, Never>?
+
+    /// As many keys in a row as the car screen shows without cutting any off (wide screens up to CarPlay's maximum).
+    private var keysPerRow: Int {
+        let most = max(4, Int(CPMaximumNumberOfGridImages)), key = rowSize.width
+        guard key > 1, screen.width > 1 else { return most }
+        let room = screen.width - 110          // CarPlay's own side bar and the list's margins
+        return min(most, max(5, Int((room + 10) / (key + 10))))
+    }
+    private func keyLayout() -> [[String]] {
+        let n = keysPerRow, letters = Self.letters[keyMode] ?? []
+        let special = ["_space", "_del", "_clear", "_mode"]
+        var rows = stride(from: 0, to: letters.count, by: n).map { Array(letters[$0 ..< min(letters.count, $0 + n)]) }
+        if let last = rows.popLast() {
+            if last.count + special.count <= n { rows.append(last + special) } else { rows += [last, special] }
+        }
+        return rows
+    }
+    private var modeLabel: String { switch keyMode { case .abc: "אבג"; case .hebrew: "123"; case .numbers: "ABC" } }
+    private func keyImage(_ k: String, _ size: CGSize) -> UIImage {
+        let label = k == "_mode" ? modeLabel : k, id = "\(label)|\(Int(size.width))"
+        if let i = keyImages[id] { return i }
+        let fmt = UIGraphicsImageRendererFormat(); fmt.scale = CarArt.scale
+        let img = UIGraphicsImageRenderer(size: size, format: fmt).image { _ in
+            let r = CGRect(origin: .zero, size: size).insetBy(dx: size.width * 0.05, dy: size.height * 0.05)
+            (k.hasPrefix("_") ? UIColor(white: 0.3, alpha: 1) : UIColor(white: 0.19, alpha: 1)).setFill()
+            UIBezierPath(roundedRect: r, cornerRadius: r.width * 0.16).fill()
+            let symbol = ["_space": "space", "_del": "delete.left", "_clear": "xmark"][k]
+            if let symbol, let s = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: r.height * 0.34, weight: .semibold))?
+                .withTintColor(.white, renderingMode: .alwaysOriginal) {
+                s.draw(in: CGRect(x: r.midX - s.size.width / 2, y: r.midY - s.size.height / 2, width: s.size.width, height: s.size.height))
+            } else {
+                let text = label.uppercased() as NSString
+                let a: [NSAttributedString.Key: Any] = [.font: UIFont.systemFont(ofSize: r.height * (text.length > 1 ? 0.3 : 0.46), weight: .semibold), .foregroundColor: UIColor.white]
+                let t = text.size(withAttributes: a)
+                text.draw(at: CGPoint(x: r.midX - t.width / 2, y: r.midY - t.height / 2), withAttributes: a)
+            }
+        }
+        keyImages[id] = img
+        return img
+    }
+    private func makeKeyRows() -> [CPListImageRowItem] {
+        let size = rowSize
+        return keyLayout().map { keys in
+            let images = keys.map { keyImage($0, size) }
+            let row: CPListImageRowItem
+            if #available(iOS 26.0, *) {
+                row = CPListImageRowItem(text: "", elements: images.map { CPListImageRowItemRowElement(image: $0, title: nil, subtitle: nil) }, allowsMultipleLines: false)
+            } else { row = CPListImageRowItem(text: "", images: images) }
+            row.handler = { _, done in done() }
+            row.listImageRowHandler = { [weak self] _, i, done in if keys.indices.contains(i) { self?.press(keys[i]) }; done() }
+            return row
+        }
+    }
+
+    private var typedLine: String { typed.isEmpty ? "Songs, artists or albums" : typed + "▏" }
+    private func press(_ key: String) {
+        switch key {
+        case "_space": if !typed.isEmpty && !typed.hasSuffix(" ") { typed += " " }
+        case "_del": if !typed.isEmpty { typed.removeLast() }
+        case "_clear": typed = ""
+        case "_mode":
+            keyMode = keyMode == .abc ? .hebrew : keyMode == .hebrew ? .numbers : .abc
+            keyRows = makeKeyRows(); drawSearch(force: true)
+            return
+        default: typed += key
+        }
+        typedChanged()
+    }
+    private func typedChanged() {
+        typedRow?.setText(typedLine)
+        typedRow?.setDetailText(typed.isEmpty ? "Type with the keys below" : "Tap here to search")
+        finder.update(typed)
+        drawSearchSoon()
+    }
+    private func searchFor(_ q: String) {
+        typed = q
+        typedChanged()
+        finder.submit()
+    }
+    private func playFound(_ t: Track) {
+        RecentSearches.shared.add(.song(t))
+        p.play(t)          // similar kosher songs follow, as on the phone
+        showNowPlaying()
+    }
+    /// Answers arrive in steps while you type: redraw once they settle, never under every key press.
+    private func drawSearchSoon() {
+        searchDraw?.cancel()
+        searchDraw = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 350_000_000)
+            guard !Task.isCancelled else { return }
+            self?.drawSearch()
+        }
+    }
+    private func drawSearch(force: Bool = false) {
+        guard running, let page = searchPage else { return }
+        if typedRow == nil {
+            let it = CPListItem(text: typedLine, detailText: "Type with the keys below", image: CarArt.tile("magnifyingglass", [UIColor(white: 0.3, alpha: 1)], listSize),
+                                accessoryImage: nil, accessoryType: .none)
+            it.handler = { [weak self] _, done in
+                if let self, !self.typed.trimmingCharacters(in: .whitespaces).isEmpty { self.finder.submit() }
+                done()
+            }
+            typedRow = it
+        }
+        if keyRows.isEmpty { keyRows = makeKeyRows() }
+        let empty = typed.trimmingCharacters(in: .whitespaces).isEmpty
+        let seen = empty ? recentSearches() : []
+        let sugg = empty || finder.submitted ? [] : Array(finder.suggestions.prefix(3))
+        let hits = empty ? [] : Array(finder.hits.prefix(25)), versions = empty ? [] : finder.versions.filter { !$0.songs.isEmpty }
+        let sig = ["\(keyMode)", "\(empty)", "\(finder.waiting)", "\(finder.submitted)", sugg.joined(separator: "/"), hits.map(\.id).joined(separator: ","),
+                   versions.map { $0.title + $0.songs.map(\.id).joined(separator: ",") }.joined(separator: "|"), seen.map(\.id).joined(separator: ",")].joined(separator: "#")
+        guard force || sig != searchSig else { return }
+        searchSig = sig
+        var f = Filled()
+        var sections = [CPListSection(items: ([typedRow!] as [CPListTemplateItem]) + keyRows)]
+        if empty {
+            if !seen.isEmpty {
+                sections.append(CPListSection(items: seen.map { recentRow($0, into: &f) { [weak self] q in self?.searchFor(q) } }, header: "Recent searches", sectionIndexTitle: nil))
+            }
+        } else {
+            if !sugg.isEmpty {
+                sections.append(CPListSection(items: sugg.map { s in tileRow(s, nil, "magnifyingglass", [UIColor(white: 0.2, alpha: 1)], arrow: false) { [weak self] in self?.searchFor(s) } }))
+            }
+            let rows = hits.map { h -> CPListItem in
+                switch h {
+                case let .song(t):
+                    let it = row(t.title, "Song • " + t.artistLine, art: t.art, into: &f) { [weak self] in self?.playFound(t) }
+                    mark(it, t.id); return it
+                case let .artist(a):
+                    return row(a.name, "Artist", art: a.thumb, round: true, arrow: true, into: &f) { [weak self] in
+                        RecentSearches.shared.add(.artist(a.id, a.name, a.thumb)); self?.openArtist(a.id, a.name) }
+                case let .album(a):
+                    return row(a.title, "Album • " + a.artists.map(\.name).joined(separator: ", "), art: a.thumb, arrow: true, into: &f) { [weak self] in
+                        RecentSearches.shared.add(.album(a)); self?.openAlbum(a.id, a.title) }
+                }
+            }
+            if !rows.isEmpty { sections.append(CPListSection(items: rows, header: finder.submitted ? "Results" : "Top results", sectionIndexTitle: nil)) }
+            for v in versions { sections.append(CPListSection(items: v.songs.indices.prefix(10).map { songItem(v.songs, $0, into: &f) }, header: v.title, sectionIndexTitle: nil)) }
+            if rows.isEmpty && versions.isEmpty {
+                let none = CPListItem(text: finder.waiting ? "Searching…" : "No kosher results", detailText: nil); none.isEnabled = false
+                sections.append(CPListSection(items: [none]))
+            }
+        }
+        page.updateSections(sections)
+        pictures[.search]?.cancel()
+        pictures[.search] = Task { [weak self] in await self?.loadArt(f.art) }
+    }
+
     // MARK: Opening things
 
-    private func open(_ c: Card) {
+    private func open(_ c: Card, in shelf: String? = nil) {
         switch c {
-        case let .song(l, i): play(l, i)
+        case let .song(l, i): openSong(l, i, from: shelf)
         case let .album(a): openAlbum(a.id, a.title)
         case let .artist(a): openArtist(a.id, a.name)
         case let .mix(t, l): push(t, songs(l, shuffle: true))
         }
     }
     private func openShelf(_ s: Shelf) { push(s.title, cardList(s.cards)) }
+
+    /// A song's own page, laid out like an album page: the song (tap to play, then the rest of its row),
+    /// its album and artist, like and queue, then the other songs from the row it came from.
+    private func openSong(_ list: [Track], _ i: Int, from shelf: String?) {
+        guard list.indices.contains(i) else { return }
+        let t = list[i], gray = [UIColor(white: 0.2, alpha: 1)]
+        var f = Filled()
+        let top = row(t.title, "Song • " + t.artistLine, art: t.art, into: &f) { [weak self] in self?.play(list, i) }
+        mark(top, t.id)
+        var more: [CPListItem] = []
+        let album = t.album.flatMap { $0.id.isEmpty || $0.name.isEmpty ? nil : $0 }
+        more.append(row(album?.name ?? "Album", album == nil ? "Go to album" : "Album", art: t.art, arrow: true, into: &f) { [weak self] in self?.openAlbum(of: t) })
+        if let a = t.artists.first(where: { !$0.id.isEmpty }) {
+            let thumb = Backend.shared.cachedArtist(a.id)?.thumb ?? ""
+            more.append(thumb.isEmpty
+                ? tileRow(a.name, "Artist", "person.fill", gray) { [weak self] in self?.openArtist(a.id, a.name) }
+                : row(a.name, "Artist", art: thumb, round: true, arrow: true, into: &f) { [weak self] in self?.openArtist(a.id, a.name) })
+        }
+        let purple = [UIColor(red: 0.27, green: 0.13, blue: 0.95, alpha: 1), UIColor(red: 0.6, green: 0.75, blue: 0.95, alpha: 1)]
+        func likeLook(_ on: Bool) -> (String, String, UIImage) { (on ? "Liked" : "Like", on ? "In Liked Songs" : "Add to Liked Songs", CarArt.tile(on ? "heart.fill" : "heart", purple, listSize)) }
+        let (lt, ld, li) = likeLook(lib.isLiked(t))
+        let like = CPListItem(text: lt, detailText: ld, image: li, accessoryImage: nil, accessoryType: .none)
+        like.handler = { [weak self, weak like] _, done in
+            guard let self else { done(); return }
+            self.lib.toggleLike(t)
+            let (a, b, c) = likeLook(self.lib.isLiked(t)); like?.setText(a); like?.setDetailText(b); like?.setImage(c)
+            done()
+        }
+        more.append(like)
+        let next = tileRow("Play next", nil, "text.line.first.and.arrowtriangle.forward", gray, arrow: false) {}
+        next.handler = { [weak self, weak next] _, done in self?.p.playNext(t); next?.setDetailText("Plays after this song"); done() }
+        let queue = tileRow("Add to queue", nil, "text.badge.plus", gray, arrow: false) {}
+        queue.handler = { [weak self, weak queue] _, done in self?.p.addToQueue(t); queue?.setText("Added to queue"); done() }
+        more += [next, queue]
+        f.sections = [CPListSection(items: [top]), CPListSection(items: more)]
+        let others = list.indices.filter { $0 != i }.prefix(50).map { songItem(list, $0, into: &f) }
+        if !others.isEmpty { f.sections.append(CPListSection(items: Array(others), header: shelf.map { "More from " + $0 } ?? "More songs", sectionIndexTitle: nil)) }
+        push(t.title, f)
+    }
+    /// The album a song is on (looked up if YouTube didn't say).
+    private func openAlbum(of t: Track) {
+        push(t.album?.name ?? t.title, empty: "No kosher songs on this album") { [weak self] in
+            let r = try await Backend.shared.album(t.album?.id ?? "", song: t)
+            return self?.album(r.id, r.page) ?? Filled()
+        }
+    }
 
     private func openTheme(_ title: String, _ query: String) {
         // The home page's own mix for this category is there at once; otherwise look it up.
