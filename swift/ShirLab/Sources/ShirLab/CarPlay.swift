@@ -514,6 +514,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
     private let finder = SearchModel()
     private var typed = ""
     private var keyMode = Keys.abc
+    private var keysHidden = false      // after searching, so the results fill the (often short) car screen
     private weak var searchPage: CPListTemplate?
     private var typedRow: CPListItem?
     private var keyRows: [CPListImageRowItem] = []
@@ -589,6 +590,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         typedChanged()
     }
     private func typedChanged() {
+        keysHidden = false
         typedRow?.setText(typedLine)
         typedRow?.setDetailText(typed.isEmpty ? "Type with the keys below" : "Tap here to search")
         finder.update(typed)
@@ -597,7 +599,15 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
     private func searchFor(_ q: String) {
         typed = q
         typedChanged()
+        submitTyped()
+    }
+    private func submitTyped() {
+        guard !typed.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         finder.submit()
+        keysHidden = true
+        typedRow?.setText(typed)
+        typedRow?.setDetailText("Tap to change your search")
+        drawSearch(force: true)
     }
     private func playFound(_ t: Track) {
         RecentSearches.shared.add(.song(t))
@@ -619,7 +629,12 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
             let it = CPListItem(text: typedLine, detailText: "Type with the keys below", image: CarArt.tile("magnifyingglass", [UIColor(white: 0.3, alpha: 1)], listSize),
                                 accessoryImage: nil, accessoryType: .none)
             it.handler = { [weak self] _, done in
-                if let self, !self.typed.trimmingCharacters(in: .whitespaces).isEmpty { self.finder.submit() }
+                guard let self else { done(); return }
+                if self.keysHidden {
+                    self.keysHidden = false
+                    self.typedRow?.setText(self.typedLine); self.typedRow?.setDetailText("Tap here to search")
+                    self.drawSearch(force: true)
+                } else { self.submitTyped() }
                 done()
             }
             typedRow = it
@@ -629,12 +644,12 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         let seen = empty ? recentSearches() : []
         let sugg = empty || finder.submitted ? [] : Array(finder.suggestions.prefix(3))
         let hits = empty ? [] : Array(finder.hits.prefix(25)), versions = empty ? [] : finder.versions.filter { !$0.songs.isEmpty }
-        let sig = ["\(keyMode)", "\(empty)", "\(finder.waiting)", "\(finder.submitted)", sugg.joined(separator: "/"), hits.map(\.id).joined(separator: ","),
+        let sig = ["\(keyMode)", "\(keysHidden)", "\(empty)", "\(finder.waiting)", "\(finder.submitted)", sugg.joined(separator: "/"), hits.map(\.id).joined(separator: ","),
                    versions.map { $0.title + $0.songs.map(\.id).joined(separator: ",") }.joined(separator: "|"), seen.map(\.id).joined(separator: ",")].joined(separator: "#")
         guard force || sig != searchSig else { return }
         searchSig = sig
         var f = Filled()
-        var sections = [CPListSection(items: ([typedRow!] as [CPListTemplateItem]) + keyRows)]
+        var sections = [CPListSection(items: ([typedRow!] as [CPListTemplateItem]) + (keysHidden ? [] : keyRows))]
         if empty {
             if !seen.isEmpty {
                 sections.append(CPListSection(items: seen.map { recentRow($0, into: &f) { [weak self] q in self?.searchFor(q) } }, header: "Recent searches", sectionIndexTitle: nil))
