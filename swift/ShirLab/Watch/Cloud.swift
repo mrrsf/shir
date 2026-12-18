@@ -29,7 +29,7 @@ struct WArtistPage: Codable { var name: String; var thumb: String; var songs: [W
 /// and Shir's streaming server (on Raphael's Pi) for browsing, searching and playing without the iPhone.
 @MainActor final class Cloud: ObservableObject {
     static let shared = Cloud()
-    static let server = "https://shir.number11pool.xyz"
+    nonisolated static let server = "https://shir.number11pool.xyz"
     private let apiKey = "AIzaSyA1u1HqDb_R6izO1ABS0-LK3fiWZFQ2cxA"
 
     @Published private(set) var uid: String? = UserDefaults.standard.string(forKey: "w.uid")
@@ -53,7 +53,7 @@ struct WArtistPage: Codable { var name: String; var thumb: String; var songs: [W
         if let d = UserDefaults.standard.data(forKey: "w.library") { decodeLibrary(d) }
         Task { await kosher.rules.refresh(); kosher.rulesChanged() }
     }
-    static func art(_ s: String, _ size: Int = 240) -> String {
+    nonisolated static func art(_ s: String, _ size: Int = 240) -> String {
         let r = s.replacingOccurrences(of: #"=w\d+-h\d+"#, with: "=w\(size)-h\(size)", options: .regularExpression)
         return r.hasPrefix("//") ? "https:" + r : r
     }
@@ -190,7 +190,7 @@ struct WArtistPage: Codable { var name: String; var thumb: String; var songs: [W
             UserDefaults.standard.set(data, forKey: "w.library"); decodeLibrary(data)
         }
     }
-    static func track(_ s: Song) -> [String: Any] {
+    nonisolated static func track(_ s: Song) -> [String: Any] {
         var d: [String: Any] = ["id": s.id, "title": s.title, "artists": s.artist.components(separatedBy: ", ").enumerated().map { i, n in ["name": n, "id": i == 0 ? (s.artistId ?? "") : ""] },
                                 "thumb": s.art, "duration": s.dur]
         if let a = s.albumId { d["album"] = ["id": a, "name": s.albumName ?? ""] }
