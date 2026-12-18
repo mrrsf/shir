@@ -362,6 +362,7 @@ struct SettingsView: View {
                     if pwWrong { Text("Wrong password").foregroundStyle(.red) }
                 }
             }
+            MusixmatchSection()
             Section("Storage") {
                 Text("\(lib.downloads.count) downloaded songs")
                 Button("Clear cached songs (keeps downloads)") { lib.trimCache(limit: 0) }

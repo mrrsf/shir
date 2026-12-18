@@ -253,71 +253,8 @@ const getJson = async (u, h = UA) => { const r = await netFetch(u, { headers: h 
 const msToLrc = (ms) => { const m = Math.floor(ms / 60000), s = (ms % 60000) / 1000; return `[${String(m).padStart(2, '0')}:${s.toFixed(2).padStart(5, '0')}]`; };
 const ttmlTime = (t) => { if (!t) return 0; if (/^[\d.]+s$/.test(t)) return parseFloat(t) * 1000; const p = t.split(':').map(Number); return (p.length === 3 ? p[0] * 3600 + p[1] * 60 + p[2] : p.length === 2 ? p[0] * 60 + p[1] : p[0]) * 1000; };
 const ttmlToLrc = (x) => { const out = []; for (const m of x.matchAll(/<p\b[^>]*\bbegin="([^"]+)"[^>]*>([\s\S]*?)<\/p>/g)) { const txt = m[2].replace(/<span[^>]*ttm:role="x-bg"[^>]*>[\s\S]*?<\/span>/g, ' ').replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&apos;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim(); if (txt) out.push(msToLrc(ttmlTime(m[1])) + txt); } return out.join('\n'); };
-// Musixmatch through its free desktop-app token (the same method other music apps use). Musixmatch hands out a
-// dummy all-zero token when it's blocking a network; that returns the wrong song for everything, so it's refused,
-// and any match whose title/artist doesn't fit the song is thrown away too.
-let mxmToken = null, mxmTokenAt = 0;
-const MXM = 'https://apic-desktop.musixmatch.com/ws/1.1/', MXH = { cookie: 'x-mxm-token-guid=', 'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Musixmatch/3.14 Electron' };
-async function musixmatch(t, a, d) {
-  if (!mxmToken || Date.now() - mxmTokenAt > 6 * 3600e3) {
-    const j = await getJson(MXM + 'token.get?app_id=web-desktop-app-v1.0&user_language=en&t=' + Date.now(), MXH);
-    const tok = j?.message?.body?.user_token || '';
-    if (!tok || /^0+$/.test(tok) || /upgrade/i.test(tok)) { log('musixmatch: no free token on this network'); return null; }
-    mxmToken = tok; mxmTokenAt = Date.now();
-  }
-  const q = new URLSearchParams({ format: 'json', namespace: 'lyrics_richsynched', subtitle_format: 'lrc', app_id: 'web-desktop-app-v1.0',
-    q_artist: a, q_track: cleanT(t), usertoken: mxmToken, t: String(Date.now()) });
-  if (d) q.set('q_duration', String(Math.round(d)));
-  const c = (await getJson(MXM + 'macro.subtitles.get?' + q, MXH))?.message?.body?.macro_calls || {};
-  const tr = c['matcher.track.get']?.message?.body?.track; if (!tr) return null;
-  const norm = (x) => (x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const want = norm(cleanT(t)), got = norm(tr.track_name), an = norm(a).split(' ')[0];
-  const titleOk = want && got && (got.includes(want) || want.includes(got));
-  const artistOk = !an || norm(tr.artist_name).includes(an);
-  if (!titleOk || !artistOk || (d && tr.track_length && Math.abs(tr.track_length - d) > 8)) return null;
-  const synced = c['track.subtitles.get']?.message?.body?.subtitle_list?.[0]?.subtitle?.subtitle_body || null;
-  const plain = c['track.lyrics.get']?.message?.body?.lyrics?.lyrics_body || null;
-  return synced || plain ? { source: 'Musixmatch', synced, plain } : null;
-}
-// Musixmatch the way the "musicxmatch-api" project does it: read the website's signing key out of its own scripts,
-// then sign each request (HMAC-SHA256 of url + yyyymmdd). Used when the free desktop token isn't given out.
-let mxwSecret = null, mxwSecretAt = 0;
-const MXW_UA = { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36', Cookie: 'mxm_bab=AB' };
-async function mxwKey() {
-  if (mxwSecret && Date.now() - mxwSecretAt < 12 * 3600e3) return mxwSecret;
-  const page = await netFetch('https://www.musixmatch.com/search', { headers: MXW_UA }); if (!page.ok) { log('musixmatch web: page ' + page.status); return null; }
-  const html = await page.text();
-  const srcs = [...html.matchAll(/src="([^"]+\.js)"/g)].map(m => m[1]);
-  for (const src of srcs) {
-    const r = await netFetch(src.startsWith('http') ? src : 'https://www.musixmatch.com' + src, { headers: MXW_UA }); if (!r.ok) continue;
-    const m = (await r.text()).match(/from\(\s*"([^"]+)"\s*\.split/);
-    if (m) { mxwSecret = atob(m[1].split('').reverse().join('')); mxwSecretAt = Date.now(); return mxwSecret; }
-  }
-  log('musixmatch web: key not found'); return null;
-}
-async function mxwGet(ep) {
-  const key = await mxwKey(); if (!key) return null;
-  const url = 'https://www.musixmatch.com/ws/1.1/' + ep + (ep.includes('?') ? '&' : '?') + 'app_id=community-app-v1.0&format=json';
-  const d = new Date(), stamp = '' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
-  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(key), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const sig = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(url + stamp)))));
-  const r = await netFetch(url + '&signature=' + encodeURIComponent(sig) + '&signature_protocol=sha256', { headers: MXW_UA });
-  const text = await r.text(); try { return JSON.parse(text); } catch { log('musixmatch web: not json (' + r.status + ')'); return null; }
-}
-async function musixmatchWeb(t, a, d) {
-  const s = await mxwGet('track.search?f_has_lyrics=true&page_size=5&page=1&q_track=' + encodeURIComponent(cleanT(t)) + '&q_artist=' + encodeURIComponent(a));
-  const list = (s?.message?.body?.track_list || []).map(x => x.track);
-  const norm = (x) => (x || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
-  const want = norm(cleanT(t)), an = norm(a).split(' ')[0];
-  const tr = list.find(x => { const g = norm(x.track_name); return g && (g.includes(want) || want.includes(g)) && (!an || norm(x.artist_name).includes(an)) && (!d || !x.track_length || Math.abs(x.track_length - d) <= 8); });
-  if (!tr) return null;
-  let synced = null, plain = null;
-  if (tr.has_subtitles) { const sub = await mxwGet('track.subtitle.get?subtitle_format=lrc&track_id=' + tr.track_id); synced = sub?.message?.body?.subtitle?.subtitle_body || null; }
-  if (!synced) { const ly = await mxwGet('track.lyrics.get?track_id=' + tr.track_id); plain = ly?.message?.body?.lyrics?.lyrics_body || null; }
-  return synced || plain ? { source: 'Musixmatch', synced, plain } : null;
-}
+// Musixmatch is done in Swift (Musixmatch.swift): it needs the user's own login token and signed requests.
 const providers = {
-  'Musixmatch': async (id, t, a, d) => (await musixmatch(t, a, d).catch(() => null)) || musixmatchWeb(t, a, d),
   'LRCLib': async (id, t, a, d) => lrclibGet(t, a, d),
   'LRCLib search': async (id, t, a, d) => lrclibSearch(t, a, d),
   'YouTube Music': async (id) => ytLyrics(id),

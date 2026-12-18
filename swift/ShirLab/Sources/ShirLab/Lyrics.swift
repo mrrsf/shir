@@ -46,16 +46,51 @@ enum LRC {
             var s = t
             if t.videoType == "video" { if let song = await Player.shared.song(for: t) { s = song } else { s.id = "" } }
             let artist = s.artists.first?.name ?? ""
-            let r = (try? await Backend.shared.call("lyrics", [s.id, s.title, artist, s.duration], as: [LyricsResult].self)) ?? []
+            // Musixmatch runs in Swift alongside the other sources (it needs the user's login).
+            let mxm: Task<LyricsResult?, Never>? = MusixmatchAuth.shared.login.map { login in
+                let (title, dur) = (s.title, Double(s.duration))
+                return Task { await Musixmatch.lyrics(title: title, artist: artist, duration: dur, login: login) }
+            }
+            var r = ((try? await Backend.shared.call("lyrics", [s.id, s.title, artist, s.duration], as: [LyricsResult].self)) ?? [])
+                .filter { $0.source != "Musixmatch" }
+            guard forId == t.id else { return }
+            // Show the other sources straight away; Musixmatch can take longer.
+            if mxm == nil || !r.isEmpty { results = r; loading = false }
+            if let m = await mxm?.value, Self.clean(m) {
+                // synced first, Musixmatch first among its kind; keep showing whatever was picked
+                r.insert(m, at: 0)
+                r = r.filter { $0.synced != nil } + r.filter { $0.synced == nil }
+                if forId == t.id {
+                    let picked = results.indices.contains(chosen) ? results[chosen].source : nil
+                    results = r
+                    chosen = picked.flatMap { p in r.firstIndex { $0.source == p } } ?? 0
+                }
+            }
             cache[t.id] = r
             if forId == t.id { results = r; loading = false }
         }
+    }
+
+    /// Forgets cached lyrics and looks again (after a Musixmatch login or logout).
+    func reload() {
+        cache.removeAll()
+        forId = nil
+        if let t = Player.shared.current { load(t) }
+    }
+
+    /// Safety net for a kosher app (same list as the other sources): lyrics with crude words are never shown.
+    private static let crude = try! NSRegularExpression(pattern: #"\b(fuck\w*|shit\w*|bitch\w*|nigg\w*|pussy|dick|cock|thots?|hoes?|twerk\w*|weed|cocaine|xanax|glocks?)\b"#, options: .caseInsensitive)
+    static func clean(_ r: LyricsResult) -> Bool {
+        let s = (r.synced ?? "") + " " + (r.plain ?? "")
+        return crude.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) == nil
     }
 }
 
 struct LyricsView: View {
     @ObservedObject var p = Player.shared
     @ObservedObject var s = LyricsStore.shared
+    @ObservedObject var mxm = MusixmatchAuth.shared
+    @LabState private var showLogin = false
     var close: () -> Void
 
     var body: some View {
@@ -97,7 +132,12 @@ struct LyricsView: View {
                 Image(systemName: "text.quote").font(.largeTitle)
                 Text("No lyrics found for this song").font(.headline)
                 Text("Most Jewish songs aren't in the lyrics databases yet.").font(.footnote).foregroundStyle(.secondary)
+                if mxm.login == nil {
+                    Button("Log in to Musixmatch for more lyrics") { showLogin = true }
+                        .font(.footnote.weight(.semibold)).padding(.top, 6)
+                }
             }.multilineTextAlignment(.center)
+            .sheet(isPresented: $showLogin) { MusixmatchLoginView() }
             Spacer()
         } else {
             let r = s.results[min(s.chosen, s.results.count - 1)]
