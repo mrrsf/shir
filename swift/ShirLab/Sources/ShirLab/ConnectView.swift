@@ -125,10 +125,41 @@ struct AccountGate: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(white: 0.07).ignoresSafeArea())
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in check() }
+        } else if !isFullName(acct.name ?? "") {
+            NameGate().transition(.opacity)
         }
     }
     func check() {
         checking = true
         Task { await acct.refreshVerified(); checking = false; if !acct.emailVerified { note = "Not verified yet. Tap the link in the email first." } }
+    }
+}
+
+/// Older accounts made before a last name was required are asked for one.
+struct NameGate: View {
+    @ObservedObject var acct = Account.shared
+    @LabState private var name = ""
+    @LabState private var saving = false
+    var body: some View {
+        VStack(spacing: 18) {
+            Spacer()
+            Image(systemName: "person.crop.circle.badge.plus").font(.system(size: 54)).foregroundStyle(spGreen)
+            Text("Add your full name").font(.system(size: 28, weight: .bold))
+            Text("Shir now needs your first and last name.").multilineTextAlignment(.center).foregroundStyle(.secondary).padding(.horizontal, 30)
+            TextField("First and last name", text: $name).textContentType(.name).textInputAutocapitalization(.words).autocorrectionDisabled()
+                .padding(14).background(Color.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 10)).frame(maxWidth: 320)
+            Button { save() } label: {
+                HStack { if saving { ProgressView() } else { Text("Save").bold() } }
+                    .frame(maxWidth: 280).frame(height: 50).background(spGreen, in: Capsule()).foregroundStyle(.black)
+            }.buttonStyle(Press()).disabled(!isFullName(name) || saving).opacity(isFullName(name) ? 1 : 0.5)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(white: 0.07).ignoresSafeArea())
+        .onAppear { name = acct.name ?? "" }
+    }
+    func save() {
+        saving = true
+        Task { await acct.setName(name.trimmingCharacters(in: .whitespaces)); saving = false }
     }
 }

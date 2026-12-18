@@ -58,7 +58,7 @@ struct AccountDetails: View {
                             Text("Name").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                             HStack {
                                 TextField("Your name", text: $name).textContentType(.name).font(.system(size: 17))
-                                if name.trimmingCharacters(in: .whitespaces) != (acct.name ?? "") && !name.trimmingCharacters(in: .whitespaces).isEmpty {
+                                if name.trimmingCharacters(in: .whitespaces) != (acct.name ?? "") && isFullName(name) {
                                     Button("Save") { Task { await acct.setName(name); note = "Saved" } }.bold().foregroundStyle(Theme.shared.accent)
                                 }
                             }
@@ -162,7 +162,7 @@ struct AccountSheet: View {
             case .welcome: welcome
             case .email: field("What's your email?", "You'll need to confirm it later.", $email, .emailAddress, next: "Next") { step = .password }
             case .password: secure("Create a password", "Use at least 8 characters.", next: "Next", ok: password.count >= 8) { step = .name }
-            case .name: field("What's your name?", "This appears on your Shir profile.", $name, .name, next: "Create account") { create() }
+            case .name: field("What's your full name?", "Your first and last name. This appears on your Shir profile.", $name, .name, next: "Create account") { create() }
             case .login: login(roomy: roomy)
             case .forgot: field("Reset your password", "We'll email you a link to set a new one.", $email, .emailAddress, next: "Send link") { forgot() }
             }
@@ -258,7 +258,9 @@ struct AccountSheet: View {
     }
     func ok(_ v: String, _ type: UITextContentType) -> Bool {
         let t = v.trimmingCharacters(in: .whitespaces)
-        return type == .emailAddress ? (t.contains("@") && t.contains(".")) : !t.isEmpty
+        if type == .emailAddress { return t.contains("@") && t.contains(".") }
+        if type == .name { return isFullName(t) }
+        return !t.isEmpty
     }
     @ViewBuilder var messages: some View {
         if let error { Text(error).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color(red: 1, green: 0.45, blue: 0.45)) }
@@ -321,4 +323,9 @@ private struct InputBox<Field: View>: View {
             .contentShape(Rectangle())
             .onTapGesture { typing = true }
     }
+}
+
+/// A first and a last name: at least two words.
+func isFullName(_ s: String) -> Bool {
+    s.split(whereSeparator: { $0 == " " }).filter { !$0.isEmpty }.count >= 2
 }
