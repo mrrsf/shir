@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import MediaPlayer
 import UIKit
+import Combine
 
 @MainActor
 final class Player: ObservableObject {
@@ -84,6 +85,19 @@ final class Player: ObservableObject {
             if let e = e as? MPChangePlaybackPositionCommandEvent { self?.seek(e.positionTime) }
             return .success
         }
+        // Shuffle, repeat and like for the Apple Watch's Now Playing screen, the Lock Screen and the car.
+        CarApp.addModeCommands()
+        c.likeCommand.localizedTitle = "Add to Liked Songs"
+        c.likeCommand.localizedShortTitle = "Like"
+        c.likeCommand.addTarget { [weak self] _ in
+            guard let t = self?.current else { return .noSuchContent }
+            Library.shared.toggleLike(t); return .success
+        }
+        c.dislikeCommand.isEnabled = false; c.bookmarkCommand.isEnabled = false
+        Library.shared.$liked.dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateNowPlaying() }.store(in: &nowSubs)
+        Publishers.Merge3($shuffle, $repeatOne, $repeatAll).dropFirst().receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.updateNowPlaying() }.store(in: &nowSubs)
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.saveSession() }
         }
@@ -598,6 +612,16 @@ final class Player: ObservableObject {
     }
 
     // MARK: Lock screen
+    private var nowSubs = Set<AnyCancellable>()
+    /// Square artwork: the Watch and the Lock Screen fill a square with it, so a 16:9 video picture would be stretched or cut badly.
+    private static func square(_ img: UIImage) -> UIImage {
+        let w = img.size.width, h = img.size.height
+        guard w > 0, h > 0, abs(w - h) > 2 else { return img }
+        let side = min(w, h), f = UIGraphicsImageRendererFormat(); f.scale = img.scale
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: f).image { _ in
+            img.draw(at: CGPoint(x: (side - w) / 2, y: (side - h) / 2))
+        }
+    }
     private func updateNowPlaying() {
         guard let t = current else { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil; return }
         var info: [String: Any] = [
@@ -606,14 +630,22 @@ final class Player: ObservableObject {
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: time,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyPlaybackQueueIndex: index,
+            MPNowPlayingInfoPropertyPlaybackQueueCount: queue.count,
         ]
+        let c = MPRemoteCommandCenter.shared()
+        c.likeCommand.isActive = Library.shared.isLiked(t)
+        c.changeShuffleModeCommand.currentShuffleType = shuffle ? .items : .off
+        c.changeRepeatModeCommand.currentRepeatType = repeatOne ? .one : repeatAll ? .all : .off
         if let a = t.album?.name, !a.isEmpty { info[MPMediaItemPropertyAlbumTitle] = a }
         if let img = artCache[t.id] {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }
         } else if let u = artURL(t.art) {
             Task {
                 if let img = await ImageStore.shared.load(u) {
-                    self.artCache[t.id] = img
+                    self.artCache[t.id] = Self.square(img)
                     if self.current?.id == t.id { self.updateNowPlaying() }
                 }
             }

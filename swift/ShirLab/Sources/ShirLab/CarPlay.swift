@@ -684,7 +684,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         c.changeRepeatModeCommand.currentRepeatType = p.repeatOne ? .one : p.repeatAll ? .all : .off
     }
     private static var modesAdded = false
-    private static func addModeCommands() {
+    static func addModeCommands() {     // also used by Player: the Watch's Now Playing and the Lock Screen use them too
         guard !modesAdded else { return }
         modesAdded = true
         let c = MPRemoteCommandCenter.shared()
