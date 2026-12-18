@@ -63,7 +63,7 @@ jobs:
                 -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
           xcodebuild archive -project ShirSwift.xcodeproj -scheme Shir -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Shir.xcarchive" "${AUTH[@]}" \
-            DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic ARCHS=arm64 COMPILER_INDEX_STORE_ENABLE=NO \
+            DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic COMPILER_INDEX_STORE_ENABLE=NO \
             MARKETING_VERSION="$VER" CURRENT_PROJECT_VERSION="$BUILD"
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PL
           <?xml version="1.0" encoding="UTF-8"?>
@@ -97,7 +97,12 @@ jobs:
           # The dark icon has to be in the compiled icons, and all the icons from Settings have to be there.
           xcrun assetutil --info Assets.car | grep -q "UIAppearanceDark"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundleAlternateIcons:Icon-Gold" Info.plist >/dev/null
-          echo "All checks passed for Shir $VER"
+          # The Watch app is inside, with the same version, and its profile includes Raphael's Watch.
+          [ -d Watch/ShirWatch.app ]
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Watch/ShirWatch.app/Info.plist)" = "$VER" ]
+          [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Watch/ShirWatch.app/Info.plist)" = "com.shirmusic.app.watchkitapp" ]
+          security cms -D -i Watch/ShirWatch.app/embedded.mobileprovision | grep -q "00008310-001B2A2101A2601E"
+          echo "All checks passed for Shir $VER (with the Watch app)"
 
       - uses: google-github-actions/setup-gcloud@v2
 
