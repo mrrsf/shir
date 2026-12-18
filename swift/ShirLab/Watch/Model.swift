@@ -4,6 +4,7 @@ import WatchConnectivity
 
 struct Song: Codable, Hashable, Identifiable {
     var id: String, title: String, artist: String, art: String, dur: Int
+    var artistId: String? = nil, albumId: String? = nil, albumName: String? = nil, videoType: String? = nil
     init?(_ d: [String: Any]?) {
         guard let d, let id = d["id"] as? String, !id.isEmpty else { return nil }
         self.id = id; title = d["title"] as? String ?? ""; artist = d["artist"] as? String ?? ""; art = d["art"] as? String ?? ""; dur = d["dur"] as? Int ?? 0
@@ -76,6 +77,7 @@ struct PhoneState: Codable {
     func tellSaved(_ ids: [String]) { if session.activationState == .activated { try? session.updateApplicationContext(["saved": ids]) } }
 
     func take(_ s: [String: Any]) {
+        if s.keys.contains("auth") || s["signedIn"] as? Bool == false { Cloud.shared.takeAuth(s["auth"] as? [String: Any] ?? [:]) }
         guard let on = s["signedIn"] as? Bool else { return }
         let stamp = s["stamp"] as? Double ?? 0
         guard stamp >= lastStamp else { return }       // an older message that arrived late

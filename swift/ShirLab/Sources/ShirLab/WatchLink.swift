@@ -51,6 +51,8 @@ import WatchConnectivity
         var d: [String: Any] = ["signedIn": true, "stamp": Date().timeIntervalSince1970, "playing": p.isPlaying, "loading": p.loading, "time": p.time,
                                 "duration": p.duration, "shuffle": p.shuffle, "repeat": p.repeatOne ? 2 : p.repeatAll ? 1 : 0, "sending": queue.count]
         if let t = p.current { d["song"] = pack(t); d["liked"] = l.isLiked(t) }
+        // Lets the Watch use your account on its own (streaming, search, library) without the iPhone.
+        if let rt = Keychain.get("shirRefreshToken"), let uid = Account.shared.uid { d["auth"] = ["refresh": rt, "uid": uid, "email": Account.shared.email ?? ""] }
         var lists: [[String: Any]] = []
         func add(_ key: String, _ title: String, _ songs: [Track]) {
             if !songs.isEmpty { lists.append(["key": key, "title": title, "count": songs.count, "art": songs.first.flatMap { artURL($0.art, 120)?.absoluteString } ?? ""]) }

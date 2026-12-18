@@ -61,6 +61,8 @@ targets:
     type: application
     platform: watchOS
     sources: [Watch]
+    dependencies:
+      - package: ShirKosher
     info:
       path: build/Watch-Info.plist
       properties:

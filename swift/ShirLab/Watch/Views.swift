@@ -4,24 +4,25 @@ import WatchKit
 let green = Color(red: 0.11, green: 0.73, blue: 0.33)
 
 @main struct ShirWatchApp: App {
-    init() { _ = Watch.shared; Phone.shared.start() }
+    init() { _ = Watch.shared; _ = Cloud.shared; Phone.shared.start() }
     var body: some Scene { WindowGroup { Root() } }
 }
 
 struct Root: View {
     @ObservedObject var phone = Phone.shared
     @ObservedObject var watch = Watch.shared
+    @ObservedObject var cloud = Cloud.shared
     @State private var page = 0
     var body: some View {
         Group {
-            if phone.signedIn == false {
+            if phone.signedIn == false && !cloud.signedIn && watch.saved.isEmpty {
                 note("person.crop.circle", "Not signed in", "Sign in to Shir on your iPhone and your music appears here.")
-            } else if phone.signedIn == nil && watch.saved.isEmpty {
+            } else if phone.signedIn == nil && !cloud.signedIn && watch.saved.isEmpty {
                 note("iphone", "Open Shir on your iPhone", "Your Watch connects by itself.")
             } else {
                 TabView(selection: $page) {
                     PlayerPage { withAnimation { page = 1 } }.tag(0)
-                    LibraryPage { withAnimation { page = 0 } }.tag(1)
+                    HomePage { withAnimation { page = 0 } }.tag(1)
                 }
                 .tabViewStyle(.verticalPage)
             }
@@ -43,13 +44,13 @@ struct Root: View {
 }
 
 struct Cover: View {
-    let url: String; let size: CGFloat
+    let url: String; let size: CGFloat; var round = false
     var body: some View {
         AsyncImage(url: URL(string: url), transaction: Transaction(animation: .easeOut(duration: 0.2))) { p in
             if let i = p.image { i.resizable().scaledToFill() }
             else { ZStack { Color.white.opacity(0.1); Image(systemName: "music.note").font(.system(size: size * 0.4)).foregroundStyle(.secondary) } }
         }
-        .frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: max(4, size * 0.1), style: .continuous))
+        .frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: round ? size / 2 : max(4, size * 0.1), style: .continuous))
     }
 }
 
@@ -121,7 +122,12 @@ struct PlayerPage: View {
         }
         .toolbar {
             ToolbarItemGroup(placement: .bottomBar) {
-                if watch.here { Image(systemName: "applewatch").font(.system(size: 15)).foregroundStyle(green).accessibilityLabel("Playing on this Watch") }
+                if watch.here {
+                    let liked = Cloud.shared.isLiked(s.id)
+                    Button { WKInterfaceDevice.current().play(.click); Task { await Cloud.shared.toggleLike(s) } } label: {
+                        Image(systemName: liked ? "heart.fill" : "heart").font(.system(size: 17, weight: .bold)).foregroundStyle(liked ? green : .white)
+                    }.accessibilityLabel(liked ? "Liked" : "Like")
+                }
                 else {
                     Button { WKInterfaceDevice.current().play(.click); phone.send("like") } label: { Image(systemName: phone.state.liked ? "checkmark" : "plus").font(.system(size: 17, weight: .bold)).foregroundStyle(phone.state.liked ? green : .white) }
                         .accessibilityLabel(phone.state.liked ? "Liked" : "Like")
@@ -174,7 +180,18 @@ struct MorePage: View {
                 Button { watch.here ? watch.shuffle.toggle() : phone.send("shuffle") } label: { row("shuffle", sh ? "Shuffle on" : "Shuffle off", sh) }
                 Button { if watch.here { watch.again = (watch.again + 1) % 3 } else { phone.send("repeat") } } label: { row(ag == 2 ? "repeat.1" : "repeat", ["Repeat off", "Repeat all", "Repeat this song"][ag], ag > 0) }
                 if !watch.here { NavigationLink { SongsPage(list: SongList(key: "queue", title: "Queue", count: 0, art: "")) {} } label: { Label("Queue", systemImage: "list.bullet") } }
-                if watch.here { Button { watch.stop() } label: { Label("Back to iPhone", systemImage: "iphone") } }
+                if watch.here {
+                    NavigationLink { WatchQueuePage() } label: { Label("Up next", systemImage: "list.bullet") }
+                    if let c = watch.current {
+                        if watch.has(c.id) { Label("On this Watch", systemImage: "arrow.down.circle.fill").foregroundStyle(green) }
+                        else { Button { watch.download([c]) } label: { Label(watch.isDownloading(c.id) ? "Downloading…" : "Download", systemImage: "arrow.down.circle") } }
+                        if let a = c.albumId, !a.isEmpty { NavigationLink { AlbumPage(id: a, title: c.albumName ?? "Album") {} } label: { Label("Go to album", systemImage: "opticaldisc") } }
+                        if let a = c.artistId, !a.isEmpty { NavigationLink { ArtistPage(id: a, name: c.artist) {} } label: { Label("Go to artist", systemImage: "person") } }
+                    }
+                    Toggle(isOn: $watch.autoplay) { Label("Autoplay similar", systemImage: "infinity") }.tint(green)
+                    NavigationLink { SleepPage() } label: { Label(watch.sleepAt != nil || watch.sleepAtEnd ? "Sleep timer on" : "Sleep timer", systemImage: "moon.zzz").foregroundStyle(watch.sleepAt != nil || watch.sleepAtEnd ? green : .primary) }
+                    Button { watch.stop() } label: { Label("Stop, back to iPhone", systemImage: "iphone") }
+                }
             }.navigationTitle("More")
         }
     }
@@ -189,7 +206,7 @@ struct LibraryPage: View {
     @ObservedObject var watch = Watch.shared
     @State private var path: [SongList] = []
     var body: some View {
-        NavigationStack(path: $path) {
+        Group {
             List {
                 NavigationLink { SavedPage(openPlayer: openPlayer) } label: {
                     item(AnyView(Image(systemName: "applewatch").font(.system(size: 18)).frame(width: 36, height: 36).background(green.gradient, in: RoundedRectangle(cornerRadius: 5))),
@@ -197,7 +214,7 @@ struct LibraryPage: View {
                 }
                 ForEach(phone.lists) { l in NavigationLink(value: l) { item(AnyView(Cover(url: l.art, size: 36)), l.title, count(l.count)) } }
             }
-            .navigationTitle("Library")
+            .navigationTitle("iPhone")
             .navigationDestination(for: SongList.self) { SongsPage(list: $0, openPlayer: openPlayer) }
         }
         .onAppear {
@@ -283,5 +300,17 @@ struct SavedPage: View {
                 .onDelete { $0.map { watch.saved[$0] }.forEach(watch.remove) }
             }
         }.navigationTitle("On this Watch")
+    }
+}
+
+struct SleepPage: View {
+    @ObservedObject var watch = Watch.shared
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        List {
+            ForEach([15, 30, 45, 60], id: \.self) { m in Button("\(m) minutes") { watch.setSleep(minutes: m); dismiss() } }
+            Button("End of song") { watch.setSleep(minutes: nil); watch.sleepAtEnd = true; dismiss() }
+            if watch.sleepAt != nil || watch.sleepAtEnd { Button("Turn off", role: .destructive) { watch.setSleep(minutes: nil); dismiss() } }
+        }.navigationTitle("Sleep timer")
     }
 }
