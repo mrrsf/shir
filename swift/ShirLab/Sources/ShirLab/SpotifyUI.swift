@@ -684,6 +684,33 @@ struct SpotifyRail: View {
     }
 }
 
+/// Spotify's own bottom bar, for normal iPhones (the Duo keeps the glass pill): icons with their names under them on
+/// the dark fade, white for the page you're on, grey for the others. Settings sits where Spotify has "Create".
+/// Tapping the page you're already on takes it back to the top, as before.
+struct SpotifyTabBar: View {
+    @Binding var tab: AppTab
+    let items: [(AppTab, String)] = [(.home, "Home"), (.search, "Search"), (.library, "Your Library"), (.settings, "Settings")]
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(items, id: \.0.rawValue) { t, name in
+                Button {
+                    Haptics.tab()
+                    if t == tab { Nav.shared.again(t.rawValue) } else { tab = t }
+                } label: {
+                    VStack(spacing: 5) {
+                        SpTabIcon(tab: t, filled: tab == t).frame(width: 24, height: 24)
+                        Text(name).font(.system(size: 11, weight: tab == t ? .semibold : .medium)).lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .opacity(tab == t ? 1 : 0.62)
+                    .frame(maxWidth: .infinity).padding(.vertical, 4).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 8).padding(.top, 4)
+    }
+}
+
 /// Lets the mini player move aside while the pill is held wide.
 @MainActor final class RailState: ObservableObject {
     static let shared = RailState()
@@ -751,7 +778,7 @@ struct SpTabIcon: View {
             }
         case .home: Image(systemName: filled ? "house.fill" : "house").font(.system(size: 21, weight: .semibold))
         case .search: Image(systemName: "magnifyingglass").font(.system(size: 21, weight: filled ? .bold : .medium))
-        default: Image(systemName: "gearshape").font(.system(size: 21))
+        default: Image(systemName: filled ? "gearshape.fill" : "gearshape").font(.system(size: 21))
         }
     }
 }

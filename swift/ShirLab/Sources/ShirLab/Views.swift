@@ -769,7 +769,7 @@ struct Chrome: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
                 if !spotify { NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing) }
-                else if !side { SpotifyRail(tab: $tab, upright: false) }
+                else if !side { SpotifyTabBar(tab: $tab) }      // normal iPhone: Spotify's own bar; the Duo keeps the glass pill
             }
             .frame(maxWidth: .infinity)
             .padding(.bottom, spotify ? (side ? 6 : shape.bottom >= 30 ? -8 : 8) : 0)
