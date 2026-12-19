@@ -27,6 +27,7 @@ targets:
       path: build/Info.plist
       properties:
         CFBundleDisplayName: Shir
+        ITSAppUsesNonExemptEncryption: false   # only HTTPS, so TestFlight needs no export-compliance answer
         CADisableMinimumFrameDurationOnPhone: true      # 120 fps on ProMotion iPhones, as in Info.plist
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -70,6 +71,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true
+        ITSAppUsesNonExemptEncryption: false
         WKCompanionAppBundleIdentifier: com.shirmusic.app
         UIBackgroundModes: [audio]
     settings:

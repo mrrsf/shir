@@ -1,9 +1,10 @@
 name: Build Shir Swift (iOS)
 
 # Builds the all-Swift Shir (swift/ShirLab), signs it ad hoc for the registered iPhones with the same
-# app ID as the Kotlin Shir (so it replaces it on the phone), and publishes https://shirmusic.web.app.
+# app ID as the Kotlin Shir (so it replaces it on the phone), publishes https://shirmusic.web.app,
+# and uploads the same build to TestFlight (internal testers only).
 # Uses the same encrypted secrets as "Build Shir (iOS)":
-#   APPLE_TEAM_ID, BUILD_CERTIFICATE_BASE64, P12_PASSWORD, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_BASE64, FIREBASE_SERVICE_ACCOUNT
+#   APPLE_TEAM_ID, WATCH_UDID, BUILD_CERTIFICATE_BASE64, P12_PASSWORD, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_BASE64, FIREBASE_SERVICE_ACCOUNT
 on:
   workflow_dispatch:
 
@@ -79,6 +80,8 @@ jobs:
           ls -la "$RUNNER_TEMP/out"
 
       - name: Check the app before publishing
+        env:
+          WATCH_UDID: ${{ secrets.WATCH_UDID }}
         run: |
           mkdir "$RUNNER_TEMP/check" && cd "$RUNNER_TEMP/check" && unzip -q "$RUNNER_TEMP"/out/*.ipa && cd Payload/*.app
           get() { /usr/libexec/PlistBuddy -c "Print :$1" Info.plist; }
@@ -97,11 +100,11 @@ jobs:
           # The dark icon has to be in the compiled icons, and all the icons from Settings have to be there.
           xcrun assetutil --info Assets.car | grep -q "UIAppearanceDark"
           /usr/libexec/PlistBuddy -c "Print :CFBundleIcons:CFBundleAlternateIcons:Icon-Gold" Info.plist >/dev/null
-          # The Watch app is inside, with the same version, and its profile includes Raphael's Watch.
+          # The Watch app is inside, with the same version, and its profile includes the registered Watch (secret WATCH_UDID).
           [ -d Watch/ShirWatch.app ]
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Watch/ShirWatch.app/Info.plist)" = "$VER" ]
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Watch/ShirWatch.app/Info.plist)" = "com.shirmusic.app.watchkitapp" ]
-          security cms -D -i Watch/ShirWatch.app/embedded.mobileprovision | grep -q "00008310-001B2A2101A2601E"
+          security cms -D -i Watch/ShirWatch.app/embedded.mobileprovision | grep -q "$WATCH_UDID"
           echo "All checks passed for Shir $VER (with the Watch app)"
 
       - uses: google-github-actions/setup-gcloud@v2
@@ -120,6 +123,32 @@ jobs:
           bash scripts/shir_install_page.sh "$IPA_FILE" "$VER" "$BUILD"
           cd install && npx --yes firebase-tools@latest deploy --only hosting --non-interactive
           echo "Install link: https://shirmusic.web.app (Shir $VER, Swift)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload to TestFlight (internal testers only)
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          # Same archive, re-signed for App Store Connect and uploaded. testFlightInternalTestingOnly means
+          # the build can never be given to external testers or sent for review.
+          cat > "$RUNNER_TEMP/TF.plist" <<PL
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>method</key><string>app-store-connect</string>
+          <key>destination</key><string>upload</string>
+          <key>testFlightInternalTestingOnly</key><true/>
+          <key>manageAppVersionAndBuildNumber</key><false/>
+          <key>teamID</key><string>$TEAM</string>
+          <key>signingStyle</key><string>automatic</string>
+          </dict></plist>
+          PL
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Shir.xcarchive" -exportPath "$RUNNER_TEMP/tf" \
+            -exportOptionsPlist "$RUNNER_TEMP/TF.plist" -allowProvisioningUpdates \
+            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8" \
+            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+          echo "TestFlight: Shir $VER ($BUILD) uploaded; appears in TestFlight after Apple processes it (5-30 min)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Clean up keychain
         if: always()
