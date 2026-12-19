@@ -1,8 +1,7 @@
 name: Build Shir Swift (iOS)
 
 # Builds the all-Swift Shir (swift/ShirLab), signs it ad hoc for the registered iPhones with the same
-# app ID as the Kotlin Shir (so it replaces it on the phone), publishes https://shirmusic.web.app,
-# and uploads the same build to TestFlight (internal testers only).
+# app ID as the Kotlin Shir (so it replaces it on the phone), and publishes https://shirmusic.web.app.
 # Uses the same encrypted secrets as "Build Shir (iOS)":
 #   APPLE_TEAM_ID, WATCH_UDID, BUILD_CERTIFICATE_BASE64, P12_PASSWORD, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_BASE64, FIREBASE_SERVICE_ACCOUNT
 on:
@@ -124,31 +123,8 @@ jobs:
           cd install && npx --yes firebase-tools@latest deploy --only hosting --non-interactive
           echo "Install link: https://shirmusic.web.app (Shir $VER, Swift)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload to TestFlight (internal testers only)
-        env:
-          TEAM: ${{ secrets.APPLE_TEAM_ID }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-        run: |
-          # Same archive, re-signed for App Store Connect and uploaded. testFlightInternalTestingOnly means
-          # the build can never be given to external testers or sent for review.
-          cat > "$RUNNER_TEMP/TF.plist" <<PL
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-          <key>method</key><string>app-store-connect</string>
-          <key>destination</key><string>upload</string>
-          <key>testFlightInternalTestingOnly</key><true/>
-          <key>manageAppVersionAndBuildNumber</key><false/>
-          <key>teamID</key><string>$TEAM</string>
-          <key>signingStyle</key><string>automatic</string>
-          </dict></plist>
-          PL
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/Shir.xcarchive" -exportPath "$RUNNER_TEMP/tf" \
-            -exportOptionsPlist "$RUNNER_TEMP/TF.plist" -allowProvisioningUpdates \
-            -authenticationKeyPath "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8" \
-            -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
-          echo "TestFlight: Shir $VER ($BUILD) uploaded; appears in TestFlight after Apple processes it (5-30 min)" >> "$GITHUB_STEP_SUMMARY"
+      # TestFlight upload removed 19 Dec 2026 (Raphael: not needed for now). It was an extra export with
+      # method app-store-connect, destination upload, testFlightInternalTestingOnly; see git history (commit 8a9c3d8).
 
       - name: Clean up keychain
         if: always()
