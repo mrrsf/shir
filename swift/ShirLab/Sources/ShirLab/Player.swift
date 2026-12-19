@@ -94,6 +94,7 @@ final class Player: ObservableObject {
 
     init() {
         installPlayer()
+        Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.checkStuck() } }
         watchAudioSystem()
         endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] n in
             let ended = (n.object as? AVPlayerItem).map(ObjectIdentifier.init)
@@ -206,7 +207,7 @@ final class Player: ObservableObject {
         if prepared == nil, left > 0.3, left < max(20, Prefs.shared.crossfade + 8), !sleepAtSongEnd, let n = upcoming(), queue.indices.contains(n) {
             let next = queue[n]
             guard next.videoType != "video", Library.shared.hasAudio(next.id) else { return }
-            let item = AVPlayerItem(url: Library.shared.fileURL(next.id))
+            let item = fileItem(Library.shared.fileURL(next.id), ids: [next.id])
             if fadeFor(n) <= 0 {
                 player.insert(item, after: cur)
                 player.actionAtItemEnd = .advance
@@ -214,6 +215,17 @@ final class Player: ObservableObject {
             prepared = Prepared(index: n, id: next.id, item: item, after: cur)
         }
         if let p = prepared, fadeFor(p.index) > 0, left <= fadeFor(p.index) { startCrossfade(p, over: max(1, left)) }
+    }
+    /// Safety net: a song standing still at its very end (iOS waiting for audio that will never come) moves on.
+    private var stuckAt = -1.0, stuckTicks = 0
+    private func checkStuck() {
+        guard isPlaying, !loading, !videoOn, player.currentItem != nil, duration > 5 else { stuckTicks = 0; return }
+        let now = player.currentTime().seconds
+        if abs(now - stuckAt) < 0.01 { stuckTicks += 1 } else { stuckTicks = 0; stuckAt = now }
+        guard stuckTicks >= 3, now >= duration - 2.5 else { return }
+        stuckTicks = 0
+        Backend.shared.addLog(String(format: "stood still at %.2f of %.2f: next song", now, duration))
+        if prepared != nil, fadingOut == nil { adoptPrepared(atEnd: false) } else { trackEnded() }
     }
     private func dropPrepared() {
         guard let p = prepared else { return }
@@ -693,7 +705,7 @@ final class Player: ObservableObject {
                         return
                     }
                     guard player.currentItem === item else { return }   // already being retried
-                    let at = time, file = AVPlayerItem(url: url)
+                    let at = time, file = fileItem(url, ids: [t.id])
                     streamJob = nil
                     player.replaceCurrentItem(with: file)
                     if at > 1 { player.seek(to: CMTime(seconds: at, preferredTimescale: 600), completionHandler: { _ in }) }
@@ -743,14 +755,16 @@ final class Player: ObservableObject {
         if lib.hasAudio(t.id) {
             let url = lib.fileURL(t.id)
             try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+            let item = fileItem(url, ids: [t.id, t0.id])
             if durations[t0.id] == nil && t0.duration <= 20 { fetchTrueLength(t0, audioId: t.id) }
-            return AVPlayerItem(url: url)
+            if current?.id == t0.id, let d = durations[t0.id] { duration = d }
+            return item
         }
         var job = lib.job(for: t.id)
         do { try await job.waitStarted() } catch { job = lib.job(for: t.id); try await job.waitStarted() }   // one retry
         if durations[t0.id] == nil && t0.duration <= 20 && job.durationMs <= 0 { fetchTrueLength(t0, audioId: t.id) }
         if job.durationMs > 0, current?.id == t0.id { duration = job.durationMs / 1000; if t0.duration > 20, duration > Double(t0.duration) + 8 { duration = Double(t0.duration) }; durations[t.id] = duration; durations[t0.id] = duration }
-        if job.done { return AVPlayerItem(url: lib.fileURL(t.id)) }
+        if job.done { return fileItem(lib.fileURL(t.id), ids: [t.id, t0.id]) }
         if job.length > LongSong.from, job.written < job.length / 2, !noLong.contains(t0.id), current?.id == t0.id,
            let link = job.link, let head = job.head, let long = LongSong.make(head, link, length: job.length) {
             longSong = long.loader; longId = t0.id; streamJob = job; job.gentle = true
@@ -761,7 +775,18 @@ final class Player: ObservableObject {
         let loader = StreamLoader(job: job)
         streamLoader = loader
         if current?.id == t0.id { streamJob = job }
-        return AVPlayerItem(asset: loader.asset())
+        let item = AVPlayerItem(asset: loader.asset())
+        if let head = job.head, let d = LongSong.length(head), d > 1 { item.forwardPlaybackEndTime = CMTime(seconds: d, preferredTimescale: 1000); durations[t.id] = d; durations[t0.id] = d }
+        return item
+    }
+    /// A saved song, made to end exactly where its audio ends.
+    private func fileItem(_ url: URL, ids: [String]) -> AVPlayerItem {
+        let item = AVPlayerItem(url: url)
+        if let d = LongSong.length(file: url), d > 1 {
+            item.forwardPlaybackEndTime = CMTime(seconds: d, preferredTimescale: 1000)
+            for id in ids { durations[id] = d }
+        }
+        return item
     }
 
     /// Fetches the next two songs in the background so skipping is instant.

@@ -17,6 +17,34 @@ final class LongSong: NSObject, AVAssetResourceLoaderDelegate {
         return (AVPlayerItem(asset: a), l)
     }
 
+    /// The song's exact length from the index at the start of the file (the sum of its fragments). iOS's own idea of
+    /// the length of these files is often a few seconds too long, so it never reached the end and stood still there.
+    static func length(_ head: Data) -> Double? {
+        let b = [UInt8](head)
+        func n(_ o: Int, _ size: Int) -> Int? { o >= 0 && o + size <= b.count ? b[o..<o + size].reduce(0) { $0 << 8 | Int($1) } : nil }
+        var o = 0
+        while let size = n(o, 4), o + 8 <= b.count, size >= 8 {
+            let type = String(decoding: b[o + 4..<o + 8], as: UTF8.self)
+            if type == "sidx" {
+                guard let version = n(o + 8, 1), let scale = n(o + 16, 4), scale > 0 else { return nil }
+                var q = o + 20 + (version == 0 ? 8 : 16)
+                guard let count = n(q + 2, 2), count > 0 else { return nil }
+                q += 4
+                var total = 0
+                for _ in 0..<count { guard let dur = n(q + 4, 4) else { return nil }; total += dur; q += 12 }
+                return Double(total) / Double(scale)
+            }
+            if type == "moof" || type == "mdat" { return nil }
+            o += size
+        }
+        return nil
+    }
+    static func length(file url: URL) -> Double? {
+        guard let h = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? h.close() }
+        return (try? h.read(upToCount: 65_536)).flatMap { length($0) }
+    }
+
     /// Reads the index ("sidx") at the start of the file. Nil if it isn't exactly what's expected.
     static func playlist(_ head: Data, _ url: URL, length: Int) -> String? {
         let b = [UInt8](head)
