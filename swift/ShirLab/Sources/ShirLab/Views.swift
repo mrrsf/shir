@@ -138,6 +138,41 @@ struct ClassicShelves: View {
     }
 }
 
+/// Pull the full-screen player down to close it, like Spotify: it follows the finger and closes past ~140 pt or on a
+/// quick flick; otherwise it springs back. Only a drag that starts in the top part (artwork, title) counts, so the
+/// lyrics and queue further down still scroll normally.
+struct PullDownToClose: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    @LabState private var y: CGFloat = 0
+    @LabState private var on = false
+    func body(content: Content) -> some View {
+        let h = UIScreen.main.bounds.height
+        content
+            .offset(y: y)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 14, coordinateSpace: .global)
+                    .onChanged { v in
+                        if !on { on = v.startLocation.y < h * 0.6 && v.translation.height > abs(v.translation.width) }
+                        if on { y = max(0, v.translation.height) }
+                    }
+                    .onEnded { v in
+                        defer { on = false }
+                        guard on else { return }
+                        if v.translation.height > 140 || v.predictedEndTranslation.height > 420 {
+                            withAnimation(.easeOut(duration: 0.18)) { y = h }
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+                                var t = Transaction(); t.disablesAnimations = true
+                                withTransaction(t) { dismiss() }
+                                y = 0
+                            }
+                        } else {
+                            withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) { y = 0 }
+                        }
+                    }
+            )
+    }
+}
+
 /// Refresh by pulling up past the bottom of the page, not by pulling down at the top. Only on purpose: the finger
 /// has to be on the screen and drag well past the end ("Let go to refresh" shows), then let go. Flicking down the
 /// page and bouncing off the end never refreshes, and dragging back before letting go cancels it.
@@ -714,7 +749,12 @@ struct RootView: View {
             Chrome(tab: $tab, shape: shape, height: $chromeH) { showPlayer = true }
                 .ignoresSafeArea(.keyboard)
         }
-        .sheet(isPresented: Binding(get: { showPlayer && !shape.wide }, set: { showPlayer = $0 })) { if spotify { SpotifyPlayer() } else { PlayerView() } }
+        // Spotify's player fills the whole screen to the corners (a sheet leaves a gap at the top and sides); pull it
+        // down to close, with the page showing behind it as it goes. The classic player stays a sheet.
+        .fullScreenCover(isPresented: Binding(get: { showPlayer && !shape.wide && spotify }, set: { showPlayer = $0 })) {
+            SpotifyPlayer().modifier(PullDownToClose()).presentationBackground(.clear)
+        }
+        .sheet(isPresented: Binding(get: { showPlayer && !shape.wide && !spotify }, set: { showPlayer = $0 })) { PlayerView() }
         .environment(\.pageEdge, shape.roomy ? 24 : 16)
         .background(th.surface.ignoresSafeArea())
         .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }
@@ -772,16 +812,21 @@ struct Chrome: View {
             // A soft fade that reaches the very edge of the screen, black only right at the bottom.
             Color.clear
                 .modifier(FullHeight(alignment: .bottom) {
-                    // Normal iPhone (Spotify's bar): like Spotify, solid black behind the tabs all the time, with a short
-                    // fade above it behind the small player. The Duo's pill keeps the light fade.
+                    // Normal iPhone (Spotify's bar), as Spotify does it: with nothing playing the page fades to black behind
+                    // the tabs (still faintly visible at the top of them); with the small player showing, everything from
+                    // the middle of the small player down is solid black. The Duo's pill keeps the light fade.
                     if side {
                         LinearGradient(stops: [.init(color: .black.opacity(0), location: 0), .init(color: .black.opacity(0.25), location: 0.4), .init(color: .black.opacity(0.8), location: 1)], startPoint: .top, endPoint: .bottom)
                             .frame(height: height + shape.bottom + 10)
                     } else {
-                        VStack(spacing: 0) {
-                            LinearGradient(colors: [.black.opacity(0), .black.opacity(0.92)], startPoint: .top, endPoint: .bottom)
-                                .frame(height: max(24, height - 52) + 10)
-                            Color.black.frame(height: 52 + shape.bottom)
+                        if now.id == nil {
+                            LinearGradient(stops: [.init(color: .black.opacity(0), location: 0), .init(color: .black.opacity(0.7), location: 0.45), .init(color: .black.opacity(0.95), location: 1)], startPoint: .top, endPoint: .bottom)
+                                .frame(height: height + shape.bottom + 30)
+                        } else {
+                            VStack(spacing: 0) {
+                                LinearGradient(colors: [.black.opacity(0), .black], startPoint: .top, endPoint: .bottom).frame(height: 10)
+                                Color.black.frame(height: 52 + 32 + shape.bottom)
+                            }
                         }
                     }
                 })
