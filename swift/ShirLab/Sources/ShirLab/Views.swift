@@ -44,6 +44,109 @@ struct ToTop: ViewModifier {
     }
 }
 
+/// What the home page shows, in page order: no heading twice, and no song, album or artist twice anywhere on
+/// the page (a song with another name, e.g. "(Live)", counts as the same). Something already shown higher up is
+/// left out lower down; a shelf is only dropped if that would leave it with fewer than 4, so the page stays full.
+struct HomePlan {
+    var tiles: [KosherFeedItem] = []
+    var hero: AlbumItem?
+    var heroSong: Track?
+    var latest: [AlbumItem] = []
+    var picks: [Track] = []
+    var top: [Track] = []
+    var albums: [AlbumItem] = []
+    var mixes: [(title: String, songs: [Track])] = []
+    var sections: [KosherHomeSection] = []
+
+    @MainActor init(_ h: KosherHomeFeed.Content, tiles n: Int, picks maxPicks: Int, hero: Bool, played: [RecentPlay] = []) {
+        let k = Kosher.shared
+        var used = Set<String>(), heads: Set<String> = ["jump back in", "recently played"]
+        func norm(_ t: String) -> String { t.lowercased().filter { $0.isLetter || $0.isNumber } }
+        func key(_ i: KosherFeedItem) -> String {
+            switch i {
+            case let .song(x): return "s:" + KosherHomeFeed.songKey(x)
+            case let .album(a): return "a:" + norm(a.title) + "|" + norm(a.artists.first ?? "")
+            case let .artist(a): return "r:" + norm(a.title)
+            }
+        }
+        func take(_ items: [KosherFeedItem], min: Int, max: Int = 30, title: String? = nil) -> [KosherFeedItem] {
+            if let title, heads.contains(norm(title)) { return [] }
+            var seen = Set<String>(), out: [KosherFeedItem] = []
+            for i in items where k.okItem(i) {
+                let x = key(i)
+                if !used.contains(x) && seen.insert(x).inserted { out.append(i) }
+                if out.count == max { break }
+            }
+            guard out.count >= min else { return [] }
+            out.forEach { used.insert(key($0)) }
+            if let title { heads.insert(norm(title)) }
+            return out
+        }
+        func songs(_ l: [KosherFeedItem]) -> [Track] { l.compactMap { if case let .song(x) = $0 { return Kosher.track(x) }; return nil } }
+        func albumsOf(_ l: [KosherFeedItem]) -> [AlbumItem] { l.compactMap { if case let .album(a) = $0 { return Kosher.album(a) }; return nil } }
+
+        tiles = take(h.speedDial, min: 1, max: n)
+        // What you played yourself (Jump back in / Recently played) isn't repeated in the picks below it.
+        for p in played {
+            switch p {
+            case let .song(t): used.insert(key(.song(KosherSong(id: t.id, title: t.title, artists: t.artists.map(\.name)))))
+            case let .album(a): used.insert(key(.album(KosherAlbum(id: a.id, title: a.title, artists: a.artists.map(\.name)))))
+            }
+        }
+        if hero { self.hero = albumsOf(take(h.latestReleases.map { .album($0) }, min: 1, max: 1)).first }
+        latest = albumsOf(take(h.latestReleases.map { .album($0) }, min: 4, title: "New releases"))
+        if hero && self.hero == nil { heroSong = songs(take(h.quickPicks.map { .song($0) }, min: 1, max: 1)).first }
+        picks = songs(take(h.quickPicks.map { .song($0) }, min: 2, max: maxPicks, title: "Made for you"))
+        top = songs(take(h.topSongs.map { .song($0) }, min: 4, title: "Top songs"))
+        albums = albumsOf(take(h.featuredAlbums.map { .album($0) }, min: 4, title: "Popular albums"))
+        heads.insert("featuredalbums")
+        for m in h.mixes {
+            let l = songs(take(m.songs.map { .song($0) }, min: 4, max: 20, title: m.title))
+            if !l.isEmpty { mixes.append((m.title, l)) }
+        }
+        for sec in h.sections {
+            let l = take(sec.items, min: 4, max: 20, title: sec.title)
+            if !l.isEmpty { sections.append(KosherHomeSection(title: sec.title, items: l, subtitle: sec.subtitle)) }
+        }
+    }
+}
+
+/// Refresh by pulling up past the bottom of the page, not by pulling down at the top.
+struct PullUpRefresh: ViewModifier {
+    let action: () async -> Void
+    @LabState private var armed = false
+    @LabState private var busy = false
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content
+                .onScrollGeometryChange(for: CGFloat.self) { g in
+                    g.contentSize.height > g.containerSize.height
+                        ? g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom - g.contentSize.height : 0
+                } action: { _, over in
+                    if over > 70 && !armed && !busy { armed = true; Haptics.like() }
+                    else if over < 8 && armed && !busy {
+                        armed = false; busy = true
+                        Task { await action(); busy = false }
+                    }
+                }
+                .overlay(alignment: .bottom) {
+                    if armed || busy {
+                        HStack(spacing: 8) {
+                            if busy { ProgressView().tint(.white) } else { Image(systemName: "arrow.clockwise") }
+                            Text(busy ? "Refreshing…" : "Let go to refresh").font(.system(size: 14, weight: .semibold))
+                        }
+                        .padding(.horizontal, 16).padding(.vertical, 10)
+                        .background(.black.opacity(0.75), in: Capsule()).foregroundStyle(.white)
+                        .padding(.bottom, 110).transition(.opacity)
+                    }
+                }
+                .animation(.easeOut(duration: 0.2), value: armed || busy)
+        } else {
+            content.refreshable { await action() }
+        }
+    }
+}
+
 /// Grey rows while songs load.
 struct SkeletonRows: View {
     var count = 7
@@ -774,28 +877,24 @@ struct HomeView: View {
                             .buttonStyle(.borderedProminent).frame(maxWidth: .infinity)
                     }
                     if let h = k.home {
-                        if !h.speedDial.isEmpty { SpeedDial(items: Array(h.speedDial.filter(k.okItem).prefix(12))) }
-                        if !h.quickPicks.filter(k.okSong).isEmpty {
-                            let list = h.quickPicks.filter(k.okSong).map(Kosher.track)
+                        let plan = HomePlan(h, tiles: 12, picks: 12, hero: false, played: lib.recent.prefix(15).map { .song($0) })
+                        if !plan.tiles.isEmpty { SpeedDial(items: plan.tiles) }
+                        if !plan.picks.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("Quick picks").font(.title2.weight(.semibold)).foregroundStyle(th.accent).padding(.horizontal)
-                                ForEach(Array(list.prefix(12).enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: list, i: i).id(t.id).padding(.horizontal) }
+                                ForEach(Array(plan.picks.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: plan.picks, i: i).id(t.id).padding(.horizontal) }
                             }
                         }
-                        if !h.latestReleases.isEmpty { Shelf(title: "New releases") { ForEach(h.latestReleases.filter(k.okAlbum).map(Kosher.album)) { AlbumCard(a: $0) } } }
-                        if !h.topSongs.isEmpty {
-                            let list = h.topSongs.filter(k.okSong).map(Kosher.track)
-                            Shelf(title: "Top songs") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i).id(t.id) } }
+                        if !plan.latest.isEmpty { Shelf(title: "New releases") { ForEach(plan.latest) { AlbumCard(a: $0) } } }
+                        if !plan.top.isEmpty { Shelf(title: "Top songs") { ForEach(Array(plan.top.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: plan.top, i: i).id(t.id) } } }
+                        if !plan.albums.isEmpty { Shelf(title: "Popular albums") { ForEach(plan.albums) { AlbumCard(a: $0) } } }
+                        ForEach(plan.mixes, id: \.title) { m in
+                            Shelf(title: m.title) { ForEach(Array(m.songs.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: m.songs, i: i).id(t.id) } }
                         }
-                        if !h.featuredAlbums.isEmpty { Shelf(title: "Featured albums") { ForEach(h.featuredAlbums.filter(k.okAlbum).map(Kosher.album)) { AlbumCard(a: $0) } } }
-                        ForEach(Array(h.mixes.enumerated()), id: \.offset) { _, m in
-                            let list = m.songs.filter(k.okSong).map(Kosher.track)
-                            Shelf(title: m.title) { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: list, i: i).id(t.id) } }
-                        }
-                        ForEach(Array(h.sections.enumerated()), id: \.offset) { _, s in
-                            let songs = s.items.filter(k.okItem).compactMap { if case let .song(x) = $0 { return Kosher.track(x) } else { return nil } }
+                        ForEach(plan.sections, id: \.title) { s in
+                            let songs = s.items.compactMap { if case let .song(x) = $0 { return Kosher.track(x) } else { return nil } }
                             Shelf(title: s.title) {
-                                ForEach(s.items.filter(k.okItem), id: \.id) { item in
+                                ForEach(s.items, id: \.id) { item in
                                     switch item {
                                     case let .artist(a): ArtistCard(a: ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? ""))
                                     case let .album(a): AlbumCard(a: Kosher.album(a))
@@ -818,7 +917,7 @@ struct HomeView: View {
                 }.padding(.vertical).padding(.bottom, 90)
             }
             .ignoresSafeArea(.container, edges: .trailing)
-            .refreshable { await k.refreshNow() }
+            .modifier(PullUpRefresh { await k.refreshNow() })
             // Shuffle button, like the original's floating shuffle
             if let h = k.home, !h.quickPicks.isEmpty {
                 Button { Player.shared.play(h.quickPicks.filter(k.okSong).map(Kosher.track).shuffled()) } label: {

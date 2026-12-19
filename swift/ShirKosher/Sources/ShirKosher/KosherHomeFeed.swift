@@ -22,6 +22,7 @@ public struct KosherHomeSection: Codable, Equatable, Sendable {
     public var title: String
     public var items: [KosherFeedItem]
     public var subtitle: String?
+    public init(title: String, items: [KosherFeedItem], subtitle: String? = nil) { self.title = title; self.items = items; self.subtitle = subtitle }
 }
 
 /// Search kinds the feed runs (the app's YouTube search filters).
@@ -154,6 +155,17 @@ public final class KosherHomeFeed: @unchecked Sendable {
         return (try? await search(query, filter)) ?? KosherSearchResults()
     }
 
+    /// The same song under another name: lower case, without "(Live)", "[...]", "- Live", "feat." or a Hebrew/English half.
+    public static func songKey(_ s: KosherSong) -> String {
+        var t = s.title.lowercased()
+        t = t.replacingOccurrences(of: #"\([^)]*\)|\[[^\]]*\]"#, with: "", options: .regularExpression)
+        if let r = t.range(of: " - ") { let a = String(t[..<r.lowerBound]), b = String(t[r.upperBound...])
+            t = a.unicodeScalars.contains { $0.value >= 0x0590 && $0.value <= 0x05FF } ? b : a }
+        t = t.replacingOccurrences(of: #"\b(feat|ft)\..*"#, with: "", options: .regularExpression)
+        t = t.filter { $0.isLetter || $0.isNumber }
+        return t + "|" + (s.artists.first ?? "").lowercased()
+    }
+
     private static func distinctById<T>(_ a: [T], _ id: (T) -> String) -> [T] {
         var seen = Set<String>(); return a.filter { seen.insert(id($0)).inserted }
     }
@@ -230,9 +242,20 @@ public final class KosherHomeFeed: @unchecked Sendable {
         let quickPicks = Array(sh(songsByArtist.flatMap { $0.1.dropFirst().prefix(3) }).prefix(quickPicksTarget))
 
         var sections: [KosherHomeSection] = []
-        let mixes = themeResults.filter { $0.1.count >= 5 }.map { Mix(title: $0.0, songs: Array($0.1.prefix(20))) }
+        // Each mix: no near-copies (same song live/remix/with Hebrew title), and nothing an earlier mix already has.
+        var used = Set<String>()
+        let mixes: [Mix] = themeResults.compactMap { t in
+            // Near-copies inside the mix always go. Songs another mix already has only go if this mix
+            // still keeps at least 8, so no shelf ends up short or missing.
+            var own = Set<String>(), mine: [KosherSong] = []
+            for s in t.1 where own.insert(songKey(s)).inserted { mine.append(s) }
+            let fresh = mine.filter { !used.contains(songKey($0)) }
+            let list = fresh.count >= 8 ? fresh : mine
+            list.prefix(20).forEach { used.insert(songKey($0)) }
+            return list.count >= 5 ? Mix(title: t.0, songs: Array(list.prefix(20))) : nil
+        }
         if artists.count >= 4 { sections.append(.init(title: "Featured artists", items: artists.map { .artist($0) }, subtitle: nil)) }
-        if featuredAlbums.count >= 4 { sections.append(.init(title: "Featured albums", items: featuredAlbums.map { .album($0) }, subtitle: nil)) }
+        // featuredAlbums already has its own shelf ("Popular albums"), so no second "Featured albums" copy.
         if videos.count >= 4 { sections.append(.init(title: "Featured videos", items: videos.prefix(16).map { .song($0) }, subtitle: nil)) }
         for (artistName, songs) in songsByArtist.prefix(4) {
             sections.append(.init(title: "Popular from \(artistName)", items: songs.map { .song($0) }, subtitle: nil))

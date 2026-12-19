@@ -77,13 +77,12 @@ struct SpotifyHome: View {
                     }
                 } else if let h = k.home {
                     // 2-column grid of recent / speed dial items
-                    let tiles = Array(h.speedDial.filter(k.okItem).prefix(8))
-                    if !tiles.isEmpty {
+                    let plan = HomePlan(h, tiles: 8, picks: 15, hero: true, played: lib.jumpBackIn)
+                    if !plan.tiles.isEmpty {
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 165), spacing: 8)], spacing: 8) {
-                            ForEach(tiles, id: \.id) { SpotifyTile(item: $0) }
+                            ForEach(plan.tiles, id: \.id) { SpotifyTile(item: $0) }
                         }.pageEdge()
                     }
-                    let picks = h.quickPicks.filter(k.okSong).map(Kosher.track)
                     if !lib.recent.isEmpty {
                         let plays = lib.jumpBackIn, list = plays.compactMap(\.track)
                         SpShelf(title: "Jump back in") {
@@ -95,23 +94,19 @@ struct SpotifyHome: View {
                             }
                         }
                     }
-                    if let a = h.latestReleases.filter(k.okAlbum).map(Kosher.album).first { SpotifyNewRelease(a: a) }
-                    else if let first = picks.first { SpotifyFeature(t: first, list: picks) }
-                    if !h.latestReleases.isEmpty { SpShelf(title: "New releases for you") { ForEach(h.latestReleases.filter(k.okAlbum).map(Kosher.album)) { SpAlbumCard(a: $0) } } }
-                    if picks.count > 1 { SpShelf(title: "Made for you") { ForEach(Array(picks.prefix(15).enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: picks, i: i) } } }
-                    if !h.topSongs.isEmpty {
-                        let list = h.topSongs.filter(k.okSong).map(Kosher.track)
-                        SpShelf(title: "Top songs") { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: list, i: i) } }
+                    if let a = plan.hero { SpotifyNewRelease(a: a) }
+                    else if let t = plan.heroSong { SpotifyFeature(t: t, list: [t] + plan.picks) }
+                    if !plan.latest.isEmpty { SpShelf(title: "New releases for you") { ForEach(plan.latest) { SpAlbumCard(a: $0) } } }
+                    if !plan.picks.isEmpty { SpShelf(title: "Made for you") { ForEach(Array(plan.picks.enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: plan.picks, i: i) } } }
+                    if !plan.top.isEmpty { SpShelf(title: "Top songs") { ForEach(Array(plan.top.enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: plan.top, i: i) } } }
+                    if !plan.albums.isEmpty { SpShelf(title: "Popular albums") { ForEach(plan.albums) { SpAlbumCard(a: $0) } } }
+                    ForEach(plan.mixes, id: \.title) { m in
+                        SpShelf(title: m.title) { ForEach(Array(m.songs.enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: m.songs, i: i) } }
                     }
-                    if !h.featuredAlbums.isEmpty { SpShelf(title: "Popular albums") { ForEach(h.featuredAlbums.filter(k.okAlbum).map(Kosher.album)) { SpAlbumCard(a: $0) } } }
-                    ForEach(Array(h.mixes.enumerated()), id: \.offset) { _, m in
-                        let list = m.songs.filter(k.okSong).map(Kosher.track)
-                        SpShelf(title: m.title) { ForEach(Array(list.enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: list, i: i) } }
-                    }
-                    ForEach(Array(h.sections.enumerated()), id: \.offset) { _, s in
-                        let songs = s.items.filter(k.okItem).compactMap { if case let .song(x) = $0 { return Kosher.track(x) } else { return nil } }
+                    ForEach(plan.sections, id: \.title) { s in
+                        let songs = s.items.compactMap { if case let .song(x) = $0 { return Kosher.track(x) } else { return nil } }
                         SpShelf(title: s.title) {
-                            ForEach(s.items.filter(k.okItem), id: \.id) { item in
+                            ForEach(s.items, id: \.id) { item in
                                 switch item {
                                 case let .artist(a): SpArtistCard(a: ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? ""))
                                 case let .album(a): SpAlbumCard(a: Kosher.album(a))
@@ -127,7 +122,7 @@ struct SpotifyHome: View {
             }.padding(.vertical, 8).padding(.bottom, 100).id("top")
         }
         .modifier(ToTop(tab: .home))
-        .refreshable { await k.refreshNow() }
+        .modifier(PullUpRefresh { await k.refreshNow() })
         .background(spBase)
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { if k.home == nil { k.loadHome() }; if k.pendingHome != nil { k.applyPending() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) } }

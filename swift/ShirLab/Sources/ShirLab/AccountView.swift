@@ -125,6 +125,8 @@ struct AccountSheet: View {
     @LabState private var email = ""
     @LabState private var password = ""
     @LabState private var name = ""
+    @LabState private var lastName = ""
+    @FocusState private var lastFocused: Bool
     @LabState private var busy = false
     @LabState private var error: String?
     @LabState private var info: String?
@@ -162,7 +164,7 @@ struct AccountSheet: View {
             case .welcome: welcome
             case .email: field("What's your email?", "You'll need to confirm it later.", $email, .emailAddress, next: "Next") { step = .password }
             case .password: secure("Create a password", "Use at least 8 characters.", next: "Next", ok: password.count >= 8) { step = .name }
-            case .name: field("What's your full name?", "Your first and last name. This appears on your Shir profile.", $name, .name, next: "Create account") { create() }
+            case .name: nameStep
             case .login: login(roomy: roomy)
             case .forgot: field("Reset your password", "We'll email you a link to set a new one.", $email, .emailAddress, next: "Send link") { forgot() }
             }
@@ -286,8 +288,29 @@ struct AccountSheet: View {
     func create() {
         go {
             try await acct.signUp(email.trimmingCharacters(in: .whitespaces), password)
-            await acct.setName(name)
+            await acct.setName(fullName)
         }
+    }
+    var fullName: String { (name.trimmingCharacters(in: .whitespaces) + " " + lastName.trimmingCharacters(in: .whitespaces)).trimmingCharacters(in: .whitespaces) }
+    var namesOK: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty && !lastName.trimmingCharacters(in: .whitespaces).isEmpty }
+    /// First (and middle) names in one box, last name in another.
+    var nameStep: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("What's your name?").font(.system(size: 26, weight: .bold)).padding(.top, 20)
+            label("First name (and middle names)")
+            input(TextField("", text: $name).textContentType(.givenName).textInputAutocapitalization(.words).autocorrectionDisabled()
+                .focused($focused).submitLabel(.next).onSubmit { lastFocused = true })
+            label("Last name")
+            input(TextField("", text: $lastName).textContentType(.familyName).textInputAutocapitalization(.words).autocorrectionDisabled()
+                .focused($lastFocused).submitLabel(.done).onSubmit { if namesOK { create() } })
+            Text("This appears on your Shir profile.").font(.footnote).foregroundStyle(.white.opacity(0.7))
+            messages
+            Button { create() } label: { big(busy ? "…" : "Create account", filled: true, small: true) }.buttonStyle(Press())
+                .disabled(busy || !namesOK).opacity(namesOK ? 1 : 0.5)
+                .frame(maxWidth: .infinity).padding(.top, 14)
+        }
+        .frame(maxWidth: 420).frame(maxWidth: .infinity)
+        .onAppear { focused = true }
     }
     func forgot() {
         busy = true; error = nil
