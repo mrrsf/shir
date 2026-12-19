@@ -291,8 +291,14 @@ const providers = {
   },
   // lrc.red (since Dec 2026): /search.json?q= gives hits with an ISRC, the lyrics are /s/<ISRC>.lrc.
   'lrc.red': async (id, t, a, d) => {
-    const j = await getJson('https://lrc.red/search.json?q=' + encodeURIComponent(`${cleanT(t)} ${a}`));
-    const ok = (j?.hits || []).filter(x => x?.isrc && sameSong(x.title, x.artist, x.duration, t, a, d));
+    // "Apiryoin (אפריון)" finds nothing there, "Apiryoin" does: also try the title without its brackets, then without the artist.
+    const bare = cleanT(t).replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').trim();
+    let ok = [];
+    for (const q of [...new Set([`${cleanT(t)} ${a}`, `${bare} ${a}`, bare])].filter(q => q.trim().length >= 3)) {
+      const j = await getJson('https://lrc.red/search.json?q=' + encodeURIComponent(q));
+      ok = (j?.hits || []).filter(x => x?.isrc && sameSong(x.title, x.artist, x.duration, t, a, d));
+      if (ok.length) break;
+    }
     if (d) ok.sort((x, y) => Math.abs((x.duration || 0) - d) - Math.abs((y.duration || 0) - d));
     const best = ok[0]; if (!best) return null;
     const r = await netFetch(`https://lrc.red/s/${encodeURIComponent(best.isrc)}.lrc`, { headers: UA }); if (!r.ok) return null;
