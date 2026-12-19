@@ -99,7 +99,7 @@ final class Player: ObservableObject {
             let ended = (n.object as? AVPlayerItem).map(ObjectIdentifier.init)
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if let p = self.prepared, self.fadingOut == nil, ended == ObjectIdentifier(p.after) { self.adoptPrepared(); return }
+                if let p = self.prepared, self.fadingOut == nil, ended == ObjectIdentifier(p.after) { self.adoptPrepared(atEnd: true); return }
                 if let now = self.player.currentItem, ended == ObjectIdentifier(now) { self.trackEnded() }
             }
         }
@@ -187,6 +187,8 @@ final class Player: ObservableObject {
     }
     private func checkTransition() {
         guard isPlaying, !loading, !videoOn, let cur = player.currentItem, let t = current else { return }
+        // Once the lined-up song has taken over, the player pauses at the end of a song again (our own end handling).
+        if prepared == nil, player.actionAtItemEnd == .advance, player.items().count <= 1, time > 0.5 { player.actionAtItemEnd = .pause }
         if let p = prepared, sleepAtSongEnd || p.after !== cur || upcoming() != p.index || !queue.indices.contains(p.index) || queue[p.index].id != p.id {
             dropPrepared()
         }
@@ -219,14 +221,19 @@ final class Player: ObservableObject {
         player.actionAtItemEnd = .pause
     }
     /// The song before the lined-up one ended (or was cut at its real length): carry on with the lined-up one.
-    private func adoptPrepared() {
+    private func adoptPrepared(atEnd: Bool) {
         guard let p = prepared else { return }
         prepared = nil
-        if player.currentItem !== p.item {
+        if atEnd {
+            // The song ended by itself: AVQueuePlayer moves on to the lined-up one on its own, sample for sample.
+            // Touching the player here (or switching it back to pausing at the end) made it stop and restart: a hiccup.
+            Backend.shared.addLog(String(format: "gapless: ended at %.2f of %.2f", time, player.currentItem?.duration.seconds ?? -1))
+        } else if player.currentItem !== p.item {
+            // Cut at the song's real length (a long silence or video outro after it): move on now.
             if player.items().contains(where: { $0 === p.item }) { player.advanceToNextItem() } else { player.replaceCurrentItem(with: p.item) }
             player.play()
+            Backend.shared.addLog(String(format: "gapless: cut at %.2f", time))
         }
-        player.actionAtItemEnd = .pause
         moveTo(p.index)
     }
     private func startCrossfade(_ p: Prepared, over secs: Double) {
@@ -518,7 +525,7 @@ final class Player: ObservableObject {
 
     private func trackEnded() {
         if sleepAtSongEnd { sleepAtSongEnd = false; pause(); return }
-        if let p = prepared, fadingOut == nil, player.items().contains(where: { $0 === p.item }) { adoptPrepared(); return }
+        if let p = prepared, fadingOut == nil, player.items().contains(where: { $0 === p.item }) { adoptPrepared(atEnd: false); return }
         if repeatOne { seek(0); player.play(); return }
         if index + 1 < queue.count || shuffle { next(auto: true) }
         else if repeatAll, !queue.isEmpty { index = 0; start(auto: true) }
