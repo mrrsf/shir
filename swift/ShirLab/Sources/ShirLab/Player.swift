@@ -39,6 +39,30 @@ final class Player: ObservableObject {
         else { watching = t.id; queue = [t]; index = 0; radioFor = nil; videoAspect = 16 / 9; start() }
         NotificationCenter.default.post(name: .init("shirOpenPlayer"), object: nil)
     }
+    /// From the song to its music video, at the same spot. The queue stays as it is, and Switch to song comes back to this song.
+    func switchToVideo() {
+        guard !videoOn, let t = current, t.videoType != "video", Prefs.shared.musicVideos else { return }
+        let at = time
+        Task { [weak self] in
+            guard let self, let v = await self.video(for: t), self.current?.id == t.id else { return }
+            self.songs[v.id] = .some(t)
+            self.watching = v.id; self.queue[self.index] = v; self.resumeAt = (v.id, at)
+            self.start(again: true)
+        }
+    }
+    @Published private(set) var videoFor: String?       // the song playing now has a music video
+    private var videos: [String: Track?] = [:]
+    /// A song's music video, under the song's own name and artists (it's the same track, already through the filter).
+    func video(for t: Track) async -> Track? {
+        if let known = videos[t.id] { return known }
+        var v: Track?
+        do { v = try await Backend.shared.call("videoVersion", [t.id, t.title, t.artists.first?.name ?? "", t.artists.first?.id ?? ""], as: Track?.self) }
+        catch { return nil }       // no answer this time: ask again next time
+        if var x = v { x.title = t.title; x.artists = t.artists; x.album = t.album; v = Kosher.shared.ok(x) ? x : nil }
+        if videos.count > 300 { videos = [:] }
+        videos[t.id] = .some(v)
+        return v
+    }
     /// From the video to the song itself, at the same spot.
     func switchToSong() {
         guard videoOn, let t = current else { return }
@@ -390,6 +414,13 @@ final class Player: ObservableObject {
         if t.videoType == "video" { if videoOn { startVideo(t, again: again) } else { startSong(for: t, auto: auto) }; return }
         if !again { Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t) }
         updateNowPlaying()
+        if Prefs.shared.musicVideos {      // is there a music video to switch to? Asked once the song is under way.
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let self, self.current?.id == t.id, await self.video(for: t) != nil, self.current?.id == t.id else { return }
+                self.videoFor = t.id
+            }
+        }
         let t0 = Date()
         loadTask = Task { [weak self] in
             guard let self else { return }

@@ -591,7 +591,7 @@ struct PlayerView: View {
                 } else if let t = p.current {
                     Spacer(minLength: 0)
                     if p.videoOn { VideoCover(t: t, width: g.size.width - 48, maxHeight: art) }
-                    else { Artwork(url: t.art, size: art).shadow(color: .black.opacity(0.5), radius: 24, y: 10) }
+                    else { Artwork(url: t.art, size: art).shadow(color: .black.opacity(0.5), radius: 24, y: 10).overlay(alignment: .bottom) { SwitchToVideo() } }
                     HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(t.title).font(.title2.bold()).lineLimit(1)

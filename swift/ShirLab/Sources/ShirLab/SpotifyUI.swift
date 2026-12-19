@@ -405,7 +405,7 @@ struct SpotifyPlayer: View {
     }
     @ViewBuilder func cover(_ t: Track, _ size: CGFloat, video: CGSize) -> some View {
         if p.videoOn { VideoCover(t: t, width: video.width, maxHeight: video.height) }
-        else { Artwork(url: t.art, size: size).clipShape(RoundedRectangle(cornerRadius: 8)).compositingGroup().shadow(color: .black.opacity(0.4), radius: 20, y: 8) }
+        else { Artwork(url: t.art, size: size).clipShape(RoundedRectangle(cornerRadius: 8)).compositingGroup().shadow(color: .black.opacity(0.4), radius: 20, y: 8).overlay(alignment: .bottom) { SwitchToVideo() } }
     }
     /// Like Spotify: the arrow at the top left of the card, the three dots at the top right, what it's playing from between
     /// them. The touch areas are 44 pt, but the icons line up with the edges of everything below.

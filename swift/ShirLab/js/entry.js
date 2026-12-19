@@ -374,6 +374,32 @@ async function songVersion(videoId, title, artist, artistId) {
     return mine.find(s => normT(s.title) === want) || mine.find(s => near(normT(s.title))) || null;
   } catch { return null; }
 }
+// The music video of a song (the other way round from songVersion): YouTube's own song/video pairing, else a search.
+async function videoVersion(songId, title, artist, artistId) {
+  try {
+    const u = await yt.music.getUpNext(songId, false);
+    for (const x of u.contents || []) { const p = queuePair(x); if (p.some(t => t.id === songId)) { const v = p.find(t => t.id !== songId && t.videoType === 'video'); if (v) return v; } }
+  } catch {}
+  try {
+    const r = await yt.music.search(cleanT(title) + ' ' + artist, { type: 'video' });
+    const o = bag(); collect(r.contents || r, o);
+    const a = (artist || '').toLowerCase();
+    // Video titles look like "Vurka - Avrum Mordche Schwartz | ווארקא …" and the channel's name can differ from the artist's.
+    const flat = (t) => (t || '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
+    const base = flat((title || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').replace(/\s+-\s+.*$/, ''));
+    const first = a.split(/\s+/)[0] || '';
+    const other = /\b(remix|cover|karaoke|instrumental|reaction|live|acapella|a capella|slowed|sped up|lesson|tutorial)\b/;
+    if (base.length < 3) return null;
+    return o.songs.find(v => {
+      if (v.id === songId || v.videoType !== 'video') return false;
+      const vt = flat(v.title);
+      if (!(' ' + vt + ' ').includes(' ' + base + ' ')) return false;
+      if (other.test(vt) && !other.test(flat(title))) return false;
+      return (v.artists || []).some(x => (artistId && x.id === artistId) || flat(x.name) === flat(a) || (first.length >= 3 && flat(x.name).split(' ')[0] === first))
+        || (a.length >= 3 && vt.includes(flat(a)));
+    }) || null;
+  } catch { return null; }
+}
 // A music video to watch: YouTube's own streaming link (picture and sound together, quality adapts to the connection).
 async function videoLink(videoId) {
   for (let i = 0; i < 60 && !pageVisitor; i++) await new Promise(r => setTimeout(r, 250));
@@ -466,7 +492,7 @@ const errText2 = errText;
 window.shir = {
   init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
   ready: () => !!yt,
-  search, suggest, artist, album, upNext, prepare, lyrics, songVersion, videoLink, trueLength, songAlbum, artistMore,
+  search, suggest, artist, album, upNext, prepare, lyrics, songVersion, videoVersion, videoLink, trueLength, songAlbum, artistMore,
   fetchAudio: (job, id, sabrOnly) => fetchAudio(job, id, sabrOnly).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
   cancel
 };
