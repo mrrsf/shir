@@ -503,17 +503,18 @@ enum Musixmatch {
     }
 
     /// Synced first, then closest length; anything over 10s off, honeypots and instrumentals are dropped.
-    static func pick(_ tracks: [MXMTrack], duration: Double, title: String) -> MXMTrack? {
+    static func pick(_ tracks: [MXMTrack], duration: Double, title: String, sameTitle strict: Bool = false) -> MXMTrack? {
         let want = norm(cleanTitle(title))
+        func same(_ t: MXMTrack) -> Bool { let g = norm(t.name); return !g.isEmpty && !want.isEmpty && (g.contains(want) || want.contains(g)) }
         return tracks
             .filter { !honeypots.contains($0.id) && !$0.instrumental && ($0.hasLyrics || $0.hasSubtitles) }
             .map { t in (t, duration > 0 && (t.length ?? 0) > 0 ? abs(t.length! - duration) : 0) }
-            .filter { $0.1 <= durationTolerance }
+            // The same title may be a few seconds further off (a longer intro on YouTube's copy).
+            .filter { $0.1 <= durationTolerance || ($0.1 <= 30 && same($0.0)) }
             // Without a length to compare, insist on the same title so a wrong song's lyrics are never shown.
             .filter { c in
-                if duration > 0, (c.0.length ?? 0) > 0 { return true }
-                let g = norm(c.0.name)
-                return !g.isEmpty && !want.isEmpty && (g.contains(want) || want.contains(g))
+                if !strict, duration > 0, (c.0.length ?? 0) > 0 { return true }
+                return same(c.0)
             }
             .sorted { ($0.0.hasSubtitles ? 1 : 0, -$0.1) > ($1.0.hasSubtitles ? 1 : 0, -$1.1) }
             .first?.0
@@ -528,11 +529,32 @@ enum Musixmatch {
         return (try? await MusixmatchAPI.shared.lyrics(t.id, login: login)) ?? nil
     }
 
+    /// The names inside and outside brackets on their own (English and Hebrew titles), if different from the whole.
+    static func otherNames(_ title: String) -> [String] {
+        let inside = MXM.first(#"[\(\[]([^\)\]]+)[\)\]]"#, in: title) ?? ""
+        let outside = title.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
+        var out: [String] = []
+        for n in [outside, inside].map({ $0.trimmingCharacters(in: .whitespaces) }) where n.count >= 2 && n != cleanTitle(title) && !out.contains(n) { out.append(n) }
+        return out
+    }
     static func lyrics(title: String, artist: String, duration: Double, login: MusixmatchLogin) async -> LyricsResult? {
         let api = MusixmatchAPI.shared
+        let note = { (m: String) in Task { @MainActor in Backend.shared.addLog("musixmatch: " + m) } }
         do {
-            let tracks = try await api.searchTracks(track: cleanTitle(title), artist: artist, login: login)
-            guard let t = pick(tracks, duration: duration, title: title) else { return nil }
+            var tracks = try await api.searchTracks(track: cleanTitle(title), artist: artist, login: login)
+            var found = pick(tracks, duration: duration, title: title)
+            // "Apiryoin (אפריון)": try each name on its own, then title and artist in one query.
+            if found == nil {
+                for q in otherNames(title) where found == nil {
+                    tracks = try await api.searchTracks(track: q, artist: artist, login: login)
+                    found = pick(tracks, duration: duration, title: q, sameTitle: true)
+                }
+            }
+            guard let t = found else {
+                _ = note("nothing for \(title) (\(tracks.count) found: \(tracks.prefix(3).map { "\($0.name) – \($0.artist) \(Int($0.length ?? 0))s" }.joined(separator: "; ")))")
+                return nil
+            }
+            _ = note("\(title) → \(t.name) (\(t.id))\(t.hasSubtitles ? ", synced" : "")")
             async let sub = subtitle(t, login)
             async let ly = plainLyrics(t, login)
             let s = await sub, p = await ly
