@@ -111,6 +111,33 @@ struct HomePlan {
     }
 }
 
+/// The classic home page's shelves under Quick picks (its own view so the compiler checks it quickly).
+struct ClassicShelves: View {
+    let plan: HomePlan
+    var body: some View {
+        VStack(alignment: .leading, spacing: 26) {
+            if !plan.latest.isEmpty { Shelf(title: "New releases") { ForEach(plan.latest) { AlbumCard(a: $0) } } }
+            if !plan.top.isEmpty { Shelf(title: "Top songs") { ForEach(Array(plan.top.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: plan.top, i: i).id(t.id) } } }
+            if !plan.albums.isEmpty { Shelf(title: "Popular albums") { ForEach(plan.albums) { AlbumCard(a: $0) } } }
+            ForEach(plan.mixes, id: \.title) { m in
+                Shelf(title: m.title) { ForEach(Array(m.songs.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: m.songs, i: i).id(t.id) } }
+            }
+            ForEach(plan.sections, id: \.title) { s in
+                let songs = s.items.compactMap { if case let .song(x) = $0 { return Kosher.track(x) } else { return nil } }
+                Shelf(title: s.title) {
+                    ForEach(s.items, id: \.id) { item in
+                        switch item {
+                        case let .artist(a): ArtistCard(a: ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? ""))
+                        case let .album(a): AlbumCard(a: Kosher.album(a))
+                        case let .song(x): SongCard(t: Kosher.track(x), list: songs, i: songs.firstIndex { $0.id == x.id } ?? 0)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Refresh by pulling up past the bottom of the page, not by pulling down at the top. Only on purpose: the finger
 /// has to be on the screen and drag well past the end ("Let go to refresh" shows), then let go. Flicking down the
 /// page and bouncing off the end never refreshes, and dragging back before letting go cancels it.
@@ -745,8 +772,18 @@ struct Chrome: View {
             // A soft fade that reaches the very edge of the screen, black only right at the bottom.
             Color.clear
                 .modifier(FullHeight(alignment: .bottom) {
-                    LinearGradient(stops: [.init(color: .black.opacity(0), location: 0), .init(color: .black.opacity(0.25), location: 0.4), .init(color: .black.opacity(0.8), location: 1)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: height + shape.bottom + 10)
+                    // Normal iPhone (Spotify's bar): like Spotify, solid black behind the tabs all the time, with a short
+                    // fade above it behind the small player. The Duo's pill keeps the light fade.
+                    if side {
+                        LinearGradient(stops: [.init(color: .black.opacity(0), location: 0), .init(color: .black.opacity(0.25), location: 0.4), .init(color: .black.opacity(0.8), location: 1)], startPoint: .top, endPoint: .bottom)
+                            .frame(height: height + shape.bottom + 10)
+                    } else {
+                        VStack(spacing: 0) {
+                            LinearGradient(colors: [.black.opacity(0), .black.opacity(0.92)], startPoint: .top, endPoint: .bottom)
+                                .frame(height: max(24, height - 52) + 10)
+                            Color.black.frame(height: 52 + shape.bottom)
+                        }
+                    }
                 })
                 .ignoresSafeArea()
                 .opacity(spotify && (!side || now.id != nil) ? 1 : 0)
@@ -896,24 +933,7 @@ struct HomeView: View {
                                 ForEach(Array(plan.picks.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: plan.picks, i: i).id(t.id).padding(.horizontal) }
                             }
                         }
-                        if !plan.latest.isEmpty { Shelf(title: "New releases") { ForEach(plan.latest) { AlbumCard(a: $0) } } }
-                        if !plan.top.isEmpty { Shelf(title: "Top songs") { ForEach(Array(plan.top.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: plan.top, i: i).id(t.id) } } }
-                        if !plan.albums.isEmpty { Shelf(title: "Popular albums") { ForEach(plan.albums) { AlbumCard(a: $0) } } }
-                        ForEach(plan.mixes, id: \.title) { m in
-                            Shelf(title: m.title) { ForEach(Array(m.songs.enumerated()), id: \.offset) { i, t in SongCard(t: t, list: m.songs, i: i).id(t.id) } }
-                        }
-                        ForEach(plan.sections, id: \.title) { s in
-                            let songs = s.items.compactMap { if case let .song(x) = $0 { return Kosher.track(x) } else { return nil } }
-                            Shelf(title: s.title) {
-                                ForEach(s.items, id: \.id) { item in
-                                    switch item {
-                                    case let .artist(a): ArtistCard(a: ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? ""))
-                                    case let .album(a): AlbumCard(a: Kosher.album(a))
-                                    case let .song(x): SongCard(t: Kosher.track(x), list: songs, i: songs.firstIndex { $0.id == x.id } ?? 0)
-                                    }
-                                }
-                            }
-                        }
+                        ClassicShelves(plan: plan)
                     } else {
                         VStack(spacing: 12) {
                             ProgressView()
