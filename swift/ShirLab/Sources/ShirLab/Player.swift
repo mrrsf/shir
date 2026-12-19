@@ -152,8 +152,9 @@ final class Player: ObservableObject {
                 guard let self, self.player.currentItem != nil else { return }
                 self.time = t.seconds.isFinite ? t.seconds : 0
                 if let s = self.sleepAt, Date() >= s { self.sleepAt = nil; self.pause() }
-                // The audio can be longer than the song (a video's outro or silence): stop at the song's real length.
-                if let cur = self.current, let real = self.realLength(cur), self.time >= real + 0.5,
+                // A video's audio can be longer than the song (an outro): stop at the song's real length. Never for a real song:
+                // iOS overestimates the length of YouTube's audio files, and cutting there clipped the end and broke gapless.
+                if let cur = self.current, cur.videoType != "song", let real = self.realLength(cur), self.time >= real + 0.5,
                    let d = self.player.currentItem?.duration.seconds, d.isFinite, d > real + 3 {
                     self.trackEnded(); return
                 }
