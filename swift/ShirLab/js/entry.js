@@ -309,9 +309,69 @@ const providers = {
     return plain ? { source: 'lrc.red', synced: null, plain } : null;
   },
 };
+// Better Lyrics' own lyrics server, the one its browser extension uses. It hands out a token after Cloudflare's
+// Turnstile check, which runs invisibly in a hidden frame here (if Cloudflare wants a click, there's no token and no
+// lyrics: nothing is solved for it). Every song it hasn't seen costs Better Lyrics a lookup, so it's only asked
+// when no other source has synced lyrics.
+const BL_API = 'https://lyrics.api.dacubeking.com/';
+let blJwt = null, blJwtFor = 0;
+function blChallenge() {
+  return new Promise((ok, bad) => {
+    const f = document.createElement('iframe');
+    f.src = BL_API + 'challenge'; f.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0';
+    let timer;
+    const done = () => { clearTimeout(timer); window.removeEventListener('message', on); f.remove(); };
+    const on = (e) => {
+      if (e.source !== f.contentWindow || !e.data) return;
+      if (e.data.type === 'turnstile-token') { done(); ok(e.data.token); }
+      else if (e.data.type === 'turnstile-error' || e.data.type === 'turnstile-timeout') { done(); bad(new Error('check ' + e.data.type + ' ' + (e.data.error || ''))); }
+      else if (e.data.type === 'turnstile-expired') f.contentWindow.postMessage({ type: 'reset-turnstile' }, '*');
+    };
+    window.addEventListener('message', on);
+    document.body.appendChild(f);
+    timer = setTimeout(() => { done(); bad(new Error('check gave no answer in 25 s')); }, 25000);
+  });
+}
+async function blToken(fresh) {
+  if (!fresh && blJwt && Date.now() < blJwtFor) return blJwt;
+  const t = await blChallenge();
+  const r = await netFetch(BL_API + 'verify-turnstile', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://music.youtube.com' }, body: JSON.stringify({ token: t }) });
+  const jwt = r.ok ? (await r.json()).jwt : null;
+  if (!jwt) throw new Error('no token (HTTP ' + r.status + ')');
+  let exp = 0; try { exp = JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp * 1000; } catch {}
+  blJwt = jwt; blJwtFor = (exp || Date.now() + 30 * 60 * 1000) - 60 * 1000;
+  return jwt;
+}
+async function betterLyricsServer(videoId, title, artist, dur, retried) {
+  const jwt = await blToken(retried);
+  const d = new URLSearchParams();
+  d.append('videoId', videoId); if (title) d.append('song', title); if (artist) d.append('artist', artist);
+  if (dur) d.append('duration', String(Math.round(dur))); d.append('alwaysFetchMetadata', 'false'); d.append('token', jwt);
+  const r = await netFetch(BL_API + 'v2/lyrics', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: 'https://music.youtube.com' }, body: d.toString() });
+  if (r.status === 403 && !retried) return betterLyricsServer(videoId, title, artist, dur, true);
+  if (!r.ok) { log('better lyrics server: HTTP ' + r.status); return null; }
+  const found = [];
+  for (const block of (await r.text()).split(/\r?\n\r?\n/)) {
+    const ev = (block.match(/^event:\s*(.*)$/m) || [])[1];
+    const data = block.split(/\r?\n/).filter(l => l.startsWith('data:')).map(l => l.slice(5).trim()).join('');
+    if (ev !== 'provider' || !data) continue;
+    let p; try { p = JSON.parse(data); } catch { continue; }
+    let x = p?.results?.lyrics; if (typeof x !== 'string' || !x) continue;
+    if (x.trim().startsWith('{')) { try { const j = JSON.parse(x); x = j.ttml || j.lyrics || j.lrc || ''; } catch {} }
+    const lrc = x.includes('<tt') ? ttmlToLrc(x) : x.split('\n').filter(l => /^\[\d+:\d/.test(l)).join('\n');
+    if (lrc) found.push({ provider: p.provider, lrc });
+  }
+  log('better lyrics server: ' + (found.map(f => f.provider + ' ' + f.lrc.split('\n').length + ' lines').join(', ') || 'nothing'));
+  return found.length ? { source: 'Better Lyrics (extension)', synced: found.sort((a, b) => b.lrc.length - a.lrc.length)[0].lrc, plain: null } : null;
+}
+
 async function lyrics(videoId, title, artist, dur) {
   const names = Object.keys(providers);
   const res = (await Promise.all(names.map(n => Promise.race([providers[n](videoId, title, artist, dur).catch(() => null), new Promise(r => setTimeout(() => r(null), 9000))])))).filter(Boolean);
+  if (videoId && !res.some(x => x.synced)) {
+    const b = await Promise.race([betterLyricsServer(videoId, title, artist, dur).catch(e => { log('better lyrics server: ' + errText(e)); return null; }), new Promise(r => setTimeout(() => r(null), 40000))]);
+    if (b) res.push(b);
+  }
   // Safety net for a kosher app: lyrics with crude words are never shown (a wrong match from any source).
   const crude = /\b(fuck\w*|shit\w*|bitch\w*|nigg\w*|pussy|dick|cock|thots?|hoes?|twerk\w*|weed|cocaine|xanax|glocks?)\b/i;
   const clean = res.filter(x => !crude.test((x.synced || '') + ' ' + (x.plain || '')));
