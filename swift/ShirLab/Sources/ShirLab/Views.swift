@@ -111,23 +111,34 @@ struct HomePlan {
     }
 }
 
-/// Refresh by pulling up past the bottom of the page, not by pulling down at the top.
+/// Refresh by pulling up past the bottom of the page, not by pulling down at the top. Only on purpose: the finger
+/// has to be on the screen and drag well past the end ("Let go to refresh" shows), then let go. Flicking down the
+/// page and bouncing off the end never refreshes, and dragging back before letting go cancels it.
 struct PullUpRefresh: ViewModifier {
     let action: () async -> Void
     @LabState private var armed = false
     @LabState private var busy = false
+    @LabState private var dragging = false
+    @LabState private var over: CGFloat = 0
     func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content
                 .onScrollGeometryChange(for: CGFloat.self) { g in
                     g.contentSize.height > g.containerSize.height
                         ? g.contentOffset.y + g.containerSize.height - g.contentInsets.bottom - g.contentSize.height : 0
-                } action: { _, over in
-                    if over > 70 && !armed && !busy { armed = true; Haptics.like() }
-                    else if over < 8 && armed && !busy {
+                } action: { _, v in
+                    over = v
+                    guard dragging, !busy else { return }
+                    if v > 90 && !armed { armed = true; Haptics.like() }
+                    else if v < 60 && armed { armed = false }
+                }
+                .onScrollPhaseChange { _, phase in
+                    let now = phase == .interacting
+                    if dragging && !now && armed && !busy {
                         armed = false; busy = true
                         Task { await action(); busy = false }
-                    }
+                    } else if !now { armed = false }
+                    dragging = now
                 }
                 .overlay(alignment: .bottom) {
                     if armed || busy {
