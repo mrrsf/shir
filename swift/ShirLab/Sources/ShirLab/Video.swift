@@ -155,6 +155,7 @@ struct AppIconPicker: View {
 /// On a song's cover when the song has a music video (and music videos are on in Settings): watch it from the same spot.
 struct SwitchToVideo: View {
     @ObservedObject var p = Player.shared
+    var inset = true      // on top of the cover; false: in a row of its own
     var body: some View {
         if let t = p.current, p.videoFor == t.id, !p.videoOn {
             Button { p.switchToVideo() } label: {
@@ -162,7 +163,7 @@ struct SwitchToVideo: View {
                     .font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 14).frame(height: 34)
                     .modifier(Glass(shape: Capsule()))
             }
-            .buttonStyle(Press()).padding(12).transition(.opacity)
+            .buttonStyle(Press()).padding(inset ? 12 : 0).padding(.bottom, inset ? 0 : 12).transition(.opacity)
         }
     }
 }

@@ -400,6 +400,25 @@ async function videoVersion(songId, title, artist, artistId) {
     }) || null;
   } catch { return null; }
 }
+// A song released as a single that is also on a full album (YouTube sometimes only has the album's copy as a video):
+// that album, so the song shows the album's cover like Spotify does. null if there's none.
+async function fullAlbum(songId, title, artist, artistId) {
+  const flat = (t) => (t || '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const strip = (t) => flat((t || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').replace(/\s+-\s+.*$/, ''));
+  const base = strip(title), a = flat(artist);
+  if (base.length < 3) return null;
+  try {
+    const r = await yt.music.search(cleanT(title) + ' ' + artist, { type: 'album' });
+    const o = bag(); collect(r.contents || r, o);
+    const cands = o.albums.filter(al => !/single/i.test(al.kind || '') && strip(al.title) !== base &&
+      (al.artists || []).some(x => (artistId && x.id === artistId) || flat(x.name) === a)).slice(0, 3);
+    for (const al of cands) {
+      const page = await album(al.id);
+      if ((page.songs || []).some(s => strip(s.title) === base)) return { id: al.id, name: page.title || al.title, thumb: page.thumb || al.thumb };
+    }
+  } catch (e) { log('fullAlbum failed: ' + errText(e)); }
+  return null;
+}
 // A music video to watch: YouTube's own streaming link (picture and sound together, quality adapts to the connection).
 async function videoLink(videoId) {
   for (let i = 0; i < 60 && !pageVisitor; i++) await new Promise(r => setTimeout(r, 250));
@@ -492,7 +511,7 @@ const errText2 = errText;
 window.shir = {
   init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
   ready: () => !!yt,
-  search, suggest, artist, album, upNext, prepare, lyrics, songVersion, videoVersion, videoLink, trueLength, songAlbum, artistMore,
+  search, suggest, artist, album, upNext, prepare, lyrics, songVersion, videoVersion, fullAlbum, videoLink, trueLength, songAlbum, artistMore,
   fetchAudio: (job, id, sabrOnly) => fetchAudio(job, id, sabrOnly).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
   cancel
 };

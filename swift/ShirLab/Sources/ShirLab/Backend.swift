@@ -8,8 +8,31 @@ struct ArtistRef: Codable, Hashable { var name: String; var id: String }
 struct AlbumRef: Codable, Hashable { var id: String; var name: String }
 
 extension Track {
-    /// Song artwork, or the video's own thumbnail when YouTube didn't give one.
-    var art: String { thumb.isEmpty ? "https://i.ytimg.com/vi/\(id)/mqdefault.jpg" : thumb }
+    /// Song artwork (the full album's cover for a single that's also on an album, as on Spotify),
+    /// or the video's own thumbnail when YouTube didn't give one.
+    var art: String { FullAlbums.known[id]?.thumb ?? (thumb.isEmpty ? "https://i.ytimg.com/vi/\(id)/mqdefault.jpg" : thumb) }
+}
+
+/// Songs that came out as a single and are also on a full album, with that album. Found once per song while it plays,
+/// kept between launches (it never changes).
+enum FullAlbums {
+    struct Entry: Codable { var id: String; var name: String; var thumb: String }
+    static var known: [String: Entry] = {
+        guard let d = UserDefaults.standard.data(forKey: "fullAlbums") else { return [:] }
+        return (try? JSONDecoder().decode([String: Entry].self, from: d)) ?? [:]
+    }()
+    static var checked = Set<String>()
+    static func remember(_ songId: String, _ e: Entry) {
+        if known.count > 2000 { known = [:] }
+        known[songId] = e
+        if let d = try? JSONEncoder().encode(known) { UserDefaults.standard.set(d, forKey: "fullAlbums") }
+    }
+    /// No album, or the album is just this song (a single).
+    static func maybeSingle(_ t: Track) -> Bool {
+        func n(_ s: String) -> String { String(String.UnicodeScalarView(s.lowercased().unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) })) }
+        guard let a = t.album, !a.name.isEmpty else { return true }
+        return n(a.name) == n(t.title)
+    }
 }
 struct Track: Codable, Hashable, Identifiable {
     var id: String

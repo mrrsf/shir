@@ -414,6 +414,18 @@ final class Player: ObservableObject {
         if t.videoType == "video" { if videoOn { startVideo(t, again: again) } else { startSong(for: t, auto: auto) }; return }
         if !again { Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t) }
         updateNowPlaying()
+        if FullAlbums.known[t.id] == nil, !FullAlbums.checked.contains(t.id), FullAlbums.maybeSingle(t) {
+            FullAlbums.checked.insert(t.id)
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                guard let self, self.current?.id == t.id else { FullAlbums.checked.remove(t.id); return }
+                let e = try? await Backend.shared.call("fullAlbum", [t.id, t.title, t.artists.first?.name ?? "", t.artists.first?.id ?? ""], as: FullAlbums.Entry?.self)
+                guard let e else { return }
+                FullAlbums.remember(t.id, e)
+                for i in self.queue.indices where self.queue[i].id == t.id { self.queue[i].album = AlbumRef(id: e.id, name: e.name) }
+                self.updateNowPlaying()
+            }
+        }
         if Prefs.shared.musicVideos {      // is there a music video to switch to? Asked once the song is under way.
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)

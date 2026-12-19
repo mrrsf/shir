@@ -374,8 +374,9 @@ struct SpotifyPlayer: View {
                     }
                 } else if let t = p.current {
                     Spacer(minLength: 0)
-                    cover(t, art, video: CGSize(width: min(w, 640) - (w < 430 ? 32 : 48), height: max(art, 160)))
+                    cover(t, art, video: CGSize(width: min(w, 640) - (w < 430 ? 32 : 48), height: max(art, 160)), videoButton: false)
                     Spacer(minLength: 0)
+                    HStack { SwitchToVideo(inset: false); Spacer(minLength: 0) }      // like Spotify: under the cover, above the title
                     controls(t)
                     Spacer(minLength: 0)
                 }
@@ -403,9 +404,9 @@ struct SpotifyPlayer: View {
         .background(LinearGradient(colors: [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .preferredColorScheme(.dark)
     }
-    @ViewBuilder func cover(_ t: Track, _ size: CGFloat, video: CGSize) -> some View {
+    @ViewBuilder func cover(_ t: Track, _ size: CGFloat, video: CGSize, videoButton: Bool = true) -> some View {
         if p.videoOn { VideoCover(t: t, width: video.width, maxHeight: video.height) }
-        else { Artwork(url: t.art, size: size).clipShape(RoundedRectangle(cornerRadius: 8)).compositingGroup().shadow(color: .black.opacity(0.4), radius: 20, y: 8).overlay(alignment: .bottom) { SwitchToVideo() } }
+        else { Artwork(url: t.art, size: size).clipShape(RoundedRectangle(cornerRadius: 8)).compositingGroup().shadow(color: .black.opacity(0.4), radius: 20, y: 8).overlay(alignment: .bottom) { if videoButton { SwitchToVideo() } } }
     }
     /// Like Spotify: the arrow at the top left of the card, the three dots at the top right, what it's playing from between
     /// them. The touch areas are 44 pt, but the icons line up with the edges of everything below.
