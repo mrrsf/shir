@@ -6,7 +6,10 @@ import SwiftUI
     private let d = UserDefaults.standard
     @Published var musicVideos: Bool { didSet { d.set(musicVideos, forKey: "musicVideos"); Kosher.shared.objectWillChange.send() } }
     @Published var onboarded: Bool { didSet { d.set(onboarded, forKey: "onboarded") } }
+    /// Seconds one song fades into the next; 0 = no fade (gapless).
+    @Published var crossfade: Double { didSet { d.set(crossfade, forKey: "crossfade") } }
     init() {
+        crossfade = d.object(forKey: "crossfade") as? Double ?? 0
         musicVideos = d.object(forKey: "musicVideos") as? Bool ?? true
         onboarded = d.bool(forKey: "onboarded")
     }

@@ -309,6 +309,48 @@ const providers = {
     return plain ? { source: 'lrc.red', synced: null, plain } : null;
   },
 };
+// Other versions to pick from by hand in the lyrics menu (a cover that sings only part of the song, a live take…):
+// every lrc.red and LRCLib entry with the same title, whoever sings it. The lyrics themselves come with lyricsOption().
+async function lyricsOptions(title, artist, dur) {
+  const bare = cleanT(title).replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').trim();
+  const want = lnorm(bare), me = lnorm(artist || '');
+  if (want.length < 2) return [];
+  const sameTitle = (t) => { const g = lnorm(cleanT(t || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '')); return g && (g === want || g.includes(want) || want.includes(g)); };
+  const out = [], seen = new Set();
+  const add = (o) => { const k = o.source + '|' + o.id; if (!seen.has(k)) { seen.add(k); out.push(o); } };
+  await Promise.all([
+    (async () => {
+      for (const q of [...new Set([`${bare} ${artist || ''}`.trim(), bare])]) {
+        const j = await getJson('https://lrc.red/search.json?q=' + encodeURIComponent(q)).catch(() => null);
+        for (const h of j?.hits || []) if (h?.isrc && sameTitle(h.title)) add({ source: 'lrc.red', id: h.isrc, title: h.title, artist: h.artist || '', duration: h.duration || 0 });
+      }
+    })(),
+    (async () => {
+      const j = await getJson('https://lrclib.net/api/search?q=' + encodeURIComponent(bare)).catch(() => null);
+      for (const x of Array.isArray(j) ? j : []) if (x?.id && sameTitle(x.trackName) && (x.syncedLyrics || x.plainLyrics))
+        add({ source: 'LRCLib', id: String(x.id), title: x.trackName, artist: x.artistName || '', duration: x.duration || 0, synced: !!x.syncedLyrics });
+    })(),
+  ]);
+  const near = (o) => (me && lnorm(o.artist).includes(me) ? 0 : 1000) + (dur && o.duration ? Math.abs(o.duration - dur) : 500);
+  return out.sort((a, b) => near(a) - near(b)).slice(0, 15);
+}
+async function lyricsOption(source, id) {
+  const crude = /\b(fuck\w*|shit\w*|bitch\w*|nigg\w*|pussy|dick|cock|thots?|hoes?|twerk\w*|weed|cocaine|xanax|glocks?)\b/i;
+  let r = null;
+  if (source === 'lrc.red') {
+    const res = await netFetch(`https://lrc.red/s/${encodeURIComponent(id)}.lrc`, { headers: UA });
+    if (res.ok) {
+      const lines = (await res.text()).split('\n'), timed = lines.filter(l => /^\[\d+:\d/.test(l));
+      const plain = lines.filter(l => !/^\[[a-z]+:[^\]]*\]\s*$/i.test(l)).join('\n').trim();
+      r = timed.length ? { source, synced: timed.join('\n'), plain: null } : plain ? { source, synced: null, plain } : null;
+    }
+  } else if (source === 'LRCLib') {
+    const j = await getJson('https://lrclib.net/api/get/' + encodeURIComponent(id));
+    if (j && (j.syncedLyrics || j.plainLyrics)) r = { source, synced: j.syncedLyrics || null, plain: j.plainLyrics || null };
+  }
+  return r && !crude.test((r.synced || '') + ' ' + (r.plain || '')) ? r : null;
+}
+
 // Better Lyrics' own lyrics server, the one its browser extension uses. It hands out a token after Cloudflare's
 // Turnstile check, which runs invisibly in a hidden frame here (if Cloudflare wants a click, there's no token and no
 // lyrics: nothing is solved for it). Every song it hasn't seen costs Better Lyrics a lookup, so it's only asked
@@ -577,7 +619,7 @@ const errText2 = errText;
 window.shir = {
   init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
   ready: () => !!yt,
-  search, suggest, artist, album, upNext, prepare, lyrics, songVersion, videoVersion, fullAlbum, videoLink, trueLength, songAlbum, artistMore,
+  search, suggest, artist, album, upNext, prepare, lyrics, songVersion, videoVersion, fullAlbum, lyricsOptions, lyricsOption, videoLink, trueLength, songAlbum, artistMore,
   fetchAudio: (job, id, sabrOnly) => fetchAudio(job, id, sabrOnly).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
   cancel
 };

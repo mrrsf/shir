@@ -68,7 +68,7 @@ final class Player: ObservableObject {
         guard videoOn, let t = current else { return }
         watching = nil; resumeAt = (t.id, time); start()
     }
-    @Published private(set) var player = AVPlayer()   // replaced when iOS breaks it, see installPlayer()
+    @Published private(set) var player = AVQueuePlayer()   // replaced when iOS breaks it (installPlayer) and at a crossfade
     private var timeObs: Any?
     private var endObs: NSObjectProtocol?
     private var loadTask: Task<Void, Never>?
@@ -97,7 +97,11 @@ final class Player: ObservableObject {
         watchAudioSystem()
         endObs = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] n in
             let ended = (n.object as? AVPlayerItem).map(ObjectIdentifier.init)
-            MainActor.assumeIsolated { if let self, let now = self.player.currentItem, ended == ObjectIdentifier(now) { self.trackEnded() } }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let p = self.prepared, self.fadingOut == nil, ended == ObjectIdentifier(p.after) { self.adoptPrepared(); return }
+                if let now = self.player.currentItem, ended == ObjectIdentifier(now) { self.trackEnded() }
+            }
         }
         let c = MPRemoteCommandCenter.shared()
         c.playCommand.addTarget { [weak self] _ in self?.resume(); return .success }
@@ -131,11 +135,18 @@ final class Player: ObservableObject {
     /// Creates the audio player. Also used to replace it: after iOS resets its audio system (or the player gets
     /// stuck) the old AVPlayer never plays again, whatever song it's given.
     private func installPlayer() {
-        if let o = timeObs { player.removeTimeObserver(o); timeObs = nil }
-        player.pause(); player.replaceCurrentItem(with: nil)
-        player = AVPlayer()
+        finishFade(); prepared = nil
+        player.pause(); player.removeAllItems()
+        let p = AVQueuePlayer()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-        player.automaticallyWaitsToMinimizeStalling = false
+        p.automaticallyWaitsToMinimizeStalling = false
+        p.actionAtItemEnd = .pause
+        attach(p)
+    }
+    /// Makes `p` the player and moves the position updates to it.
+    private func attach(_ p: AVQueuePlayer) {
+        if let o = timeObs { player.removeTimeObserver(o); timeObs = nil }
+        player = p
         timeObs = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 600), queue: .main) { [weak self] t in
             MainActor.assumeIsolated {
                 guard let self, self.player.currentItem != nil else { return }
@@ -148,8 +159,118 @@ final class Player: ObservableObject {
                 }
                 self.saveTick += 1; if self.saveTick % 20 == 0 { self.saveSession() }
                 if let c = self.current { if let real = self.realLength(c) { if abs(real - self.duration) > 0.5 { self.duration = real; self.updateNowPlaying() } } else if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, self.duration <= 0 { self.duration = d } }   // the real length always wins; the player's own estimate is only a stand-in until it arrives
+                self.checkTransition()
             }
         }
+    }
+
+    // MARK: From one song to the next
+    // Gapless: near the end of a song the next one (already downloaded) is put in line in the same AVQueuePlayer,
+    // which starts it the moment this one ends, so albums whose songs run into each other play straight through.
+    // Crossfade (Settings): the next song starts on a second player and the two are faded across.
+    private struct Prepared { let index: Int; let id: String; let item: AVPlayerItem; let after: AVPlayerItem }
+    private var prepared: Prepared?
+    private var shuffleNext: Int?
+    private var fadingOut: AVQueuePlayer?
+    private var fadeTask: Task<Void, Never>?
+
+    /// The song that plays after this one by itself; nil at the end of the queue or with repeat one.
+    private func upcoming() -> Int? {
+        guard !queue.isEmpty, !repeatOne else { return nil }
+        if shuffle, queue.count > 1 {
+            if let n = shuffleNext, queue.indices.contains(n), n != index { return n }
+            var n = index; while n == index { n = Int.random(in: 0..<queue.count) }
+            shuffleNext = n; return n
+        }
+        if index + 1 < queue.count { return index + 1 }
+        return repeatAll ? 0 : nil
+    }
+    private func checkTransition() {
+        guard isPlaying, !loading, !videoOn, let cur = player.currentItem, let t = current else { return }
+        if let p = prepared, sleepAtSongEnd || p.after !== cur || upcoming() != p.index || !queue.indices.contains(p.index) || queue[p.index].id != p.id {
+            dropPrepared()
+        }
+        guard fadingOut == nil else { return }
+        let itemEnd = cur.duration.seconds
+        let end = realLength(t) ?? (itemEnd.isFinite ? itemEnd : 0)
+        guard end > 20 else { return }
+        let left = end - time
+        // Songs of one album follow each other without a fade, as they were recorded.
+        func fadeFor(_ n: Int) -> Double {
+            let a = t.album?.id ?? "", b = queue[n].album?.id ?? ""
+            return !a.isEmpty && a == b ? 0 : Prefs.shared.crossfade
+        }
+        if prepared == nil, left > 0.3, left < max(20, Prefs.shared.crossfade + 8), !sleepAtSongEnd, let n = upcoming(), queue.indices.contains(n) {
+            let next = queue[n]
+            guard next.videoType != "video", Library.shared.hasAudio(next.id) else { return }
+            let item = AVPlayerItem(url: Library.shared.fileURL(next.id))
+            if fadeFor(n) <= 0 {
+                player.insert(item, after: cur)
+                player.actionAtItemEnd = .advance
+            }
+            prepared = Prepared(index: n, id: next.id, item: item, after: cur)
+        }
+        if let p = prepared, fadeFor(p.index) > 0, left <= fadeFor(p.index) { startCrossfade(p, over: max(1, left)) }
+    }
+    private func dropPrepared() {
+        guard let p = prepared else { return }
+        prepared = nil
+        if player.currentItem !== p.item, player.items().contains(where: { $0 === p.item }) { player.remove(p.item) }
+        player.actionAtItemEnd = .pause
+    }
+    /// The song before the lined-up one ended (or was cut at its real length): carry on with the lined-up one.
+    private func adoptPrepared() {
+        guard let p = prepared else { return }
+        prepared = nil
+        if player.currentItem !== p.item {
+            if player.items().contains(where: { $0 === p.item }) { player.advanceToNextItem() } else { player.replaceCurrentItem(with: p.item) }
+            player.play()
+        }
+        player.actionAtItemEnd = .pause
+        moveTo(p.index)
+    }
+    private func startCrossfade(_ p: Prepared, over secs: Double) {
+        prepared = nil
+        let old = player
+        let next = AVQueuePlayer(playerItem: p.item)
+        next.automaticallyWaitsToMinimizeStalling = false
+        next.actionAtItemEnd = .pause
+        next.volume = 0
+        attach(next)
+        fadingOut = old
+        next.play()
+        moveTo(p.index)
+        let steps = max(1, Int(secs * 20))
+        fadeTask = Task { [weak self] in
+            for i in 1...steps {
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                guard let self, !Task.isCancelled else { return }
+                let x = Double(i) / Double(steps)
+                old.volume = Float(cos(x * .pi / 2)); self.player.volume = Float(sin(x * .pi / 2))   // equal loudness all the way across
+            }
+            self?.finishFade()
+        }
+        Backend.shared.addLog(String(format: "crossfade %.0fs → %@", secs, p.id))
+    }
+    private func finishFade() {
+        fadeTask?.cancel(); fadeTask = nil
+        if let o = fadingOut { o.pause(); o.removeAllItems(); fadingOut = nil }
+        player.volume = 1
+    }
+    /// The player already plays song `n`: bring everything else (screens, lock screen, history) up to it.
+    private func moveTo(_ n: Int) {
+        shuffleNext = nil
+        loadTask?.cancel(); soundWatch?.cancel()
+        index = n
+        guard let t = current else { return }
+        streamJob = nil; longId = nil; longSong = nil; streamLoader = nil; retriedId = nil
+        time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; loading = false; isPlaying = true; loadingSince = Date()
+        videoOn = false; watching = nil
+        Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t)
+        updateNowPlaying()
+        songStarted(t)
+        prefetchAhead(); fillRadioIfNeeded()
+        Backend.shared.addLog("next song without a gap: \(t.id)")
     }
     private func activateAudio() {
         do { try AVAudioSession.sharedInstance().setActive(true) }
@@ -318,7 +439,9 @@ final class Player: ObservableObject {
     func next(auto: Bool = false) {
         guard !queue.isEmpty else { return }
         if shuffle, queue.count > 1 {
-            var n = index; while n == index { n = Int.random(in: 0..<queue.count) }; index = n
+            var n = shuffleNext ?? index
+            if n == index || !queue.indices.contains(n) { n = index; while n == index { n = Int.random(in: 0..<queue.count) } }
+            index = n
         } else if index + 1 < queue.count { index += 1 } else if repeatAll { index = 0 } else { return }
         start(auto: auto)
     }
@@ -367,12 +490,13 @@ final class Player: ObservableObject {
         if let r = s.range(of: #"(?:v=|youtu\.be/|shorts/|embed/)[A-Za-z0-9_-]{11}"#, options: .regularExpression) { return (String(s[r].suffix(11)), true) }
         return (s.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil ? s : nil, false)
     }
-    func pause() { if loading { loadTask?.cancel(); loading = false }; interrupted = false; soundWatch?.cancel(); player.pause(); isPlaying = false; updateNowPlaying(); saveSession(); ShirActivity.shared.onPlayback() }
+    func pause() { finishFade(); if loading { loadTask?.cancel(); loading = false }; interrupted = false; soundWatch?.cancel(); player.pause(); isPlaying = false; updateNowPlaying(); saveSession(); ShirActivity.shared.onPlayback() }
     /// Signing out: stops the music and empties the player, so nothing can carry on from the lock screen or the car.
     func stop() {
         loadTask?.cancel(); soundWatch?.cancel()
         interrupted = false; resumeAt = nil; radioFor = nil; sleepAt = nil; sleepAtSongEnd = false
-        player.pause(); player.replaceCurrentItem(with: nil)
+        finishFade(); prepared = nil
+        player.pause(); player.removeAllItems()
         queue = []; index = 0; isPlaying = false; loading = false; error = nil; time = 0; duration = 0
         videoOn = false; watching = nil
         UserDefaults.standard.removeObject(forKey: "lastSession")
@@ -394,6 +518,7 @@ final class Player: ObservableObject {
 
     private func trackEnded() {
         if sleepAtSongEnd { sleepAtSongEnd = false; pause(); return }
+        if let p = prepared, fadingOut == nil, player.items().contains(where: { $0 === p.item }) { adoptPrepared(); return }
         if repeatOne { seek(0); player.play(); return }
         if index + 1 < queue.count || shuffle { next(auto: true) }
         else if repeatAll, !queue.isEmpty { index = 0; start(auto: true) }
@@ -407,32 +532,15 @@ final class Player: ObservableObject {
         guard let t = current else { return }
         loadTask?.cancel(); soundWatch?.cancel(); interrupted = false
         if !again { retriedId = nil }
-        player.pause(); player.replaceCurrentItem(with: nil)
+        finishFade(); prepared = nil; shuffleNext = nil
+        player.pause(); player.removeAllItems(); player.actionAtItemEnd = .pause
         time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; isPlaying = false; loading = true; loadingSince = Date()
         player.automaticallyWaitsToMinimizeStalling = false
         videoOn = t.videoType == "video" && !auto && watching == t.id && Prefs.shared.musicVideos
         if t.videoType == "video" { if videoOn { startVideo(t, again: again) } else { startSong(for: t, auto: auto) }; return }
         if !again { Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t) }
         updateNowPlaying()
-        if FullAlbums.known[t.id] == nil, !FullAlbums.checked.contains(t.id), FullAlbums.maybeSingle(t) {
-            FullAlbums.checked.insert(t.id)
-            Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 2_500_000_000)
-                guard let self, self.current?.id == t.id else { FullAlbums.checked.remove(t.id); return }
-                let e = try? await Backend.shared.call("fullAlbum", [t.id, t.title, t.artists.first?.name ?? "", t.artists.first?.id ?? ""], as: FullAlbums.Entry?.self)
-                guard let e else { return }
-                FullAlbums.remember(t.id, e)
-                for i in self.queue.indices where self.queue[i].id == t.id { self.queue[i].album = AlbumRef(id: e.id, name: e.name) }
-                self.updateNowPlaying()
-            }
-        }
-        if Prefs.shared.musicVideos {      // is there a music video to switch to? Asked once the song is under way.
-            Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 2_000_000_000)
-                guard let self, self.current?.id == t.id, await self.video(for: t) != nil, self.current?.id == t.id else { return }
-                self.videoFor = t.id
-            }
-        }
+        songStarted(t)
         let t0 = Date()
         loadTask = Task { [weak self] in
             guard let self else { return }
@@ -458,6 +566,29 @@ final class Player: ObservableObject {
                 guard !Task.isCancelled, self.current?.id == t.id else { return }
                 self.loading = false; self.error = "Couldn't play this song"
                 Backend.shared.addLog("play failed \(t.id): \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Things looked up once a song is under way: its full album's cover, its music video.
+    private func songStarted(_ t: Track) {
+        if FullAlbums.known[t.id] == nil, !FullAlbums.checked.contains(t.id), FullAlbums.maybeSingle(t) {
+            FullAlbums.checked.insert(t.id)
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+                guard let self, self.current?.id == t.id else { FullAlbums.checked.remove(t.id); return }
+                let e = try? await Backend.shared.call("fullAlbum", [t.id, t.title, t.artists.first?.name ?? "", t.artists.first?.id ?? ""], as: FullAlbums.Entry?.self)
+                guard let e else { return }
+                FullAlbums.remember(t.id, e)
+                for i in self.queue.indices where self.queue[i].id == t.id { self.queue[i].album = AlbumRef(id: e.id, name: e.name) }
+                self.updateNowPlaying()
+            }
+        }
+        if Prefs.shared.musicVideos {      // is there a music video to switch to? Asked once the song is under way.
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                guard let self, self.current?.id == t.id, await self.video(for: t) != nil, self.current?.id == t.id else { return }
+                self.videoFor = t.id
             }
         }
     }

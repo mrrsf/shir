@@ -520,6 +520,14 @@ struct SettingsView: View {
             Section(footer: Text("When off, music videos are hidden from search, artist pages and radio – only audio songs show.")) {
                 Toggle("Music videos", isOn: $prefs.musicVideos)
             }
+            Section(footer: Text(prefs.crossfade == 0
+                                 ? "Off: each song starts the moment the last one ends, with no gap, so albums whose songs run into each other play straight through."
+                                 : "The end of each song fades into the next over \(Int(prefs.crossfade)) seconds. Songs from the same album still follow on without a fade.")) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack { Text("Crossfade"); Spacer(); Text(prefs.crossfade == 0 ? "Off" : "\(Int(prefs.crossfade)) s").foregroundStyle(.secondary).monospacedDigit() }
+                    Slider(value: $prefs.crossfade, in: 0...12, step: 1)
+                }
+            }
             Section(footer: Text("When the queue ends, keep playing similar kosher songs.")) {
                 Toggle("Autoplay similar songs", isOn: $p.radio)
             }

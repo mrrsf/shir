@@ -6,6 +6,16 @@ struct LyricsResult: Codable, Hashable {
     var plain: String?
 }
 
+/// Another version of a song's lyrics that can be picked by hand (lrc.red, LRCLib).
+struct LyricsOption: Codable, Hashable, Identifiable {
+    var source: String; var id: String; var title: String; var artist: String
+    var duration: Double?; var synced: Bool?
+    var label: String {
+        let d = Int(duration ?? 0)
+        return "\(title) – \(artist)" + (d > 0 ? String(format: " · %d:%02d", d / 60, d % 60) : "")
+    }
+}
+
 struct LyricLine: Hashable { var t: Double; var text: String }
 
 enum LRC {
@@ -38,13 +48,64 @@ enum LRC {
     /// The lyrics being shown.
     var current: LyricsResult? { results.isEmpty ? nil : results[min(chosen, results.count - 1)] }
     private var cache: [String: [LyricsResult]] = [:]
+    /// Other versions for the song shown, from the sources you can pick from by hand.
+    @Published var options: [LyricsOption] = []
+    private var optionsCache: [String: [LyricsOption]] = [:]
+    /// What you picked for a song: "source", or "source|id" for another version. Used every time it plays.
+    private var picks: [String: String] = UserDefaults.standard.dictionary(forKey: "lyricsPicks") as? [String: String] ?? [:]
+    private static let mine = " · your pick"
+    private func savePicks() { UserDefaults.standard.set(picks, forKey: "lyricsPicks") }
+    /// Versions offered under one source in the menu.
+    func alternatives(for r: LyricsResult) -> [LyricsOption] {
+        let base = r.source.replacingOccurrences(of: Self.mine, with: "")
+        let key = base.hasPrefix("LRCLib") ? "LRCLib" : base
+        return options.filter { $0.source == key }
+    }
+    /// Sources that have other versions but no match of their own here.
+    var optionOnlySources: [String] {
+        let have = Set(results.map { let b = $0.source.replacingOccurrences(of: Self.mine, with: ""); return b.hasPrefix("LRCLib") ? "LRCLib" : b })
+        var out: [String] = []
+        for o in options where !have.contains(o.source) && !out.contains(o.source) { out.append(o.source) }
+        return out
+    }
+    func pickSource(_ i: Int) {
+        guard let id = forId, results.indices.contains(i) else { return }
+        chosen = i
+        if !results[i].source.hasSuffix(Self.mine) { picks[id] = results[i].source; savePicks() }
+    }
+    func use(_ o: LyricsOption) {
+        guard let id = forId else { return }
+        Task {
+            guard let r = try? await Backend.shared.call("lyricsOption", [o.source, o.id], as: LyricsResult?.self), Self.clean(r), forId == id else { return }
+            picks[id] = o.source + "|" + o.id; savePicks()
+            insertMine(r, for: id)
+        }
+    }
+    private func insertMine(_ r: LyricsResult, for id: String) {
+        var x = r; x.source = r.source + Self.mine
+        results.removeAll { $0.source.hasSuffix(Self.mine) }
+        results.insert(x, at: 0); chosen = 0
+        cache[id] = results
+    }
+    /// Shows what you picked for this song before, if anything.
+    private func applyPick(_ id: String) {
+        guard let p = picks[id] else { return }
+        let parts = p.split(separator: "|", maxSplits: 1).map(String.init)
+        if parts.count == 2 {
+            Task {
+                guard let r = try? await Backend.shared.call("lyricsOption", [parts[0], parts[1]], as: LyricsResult?.self), forId == id else { return }
+                insertMine(r, for: id)
+            }
+        } else if let i = results.firstIndex(where: { $0.source == parts[0] }) { chosen = i }
+    }
     /// Lyrics you marked as belonging to another song ("song id|source"); never shown again for that song.
     private var wrong: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "wrongLyrics") ?? ["q90doA0czZ4|SimpMusic"])
     private func hidden(_ id: String, _ r: LyricsResult) -> Bool { wrong.contains(id + "|" + r.source) }
     /// "Wrong lyrics": hides what's shown now for this song and shows the next source, if there is one.
     func markWrong() {
         guard let id = forId, results.indices.contains(chosen) else { return }
-        wrong.insert(id + "|" + results[chosen].source)
+        if results[chosen].source.hasSuffix(Self.mine) { picks[id] = nil; savePicks() }
+        else { wrong.insert(id + "|" + results[chosen].source) }
         UserDefaults.standard.set(Array(wrong), forKey: "wrongLyrics")
         results.remove(at: chosen); chosen = 0
         cache[id] = results
@@ -53,12 +114,18 @@ enum LRC {
     func load(_ t: Track) {
         guard forId != t.id else { return }
         forId = t.id; chosen = 0
+        options = optionsCache[t.id] ?? []
         if let c = cache[t.id] { results = c; loading = false; return }
         results = []; loading = true
         Task {
             var s = t
             if t.videoType == "video" { if let song = await Player.shared.song(for: t) { s = song } else { s.id = "" } }
             let artist = s.artists.first?.name ?? ""
+            Task {
+                let o = (try? await Backend.shared.call("lyricsOptions", [s.title, artist, s.duration], as: [LyricsOption].self)) ?? []
+                optionsCache[t.id] = o
+                if forId == t.id { options = o }
+            }
             // Musixmatch runs in Swift alongside the other sources (it needs the user's login).
             let mxm: Task<LyricsResult?, Never>? = MusixmatchAuth.shared.login.map { login in
                 let (title, dur) = (s.title, Double(s.duration))
@@ -83,7 +150,7 @@ enum LRC {
                 }
             }
             cache[t.id] = r
-            if forId == t.id { results = r; loading = false }
+            if forId == t.id { results = r; loading = false; applyPick(t.id) }
         }
     }
 
@@ -114,7 +181,7 @@ struct LyricsView: View {
             HStack {
                 Text("Lyrics").font(.title2.bold())
                 Spacer()
-                if !s.results.isEmpty { LyricsSourceMenu() }
+                if !s.results.isEmpty || !s.options.isEmpty { LyricsSourceMenu() }
                 TonalButton(icon: "chevron.down", size: 44) { withAnimation { close() } }
             }
             content
@@ -191,30 +258,49 @@ struct SyncedLyrics: View {
 /// Small menu next to the lyrics: shows where they come from and lets you pick another source.
 struct LyricsSourceMenu: View {
     @ObservedObject var s = LyricsStore.shared
+    private func name(_ r: LyricsResult) -> String { r.synced != nil ? "\(r.source) · synced" : r.source }
+    private func icon(_ r: LyricsResult) -> String { r.synced != nil ? "clock" : "text.alignleft" }
+    @ViewBuilder private func options(_ list: [LyricsOption]) -> some View {
+        ForEach(list) { o in
+            Button { s.use(o) } label: { Label(o.label, systemImage: o.synced == false ? "text.alignleft" : "music.note") }
+        }
+    }
     var body: some View {
-        if let cur = s.current {
+        if s.current != nil || !s.options.isEmpty {
+            let cur = s.current
             Menu {
-                Picker("Lyrics source", selection: $s.chosen) {
-                    ForEach(Array(s.results.enumerated()), id: \.offset) { i, r in
-                        Label(r.synced != nil ? "\(r.source) · synced" : r.source,
-                              systemImage: r.synced != nil ? "clock" : "text.alignleft").tag(i)
+                ForEach(Array(s.results.enumerated()), id: \.offset) { i, r in
+                    let alts = s.alternatives(for: r)
+                    if alts.isEmpty {
+                        Button { s.pickSource(i) } label: { Label(name(r), systemImage: i == s.chosen ? "checkmark" : icon(r)) }
+                    } else {
+                        // The arrow: other versions from the same source (a cover, a live take…)
+                        Menu {
+                            Button { s.pickSource(i) } label: { Label("Best match", systemImage: i == s.chosen ? "checkmark" : icon(r)) }
+                            Section("Other versions") { options(alts) }
+                        } label: { Label(name(r), systemImage: i == s.chosen ? "checkmark" : icon(r)) }
                     }
                 }
+                ForEach(s.optionOnlySources, id: \.self) { src in
+                    Menu { options(s.options.filter { $0.source == src }) } label: { Label("\(src) (other versions)", systemImage: "ellipsis.circle") }
+                }
+                if cur != nil {
                 Divider()
                 Button(role: .destructive) { withAnimation { s.markWrong() } } label: {
                     Label("Wrong lyrics (hide for this song)", systemImage: "exclamationmark.bubble")
                 }
+                }
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: cur.synced != nil ? "clock" : "text.alignleft")
-                    Text(cur.source).lineLimit(1)
+                    Image(systemName: cur == nil ? "ellipsis.circle" : cur?.synced != nil ? "clock" : "text.alignleft")
+                    Text(cur?.source ?? "Other versions").lineLimit(1)
                     Image(systemName: "chevron.down").font(.caption2.weight(.bold))
                 }
                 .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                 .padding(.horizontal, 12).padding(.vertical, 7)
                 .background(Capsule().fill(.white.opacity(0.15)))
             }
-            .accessibilityLabel("Lyrics from \(cur.source)")
+            .accessibilityLabel("Lyrics from \(cur?.source ?? "other versions")")
         }
     }
 }
