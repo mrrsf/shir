@@ -38,6 +38,17 @@ enum LRC {
     /// The lyrics being shown.
     var current: LyricsResult? { results.isEmpty ? nil : results[min(chosen, results.count - 1)] }
     private var cache: [String: [LyricsResult]] = [:]
+    /// Lyrics you marked as belonging to another song ("song id|source"); never shown again for that song.
+    private var wrong: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "wrongLyrics") ?? ["q90doA0czZ4|SimpMusic"])
+    private func hidden(_ id: String, _ r: LyricsResult) -> Bool { wrong.contains(id + "|" + r.source) }
+    /// "Wrong lyrics": hides what's shown now for this song and shows the next source, if there is one.
+    func markWrong() {
+        guard let id = forId, results.indices.contains(chosen) else { return }
+        wrong.insert(id + "|" + results[chosen].source)
+        UserDefaults.standard.set(Array(wrong), forKey: "wrongLyrics")
+        results.remove(at: chosen); chosen = 0
+        cache[id] = results
+    }
 
     func load(_ t: Track) {
         guard forId != t.id else { return }
@@ -54,11 +65,11 @@ enum LRC {
                 return Task { await Musixmatch.lyrics(title: title, artist: artist, duration: dur, login: login) }
             }
             var r = ((try? await Backend.shared.call("lyrics", [s.id, s.title, artist, s.duration], as: [LyricsResult].self)) ?? [])
-                .filter { $0.source != "Musixmatch" }
+                .filter { $0.source != "Musixmatch" && !hidden(t.id, $0) }
             guard forId == t.id else { return }
             // Show the other sources straight away; Musixmatch can take longer.
             if mxm == nil || !r.isEmpty { results = r; loading = false }
-            if let m = await mxm?.value, Self.clean(m) {
+            if let m = await mxm?.value, Self.clean(m), !hidden(t.id, m) {
                 // synced first, Musixmatch first among its kind; keep showing whatever was picked
                 r.insert(m, at: 0)
                 r = r.filter { $0.synced != nil } + r.filter { $0.synced == nil }
@@ -186,11 +197,15 @@ struct LyricsSourceMenu: View {
                               systemImage: r.synced != nil ? "clock" : "text.alignleft").tag(i)
                     }
                 }
+                Divider()
+                Button(role: .destructive) { withAnimation { s.markWrong() } } label: {
+                    Label("Wrong lyrics (hide for this song)", systemImage: "exclamationmark.bubble")
+                }
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: cur.synced != nil ? "clock" : "text.alignleft")
                     Text(cur.source).lineLimit(1)
-                    if s.results.count > 1 { Image(systemName: "chevron.down").font(.caption2.weight(.bold)) }
+                    Image(systemName: "chevron.down").font(.caption2.weight(.bold))
                 }
                 .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                 .padding(.horizontal, 12).padding(.vertical, 7)
