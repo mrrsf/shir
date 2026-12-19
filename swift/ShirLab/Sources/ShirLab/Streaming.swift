@@ -1,5 +1,6 @@
 import Foundation
 import AVFoundation
+import UIKit
 
 /// One song's audio download. Bytes go to `<dest>.part`; on completion the file moves to `dest`.
 /// While it's running, StreamLoader serves the bytes to AVPlayer so playback starts almost at once.
@@ -46,7 +47,15 @@ final class DownloadJob {
         try? FileManager.default.removeItem(at: part)
         FileManager.default.createFile(atPath: part.path, contents: nil)
         writer = try? FileHandle(forWritingTo: part)
+        // Started from the car with the phone locked, iOS can freeze Shir before the first sound comes out
+        // (nothing is playing yet), and the download stops until the phone is opened. This asks iOS to keep
+        // running until the song is downloaded (iOS allows about 30 s; by then the song is playing).
+        bg = UIApplication.shared.beginBackgroundTask(withName: "Shir song") { [weak self] in
+            MainActor.assumeIsolated { self?.endBackground() }
+        }
     }
+    private var bg: UIBackgroundTaskIdentifier = .invalid
+    private func endBackground() { if bg != .invalid { UIApplication.shared.endBackgroundTask(bg); bg = .invalid } }
 
     func started(length: Int, durationMs: Double = 0) { self.length = length; self.durationMs = durationMs; startWaiters.forEach { $0.resume() }; startWaiters = []; notify() }
     func append(_ d: Data) { guard !done, error == nil else { return }; writer?.write(d); written += d.count; if length == 0 { length = 0 }; notify() }
@@ -56,14 +65,14 @@ final class DownloadJob {
         if length == 0 || length < written { length = written }
         try? FileManager.default.removeItem(at: dest)
         try? FileManager.default.moveItem(at: part, to: dest)
-        done = true
+        done = true; endBackground()
         waiters.forEach { $0.resume(returning: dest) }; waiters = []
         startWaiters.forEach { $0.resume() }; startWaiters = []
         notify()
     }
     func fail(_ msg: String) {
         guard !done, error == nil else { return }
-        try? writer?.close(); error = msg
+        try? writer?.close(); error = msg; endBackground()
         let e = NSError(domain: "Shir", code: 2, userInfo: [NSLocalizedDescriptionKey: msg])
         waiters.forEach { $0.resume(throwing: e) }; waiters = []
         startWaiters.forEach { $0.resume(throwing: e) }; startWaiters = []
