@@ -64,7 +64,8 @@ jobs:
           xcodebuild archive -project ShirSwift.xcodeproj -scheme Shir -configuration Release \
             -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/Shir.xcarchive" "${AUTH[@]}" \
             DEVELOPMENT_TEAM="$TEAM" CODE_SIGN_STYLE=Automatic COMPILER_INDEX_STORE_ENABLE=NO \
-            MARKETING_VERSION="$VER" CURRENT_PROJECT_VERSION="$BUILD"
+            MARKETING_VERSION="$VER" CURRENT_PROJECT_VERSION="$BUILD" \
+            DEBUG_INFORMATION_FORMAT=dwarf   # no dSYM (~1 min): only used to read crash reports, which ad hoc installs don't send
           cat > "$RUNNER_TEMP/ExportOptions.plist" <<PL
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -106,15 +107,12 @@ jobs:
           security cms -D -i Watch/ShirWatch.app/embedded.mobileprovision | grep -q "$WATCH_UDID"
           echo "All checks passed for Shir $VER (with the Watch app)"
 
-      - uses: google-github-actions/setup-gcloud@v2
-
       - name: Publish install page
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
         run: |
           echo "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/fsa.json"
           export GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/fsa.json"
-          gcloud auth activate-service-account --key-file="$RUNNER_TEMP/fsa.json" --quiet
           IPA_FILE="$(ls "$RUNNER_TEMP"/out/*.ipa | head -1)"
           export IPA_URL="$(bash scripts/shir_upload_ipa.sh "$IPA_FILE" "$BUILD")"
           export SHIR_VERSION="$VER (Swift)"
