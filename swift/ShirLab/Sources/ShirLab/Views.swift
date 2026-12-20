@@ -277,6 +277,7 @@ struct TrackMenu: View {
             ForEach(lib.playlists) { p in Button(p.name) { lib.add(t, to: p) } }
             Button("New playlist…") { lib.add(t, to: lib.newPlaylist("Playlist \(lib.playlists.count + 1)")) }
         }
+        Button(role: .destructive) { Kosher.shared.hideNoSinging(t) } label: { Label("No singing – hide this song", systemImage: "mic.slash") }
     }
 }
 

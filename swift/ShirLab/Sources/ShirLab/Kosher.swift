@@ -39,8 +39,28 @@ final class Kosher: ObservableObject {
     }
 
     nonisolated static func ks(_ t: Track) -> KosherSong {
-        KosherSong(id: t.id, title: t.title, artists: t.artists.map(\.name), musicVideoType: t.videoType, thumbnail: t.thumb)
+        KosherSong(id: t.id, title: t.title, artists: t.artists.map(\.name), musicVideoType: t.videoType, thumbnail: t.thumb, album: t.album?.name)
     }
+
+    // MARK: No singing
+    // Piano, karaoke, relaxation and other instrumental recordings are kept out everywhere: YouTube often credits them to
+    // the singer who wrote the song (e.g. the "Key Notes" piano albums under Abie Rotenberg), so the artist check alone
+    // lets them through and you hear no words.
+    nonisolated static let noVocalsPattern = try! NSRegularExpression(
+        pattern: #"\b(instrumentals?|karaoke|piano|minus one|playback|backing tracks?|music box|lullab\w*|relax\w*|sleep music|meditation|no vocals|without vocals|key notes)\b|ללא מילים|בלי מילים|כלי נגינה|פסנתר|קריוקי"#,
+        options: [.caseInsensitive])
+    nonisolated static func noVocals(_ title: String, _ album: String?) -> Bool {
+        let text = title + " " + (album ?? "")
+        return noVocalsPattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
+    /// Songs hidden with "No singing" (from a song's menu), kept on this phone. Starts with the one that slipped through.
+    @Published private(set) var noSinging: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "noSinging") ?? ["77FsST1bUI0"])
+    func hideNoSinging(_ t: Track) {
+        noSinging.insert(t.id); UserDefaults.standard.set(Array(noSinging), forKey: "noSinging")
+        rulesVersion += 1
+        if Player.shared.current?.id == t.id { Player.shared.next() }
+    }
+    func singing(_ id: String, _ title: String, _ album: String?) -> Bool { !noSinging.contains(id) && !Kosher.noVocals(title, album) }
     nonisolated static func ka(_ a: AlbumItem) -> KosherAlbum {
         KosherAlbum(id: a.id, title: a.title, artists: a.artists.map(\.name), year: a.year, thumbnail: a.thumb)
     }
@@ -54,14 +74,14 @@ final class Kosher: ObservableObject {
 
     func ok(_ t: Track) -> Bool {
         if t.videoType == "video" && !Prefs.shared.musicVideos { return false }
-        return whitelist.allowsSong(Kosher.ks(t))
+        return singing(t.id, t.title, t.album?.name) && whitelist.allowsSong(Kosher.ks(t))
     }
-    func okSong(_ s: KosherSong) -> Bool { (s.musicVideoType != "video" || Prefs.shared.musicVideos) && whitelist.allowsSong(s) }
-    func okAlbum(_ a: KosherAlbum) -> Bool { whitelist.allows(.album(a)) }
+    func okSong(_ s: KosherSong) -> Bool { (s.musicVideoType != "video" || Prefs.shared.musicVideos) && singing(s.id, s.title, s.album) && whitelist.allowsSong(s) }
+    func okAlbum(_ a: KosherAlbum) -> Bool { !Kosher.noVocals(a.title, nil) && whitelist.allows(.album(a)) }
     func okItem(_ i: KosherFeedItem) -> Bool {
         switch i { case let .song(s): return okSong(s); case let .album(a): return okAlbum(a); case let .artist(a): return whitelist.allows(.artist(name: a.title)) }
     }
-    func ok(_ a: AlbumItem) -> Bool { whitelist.allows(.album(Kosher.ka(a))) }
+    func ok(_ a: AlbumItem) -> Bool { !Kosher.noVocals(a.title, nil) && whitelist.allows(.album(Kosher.ka(a))) }
     func ok(_ a: ArtistItem) -> Bool { whitelist.allows(.artist(name: a.name)) }
     func filter(_ r: SearchResults) -> SearchResults {
         SearchResults(songs: r.songs.filter(ok), albums: r.albums.filter(ok), artists: r.artists.filter(ok))

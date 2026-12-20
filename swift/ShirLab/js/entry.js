@@ -480,7 +480,10 @@ async function songVersion(videoId, title, artist, artistId) {
     const r = await yt.music.search(cleanT(title) + ' ' + artist, { type: 'song' });
     const o = bag(); collect(r.contents || r, o);
     const want = normT(title), a = (artist || '').toLowerCase();
-    const mine = o.songs.filter(s => s.id !== videoId && s.videoType === 'song' && isLive(s.title) === live && (s.artists || []).some(x => (x.name || '').toLowerCase() === a || (artistId && x.id === artistId)));
+    // Never a piano / karaoke / relaxation copy credited to the same singer (e.g. the "Key Notes" piano albums).
+    const noVoc = /\b(instrumentals?|karaoke|piano|minus one|playback|backing tracks?|music box|lullab\w*|relax\w*|sleep music|meditation|no vocals|without vocals|key notes)\b|ללא מילים|בלי מילים|כלי נגינה|פסנתר|קריוקי/i;
+    const sung = (s) => !noVoc.test((s.title || '') + ' ' + ((s.album && (s.album.name || s.album)) || '')) || noVoc.test(title || '');
+    const mine = o.songs.filter(s => s.id !== videoId && s.videoType === 'song' && isLive(s.title) === live && sung(s) && (s.artists || []).some(x => (x.name || '').toLowerCase() === a || (artistId && x.id === artistId)));
     const near = (t) => want.length >= 4 && t.length >= 4 && ((' ' + t + ' ').includes(' ' + want + ' ') || (' ' + want + ' ').includes(' ' + t + ' '));
     return mine.find(s => normT(s.title) === want) || mine.find(s => near(normT(s.title))) || null;
   } catch { return null; }

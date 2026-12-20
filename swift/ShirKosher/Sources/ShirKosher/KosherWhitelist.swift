@@ -12,13 +12,15 @@ public struct KosherSong: Codable, Equatable, Sendable {
     public var musicVideoType: String?
     public var thumbnail: String?
     public var albumYear: String?
+    /// The album it's on, when known (the app uses it to keep out recordings with no singing, e.g. piano albums).
+    public var album: String?
 
     public init(id: String, title: String, artists: [String], canonicalArtists: [String]? = nil, isLocal: Bool = false,
                 isUploaded: Bool = false, podcastId: String? = nil, musicVideoType: String? = nil,
-                thumbnail: String? = nil, albumYear: String? = nil) {
+                thumbnail: String? = nil, albumYear: String? = nil, album: String? = nil) {
         self.id = id; self.title = title; self.artists = artists; self.canonicalArtists = canonicalArtists
         self.isLocal = isLocal; self.isUploaded = isUploaded; self.podcastId = podcastId
-        self.musicVideoType = musicVideoType; self.thumbnail = thumbnail; self.albumYear = albumYear
+        self.musicVideoType = musicVideoType; self.thumbnail = thumbnail; self.albumYear = albumYear; self.album = album
     }
 }
 

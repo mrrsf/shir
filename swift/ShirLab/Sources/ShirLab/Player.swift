@@ -498,7 +498,7 @@ final class Player: ObservableObject {
         let w = Kosher.shared.whitelist
         func passes(_ t: Track) -> Bool {
             let names = t.artists.map(\.name).filter { !$0.isEmpty }
-            return !names.isEmpty && !w.isBlockedSong(t.id) && w.artistsAllowed(names)
+            return !names.isEmpty && !w.isBlockedSong(t.id) && w.artistsAllowed(names) && Kosher.shared.singing(t.id, t.title, t.album?.name)
         }
         let (id, isLink) = Self.videoId(in: text)
         if let id {
