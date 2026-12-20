@@ -105,7 +105,10 @@ jobs:
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' Watch/ShirWatch.app/Info.plist)" = "$VER" ]
           [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' Watch/ShirWatch.app/Info.plist)" = "com.shirmusic.app.watchkitapp" ]
           security cms -D -i Watch/ShirWatch.app/embedded.mobileprovision | grep -q "$WATCH_UDID"
-          echo "All checks passed for Shir $VER (with the Watch app)"
+          # The Home Screen widget is inside and shares the App Group with the app.
+          [ -d PlugIns/ShirWidget.appex ]
+          /usr/libexec/PlistBuddy -c "Print :com.apple.security.application-groups:0" "$RUNNER_TEMP/check/ent.plist" | grep -q "group.com.shirmusic.app"
+          echo "All checks passed for Shir $VER (with the Watch app and widget)"
 
       - name: Publish install page
         env:
