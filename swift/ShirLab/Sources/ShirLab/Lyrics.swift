@@ -136,6 +136,7 @@ enum LRC {
             }
             var r = ((try? await Backend.shared.call("lyrics", [s.id, s.title, artist, s.duration], as: [LyricsResult].self)) ?? [])
                 .filter { $0.source != "Musixmatch" && !hidden(t.id, $0) }
+            r = r.filter { $0.synced != nil } + r.filter { $0.synced == nil }      // synced lyrics always come first
             guard forId == t.id else { return }
             // Show the other sources straight away; Musixmatch can take longer.
             if mxm == nil || !r.isEmpty { results = r; loading = false }
@@ -277,7 +278,8 @@ struct SyncedLyrics: View {
 }
 
 /// Small menu next to the lyrics: shows where they come from and lets you pick another source.
-struct LyricsSourceMenu: View {
+/// The lyrics sources to choose from (in the source menu, and when you hold the Apple Music theme's lyrics button).
+struct LyricsSourceItems: View {
     @ObservedObject var s = LyricsStore.shared
     private func name(_ r: LyricsResult) -> String { r.synced != nil ? "\(r.source) · synced" : r.source }
     private func icon(_ r: LyricsResult) -> String { r.synced != nil ? "clock" : "text.alignleft" }
@@ -287,9 +289,7 @@ struct LyricsSourceMenu: View {
         }
     }
     var body: some View {
-        if s.current != nil || !s.options.isEmpty {
-            let cur = s.current
-            Menu {
+        let cur = s.current
                 ForEach(Array(s.results.enumerated()), id: \.offset) { i, r in
                     let alts = s.alternatives(for: r)
                     if alts.isEmpty {
@@ -311,6 +311,23 @@ struct LyricsSourceMenu: View {
                     Label("Wrong lyrics (hide for this song)", systemImage: "exclamationmark.bubble")
                 }
                 }
+    }
+}
+
+struct LyricsSourceMenu: View {
+    @ObservedObject var s = LyricsStore.shared
+    private func name(_ r: LyricsResult) -> String { r.synced != nil ? "\(r.source) · synced" : r.source }
+    private func icon(_ r: LyricsResult) -> String { r.synced != nil ? "clock" : "text.alignleft" }
+    @ViewBuilder private func options(_ list: [LyricsOption]) -> some View {
+        ForEach(list) { o in
+            Button { s.use(o) } label: { Label(o.label, systemImage: o.synced == false ? "text.alignleft" : "music.note") }
+        }
+    }
+    var body: some View {
+        if s.current != nil || !s.options.isEmpty {
+            let cur = s.current
+            Menu {
+                LyricsSourceItems()
             } label: {
                 HStack(spacing: 5) {
                     Image(systemName: cur == nil ? "ellipsis.circle" : cur?.synced != nil ? "clock" : "text.alignleft")

@@ -521,7 +521,8 @@ struct AMPlayer: View {
             .onChange(of: pane.pane != .none || roomy, initial: true) { _, v in PlayerDrag.shared.inList = v }
             .onChange(of: roomy ? w / 2 : 0, initial: true) { _, x in PlayerDrag.shared.listFromX = x }
         }
-        .onAppear { PlayerDrag.shared.atTop = true }
+        .onAppear { PlayerDrag.shared.atTop = true; if let t = p.current { LyricsStore.shared.load(t) } }
+        .onChange(of: p.current?.id) { _, _ in if let t = p.current { LyricsStore.shared.load(t) } }
         .sheet(item: $creditsFor) { AMCreditsSheet(t: $0).presentationDetents([.medium, .large]) }
         .background(AMBackdrop(art: p.current?.art ?? ""))
         .foregroundStyle(.white)
@@ -700,7 +701,9 @@ struct AMPlayer: View {
             AMRouteName()
             DevicesButton()
             Spacer()
-            Button { pane.toggle(.lyrics) } label: { roundToggle("quote.bubble.fill", on: pane.pane == .lyrics || (inColumns && pane.pane == .none)) }.accessibilityLabel("Lyrics")
+            // Tap: lyrics. Hold: choose where the lyrics come from.
+            Menu { LyricsSourceItems() } label: { roundToggle("quote.bubble.fill", on: pane.pane == .lyrics || (inColumns && pane.pane == .none)) } primaryAction: { pane.toggle(.lyrics) }
+                .accessibilityLabel("Lyrics").accessibilityHint("Hold to choose the lyrics source")
             Button { pane.toggle(.queue) } label: { roundToggle("list.bullet", on: pane.pane == .queue) }.accessibilityLabel("Up Next")
         }.buttonStyle(Press()).padding(.top, 4)
     }

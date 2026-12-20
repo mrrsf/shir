@@ -17,13 +17,30 @@ struct AMMixArt: View {
     var title: String? = nil
     var animate = true
     static func wrap(_ x: Double) -> Double { x - floor(x) }
+    /// 16 colours for a 4 x 4 mesh: pale and deep patches side by side, so the artwork has folds rather than one big blur.
     static func colors(_ h: Double) -> [Color] {
         func c(_ dh: Double, _ s: Double, _ b: Double) -> Color { Color(hue: wrap(h + dh), saturation: s, brightness: b) }
-        return [c(0, 0.32, 1), c(0.03, 0.78, 0.96), c(-0.02, 0.42, 1),
-                c(0.02, 0.9, 0.92), c(0, 0.28, 1), c(-0.03, 0.85, 0.94),
-                c(0.01, 0.55, 0.98), c(0.04, 0.95, 0.86), c(-0.01, 0.4, 1)]
+        return [c(0, 0.3, 1), c(0.03, 0.85, 0.95), c(-0.02, 0.35, 1), c(0.04, 0.9, 0.85),
+                c(0.02, 0.92, 0.9), c(0, 0.22, 1), c(-0.03, 0.88, 0.92), c(0.01, 0.4, 1),
+                c(0.01, 0.5, 0.98), c(0.04, 0.95, 0.8), c(-0.01, 0.25, 1), c(0.02, 0.8, 0.9),
+                c(-0.02, 0.9, 0.85), c(0, 0.45, 1), c(0.03, 0.95, 0.75), c(-0.01, 0.35, 1)]
     }
+    /// A 4 x 4 grid whose inner points wander and whose edge points slide along the edges.
     static func points(_ t: Double) -> [SIMD2<Float>] {
+        var out: [SIMD2<Float>] = []
+        for row in 0..<4 {
+            for col in 0..<4 {
+                let i = Double(row * 4 + col)
+                var x = Float(col) / 3, y = Float(row) / 3
+                let dx = Float(sin(t * (0.5 + 0.07 * i) + i * 1.7)) * 0.12, dy = Float(cos(t * (0.45 + 0.05 * i) + i * 2.3)) * 0.12
+                if col != 0 && col != 3 { x += dx }
+                if row != 0 && row != 3 { y += dy }
+                out.append(SIMD2(x, y))
+            }
+        }
+        return out
+    }
+    static func points3(_ t: Double) -> [SIMD2<Float>] {
         // Speeds of 0.5–0.9 radians a second: a slow, clearly visible flow, like the Music app's mix artwork.
         func w(_ a: Double, _ s: Double) -> Float { Float(sin(t * s + a)) }
         return [SIMD2(0, 0), SIMD2(0.5 + 0.3 * w(0, 0.71), 0), SIMD2(1, 0),
@@ -37,7 +54,7 @@ struct AMMixArt: View {
                     let t = tl.date.timeIntervalSinceReferenceDate
                     if #available(iOS 18.0, *) {
                         // The colours turn too, so the light and dark patches swap places as it flows.
-                        MeshGradient(width: 3, height: 3, points: Self.points(t), colors: Self.colors(hue + 0.025 * sin(t * 0.35)).shifted(by: Int(t / 6)))
+                        MeshGradient(width: 4, height: 4, points: Self.points(t), colors: Self.colors(hue + 0.025 * sin(t * 0.35)).shifted(by: Int(t / 6)))
                     } else {
                         let c = Self.colors(hue)
                         LinearGradient(colors: [c[1], c[4], c[7]], startPoint: UnitPoint(x: 0.5 + 0.5 * sin(t / 5), y: 0), endPoint: UnitPoint(x: 0.5 - 0.5 * sin(t / 6), y: 1))
@@ -111,13 +128,19 @@ struct AMListShell<Art: View>: View {
             let side = !split && w > h && w >= 560
             if split {
                 HStack(alignment: .top, spacing: 0) {
+                    let col = w * 0.42, artH = min(col, h * 0.82)
+                    ZStack(alignment: .top) {
+                    if header == .fullBleed {
+                        // Out to the top and side of the screen, fading into the page below and towards the songs.
+                        art(max(col, artH)).frame(width: col, height: artH).clipped()
+                            .mask(LinearGradient(stops: [.init(color: .black, location: 0.55), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                            .mask(LinearGradient(stops: [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+                            .modifier(AMExtend())
+                            .ignoresSafeArea(.container, edges: [.top, .leading])
+                    }
                     ScrollView {
                         VStack(spacing: 0) {
-                            if header == .fullBleed {
-                                top(w * 0.42).padding(.horizontal, -24).padding(.top, -24)
-                                    // Fades into the page on the right too, so there's no hard edge where the songs start.
-                                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.72), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
-                            }
+                            if header == .fullBleed { Color.clear.frame(height: artH * 0.68) }
                             else { inset(min(w * 0.3, h - 300, 330)) }
                             titleBlock(.center).padding(.top, header == .fullBleed ? 0 : 18)
                             buttons.padding(.top, 18)
@@ -126,8 +149,8 @@ struct AMListShell<Art: View>: View {
                             }
                         }.padding(.horizontal, 24).padding(.top, 24).padding(.bottom, amBottom + 40)
                     }
-                    .frame(width: w * 0.42)
-                    .ignoresSafeArea(.container, edges: header == .fullBleed ? .top : [])
+                    }
+                    .frame(width: col)
                     ScrollView {
                         VStack(spacing: 0) {
                             rows(shown, wide: true)
@@ -184,6 +207,7 @@ struct AMListShell<Art: View>: View {
         case .fullBleed:
             let h = min(w, 560)
             art(max(w, h)).frame(width: w, height: h).clipped()
+                .modifier(AMExtend())
                 .overlay(LinearGradient(stops: [.init(color: page.opacity(0), location: 0.5), .init(color: page.opacity(0.75), location: 0.85), .init(color: page, location: 1)], startPoint: .top, endPoint: .bottom))
                 .padding(.bottom, -64)
         case .inset:
@@ -727,5 +751,12 @@ struct AMCreditsSheet: View {
             let got = (try? await Backend.shared.call("credits", [t.id], as: [CreditSection].self)) ?? []
             withAnimation { sections = got }
         }
+    }
+}
+
+/// Artwork reaches on under the system's side bars (the Duo's strip of buttons), as Apple asks for hero images.
+struct AMExtend: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) { content.backgroundExtensionEffect() } else { content }
     }
 }
