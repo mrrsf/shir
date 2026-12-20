@@ -467,17 +467,20 @@ async function visionLink(videoId) {
 }
 // A music video tapped by the user: find the studio "song" version of the same track (like YouTube Music's audio toggle).
 const normT = (t) => cleanT(t).toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
+// A live recording is a different song: its studio version must never play in its place (and the other way round).
+const isLive = (t) => /\blive\b|לייב|בהופעה|הופעה חיה/i.test(t || '');
 async function songVersion(videoId, title, artist, artistId) {
+  const live = isLive(title);
   // YouTube's own pairing first: exact.
   try {
     const u = await yt.music.getUpNext(videoId, false);
-    for (const x of u.contents || []) { const p = queuePair(x); if (p.some(t => t.id === videoId)) { const s = p.find(t => t.videoType === 'song'); if (s) return s; } }
+    for (const x of u.contents || []) { const p = queuePair(x); if (p.some(t => t.id === videoId)) { const s = p.find(t => t.videoType === 'song'); if (s && isLive(s.title) === live) return s; } }
   } catch {}
   try {
     const r = await yt.music.search(cleanT(title) + ' ' + artist, { type: 'song' });
     const o = bag(); collect(r.contents || r, o);
     const want = normT(title), a = (artist || '').toLowerCase();
-    const mine = o.songs.filter(s => s.id !== videoId && s.videoType === 'song' && (s.artists || []).some(x => (x.name || '').toLowerCase() === a || (artistId && x.id === artistId)));
+    const mine = o.songs.filter(s => s.id !== videoId && s.videoType === 'song' && isLive(s.title) === live && (s.artists || []).some(x => (x.name || '').toLowerCase() === a || (artistId && x.id === artistId)));
     const near = (t) => want.length >= 4 && t.length >= 4 && ((' ' + t + ' ').includes(' ' + want + ' ') || (' ' + want + ' ').includes(' ' + t + ' '));
     return mine.find(s => normT(s.title) === want) || mine.find(s => near(normT(s.title))) || null;
   } catch { return null; }

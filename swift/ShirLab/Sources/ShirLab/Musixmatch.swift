@@ -506,8 +506,19 @@ enum Musixmatch {
     static func pick(_ tracks: [MXMTrack], duration: Double, title: String, sameTitle strict: Bool = false) -> MXMTrack? {
         let want = norm(cleanTitle(title))
         func same(_ t: MXMTrack) -> Bool { let g = norm(t.name); return !g.isEmpty && !want.isEmpty && (g.contains(want) || want.contains(g)) }
+        // A different title is only trusted if it shares a real word with ours, or is in another script (English vs
+        // Hebrew name). "דרך העושים מאהבה (Live)" once got "אל תעזבי ידיים Live": same length, only "live" in common.
+        let filler: Set<String> = ["live", "remix", "version", "acoustic", "feat", "ft", "the", "a", "and", "לייב", "רמיקס", "גרסה", "עם"]
+        func words(_ s: String) -> Set<String> { Set(norm(s).lowercased().split(separator: " ").map(String.init).filter { $0.count >= 2 && !filler.contains($0) }) }
+        func hebrew(_ s: String) -> Bool { s.unicodeScalars.contains { $0.value >= 0x05D0 && $0.value <= 0x05EA } }
+        func related(_ t: MXMTrack) -> Bool {
+            if same(t) { return true }
+            let a = cleanTitle(title), b = t.name
+            if hebrew(a) != hebrew(b) { return true }
+            return !words(a).isDisjoint(with: words(b))
+        }
         return tracks
-            .filter { !honeypots.contains($0.id) && !$0.instrumental && ($0.hasLyrics || $0.hasSubtitles) }
+            .filter { !honeypots.contains($0.id) && !$0.instrumental && ($0.hasLyrics || $0.hasSubtitles) && related($0) }
             .map { t in (t, duration > 0 && (t.length ?? 0) > 0 ? abs(t.length! - duration) : 0) }
             // The same title may be a few seconds further off (a longer intro on YouTube's copy).
             .filter { $0.1 <= durationTolerance || ($0.1 <= 30 && same($0.0)) }

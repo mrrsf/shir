@@ -471,7 +471,7 @@ struct SearchHitRow: View {
         }
         .padding(.leading, 16).padding(.trailing, 10).frame(height: 63)
     }
-    var playing: Bool { if case let .song(t) = h { now.id == t.id } else { false } }
+    var playing: Bool { if case let .song(t) = h { now.playing(t.id) } else { false } }
     var round: Bool { if case .artist = h { true } else { false } }
     var art: String { switch h { case let .artist(a): a.thumb; case let .song(t): t.art; case let .album(a): a.thumb } }
     var title: String { switch h { case let .artist(a): a.name; case let .song(t): t.title; case let .album(a): a.title } }

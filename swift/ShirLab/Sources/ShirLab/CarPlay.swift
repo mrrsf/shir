@@ -881,7 +881,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
 
     private func mark(_ it: CPListItem, _ id: String) {
         it.playingIndicatorLocation = .trailing
-        it.isPlaying = NowID.shared.id == id
+        it.isPlaying = NowID.shared.playing(id)
         songRows.append((Weak(it), id))
         if songRows.count > 1500 { songRows.removeAll { $0.row.item == nil } }
     }

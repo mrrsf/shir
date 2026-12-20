@@ -280,7 +280,7 @@ struct TrackRow: View {
             HStack(spacing: 12) {
                 Artwork(url: t.art, size: 52)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(t.title).lineLimit(1).foregroundStyle(now.id == t.id ? Theme.shared.accent : .primary)
+                    Text(t.title).lineLimit(1).foregroundStyle(now.playing(t.id) ? Theme.shared.accent : .primary)
                     Text(t.artistLine).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer()
@@ -522,7 +522,7 @@ struct SettingsView: View {
             }
             Section(footer: Text(prefs.crossfade == 0
                                  ? "Off: each song starts the moment the last one ends, with no gap, so albums whose songs run into each other play straight through."
-                                 : "The end of each song fades into the next over \(Int(prefs.crossfade)) seconds. Songs from the same album still follow on without a fade.")) {
+                                 : "The end of each song fades into the next over \(Int(prefs.crossfade)) seconds.")) {
                 VStack(alignment: .leading, spacing: 6) {
                     HStack { Text("Crossfade"); Spacer(); Text(prefs.crossfade == 0 ? "Off" : "\(Int(prefs.crossfade)) s").foregroundStyle(.secondary).monospacedDigit() }
                     Slider(value: $prefs.crossfade, in: 0...12, step: 1)

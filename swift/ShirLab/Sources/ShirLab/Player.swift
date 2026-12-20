@@ -7,8 +7,10 @@ import Combine
 @MainActor
 final class Player: ObservableObject {
     static let shared = Player()
-    @Published var queue: [Track] = [] { didSet { NowID.shared.set(current?.id) } }
-    @Published var index = 0 { didSet { NowID.shared.set(current?.id) } }
+    @Published var queue: [Track] = [] { didSet { NowID.shared.set(current?.id, picked: current.flatMap { swapped[$0.id] }) } }
+    @Published var index = 0 { didSet { NowID.shared.set(current?.id, picked: current.flatMap { swapped[$0.id] }) } }
+    /// Song played in place of a music video → the video's id in the list, so that row shows as playing too.
+    var swapped: [String: String] = [:]
     @Published var isPlaying = false
     @Published var loading = false
     let clock = PlayClock()           // the position ticks four times a second; only progress bars watch it
@@ -200,14 +202,17 @@ final class Player: ObservableObject {
         let end = realLength(t) ?? (itemEnd.isFinite ? itemEnd : 0)
         guard end > 20 else { return }
         let left = end - time
-        // Songs of one album follow each other without a fade, as they were recorded.
-        func fadeFor(_ n: Int) -> Double {
-            let a = t.album?.id ?? "", b = queue[n].album?.id ?? ""
-            return !a.isEmpty && a == b ? 0 : Prefs.shared.crossfade
-        }
+        // Crossfade between every two songs, albums too (as Spotify does); off = gapless.
+        func fadeFor(_ n: Int) -> Double { Prefs.shared.crossfade }
         if prepared == nil, left > 0.3, left < max(20, Prefs.shared.crossfade + 8), !sleepAtSongEnd, let n = upcoming(), queue.indices.contains(n) {
             let next = queue[n]
-            guard next.videoType != "video", Library.shared.hasAudio(next.id) else { return }
+            guard next.videoType != "video", Library.shared.hasAudio(next.id) else {
+                if fadeFor(n) > 0, left <= fadeFor(n) + 1, fadeNote != t.id {
+                    fadeNote = t.id
+                    Backend.shared.addLog("crossfade: next song \(next.id) not ready (\(next.videoType == "video" ? "a video" : "still downloading")), no fade this time")
+                }
+                return
+            }
             let item = fileItem(Library.shared.fileURL(next.id), ids: [next.id])
             if fadeFor(n) <= 0 {
                 player.insert(item, after: cur)
@@ -217,6 +222,7 @@ final class Player: ObservableObject {
         }
         if let p = prepared, fadeFor(p.index) > 0, left <= fadeFor(p.index) { startCrossfade(p, over: max(1, left)) }
     }
+    private var fadeNote: String?
     /// Safety net: a song standing still at its very end (iOS waiting for audio that will never come) moves on.
     private var stuckAt = -1.0, stuckTicks = 0
     private func checkStuck() {
@@ -670,6 +676,7 @@ final class Player: ObservableObject {
             var s = song ?? v
             if song == nil { s.videoType = "sound" }
             if let r = self.resumeAt, r.id == v.id { self.resumeAt = (s.id, r.t) }
+            self.swapped[s.id] = v.id
             self.queue[self.index] = s
             self.start()
         }
@@ -797,7 +804,7 @@ final class Player: ObservableObject {
                 var id = t.id
                 if t.videoType == "video" {
                     guard let s = await song(for: t) else { return }
-                    if let i = queue.firstIndex(where: { $0.id == t.id }), i != index { queue[i] = s }
+                    if let i = queue.firstIndex(where: { $0.id == t.id }), i != index { swapped[s.id] = t.id; queue[i] = s }
                     id = s.id
                 }
                 if !Library.shared.hasAudio(id) { _ = Library.shared.job(for: id) }
@@ -868,5 +875,9 @@ final class Player: ObservableObject {
 @MainActor final class NowID: ObservableObject {
     static let shared = NowID()
     @Published private(set) var id: String?
-    func set(_ v: String?) { if v != id { id = v } }
+    /// The id of the row you picked, when a different version of it plays (the studio song of a music video).
+    @Published private(set) var picked: String?
+    func set(_ v: String?, picked p: String? = nil) { if v != id { id = v }; if p != picked { picked = p } }
+    /// Whether a list row is the song playing now (green, like Spotify).
+    func playing(_ rowId: String) -> Bool { rowId == id || (picked != nil && rowId == picked) }
 }

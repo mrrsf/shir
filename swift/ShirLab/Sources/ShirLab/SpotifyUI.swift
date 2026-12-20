@@ -1154,7 +1154,7 @@ struct SpotifyAlbum: View {
                 ForEach(Array(songs.enumerated()), id: \.offset) { i, t in
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(t.title).font(.system(size: 16)).foregroundStyle(now.id == t.id ? spGreen : .white).lineLimit(1)
+                            Text(t.title).font(.system(size: 16)).foregroundStyle(now.playing(t.id) ? spGreen : .white).lineLimit(1)
                             Text(t.artistLine).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(1)
                         }
                         Spacer()
@@ -1186,7 +1186,7 @@ struct SpotifySongList: View {
                 HStack(spacing: 12) {
                     Artwork(url: t.art, size: 48).clipShape(RoundedRectangle(cornerRadius: 3))
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(t.title).font(.system(size: 16)).foregroundStyle(now.id == t.id ? spGreen : .white).lineLimit(1)
+                        Text(t.title).font(.system(size: 16)).foregroundStyle(now.playing(t.id) ? spGreen : .white).lineLimit(1)
                         HStack(spacing: 4) {
                             if lib.isDownloaded(t) { Image(systemName: "arrow.down.circle.fill").font(.system(size: 11)).foregroundStyle(spGreen) }
                             Text(t.artistLine).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(1)
