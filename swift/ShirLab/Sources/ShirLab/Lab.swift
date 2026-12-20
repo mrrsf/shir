@@ -8,7 +8,9 @@ import Foundation
     static func start() {
         guard on else { return }
         Prefs.shared.onboarded = true
-        Theme.shared.setStyle(.spotify)
+        let args = ProcessInfo.processInfo.arguments
+        Theme.shared.setStyle(args.contains("-am") ? .appleMusic : .spotify)
+        if args.contains("-amLyrics") { AMPane.shared.pane = .lyrics }
         var seen = 0
         Task { while true { let l = Backend.shared.log; for x in l.dropFirst(min(seen, l.count)) { print("LOG", x) }; seen = l.count; try? await Task.sleep(nanoseconds: 300_000_000) } }
         Task {
