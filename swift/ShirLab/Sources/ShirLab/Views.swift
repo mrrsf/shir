@@ -380,7 +380,7 @@ struct AlbumView: View {
     @LabState private var page: AlbumPage?
     @LabState private var failed = false
     var body: some View {
-        if th.style == .bloom { BloomAlbum(id: id, song: song) } else if th.style == .spotify { SpotifyAlbum(id: id, song: song) } else { classic }
+        if th.style == .appleMusic { AMAlbum(id: id, song: song) } else if th.style == .spotify { SpotifyAlbum(id: id, song: song) } else { classic }
     }
     var classic: some View {
         ScrollView {
@@ -422,7 +422,7 @@ struct LibraryView: View {
     @LabState private var newName = ""
     @LabState private var askName = false
     var body: some View {
-        if th.style == .bloom { BloomLibrary() } else if th.style == .spotify { SpotifyLibrary() } else { classic }
+        if th.style == .appleMusic { AMLibrary() } else if th.style == .spotify { SpotifyLibrary() } else { classic }
     }
     var classic: some View {
         List {
@@ -699,9 +699,9 @@ struct PlayerView: View {
 
 // MARK: - Root with a Material 3 bottom navigation bar (like the original app)
 
-enum AppTab: Int, CaseIterable { case home, search, library, settings
-    var title: String { ["Home", "Search", "Library", "Settings"][rawValue] }
-    var icon: String { ["house.fill", "magnifyingglass", "square.stack.fill", "gearshape.fill"][rawValue] }
+enum AppTab: Int, CaseIterable { case home, search, library, settings, new     // "New" is only in the Apple Music theme
+    var title: String { ["Home", "Search", "Library", "Settings", "New"][rawValue] }
+    var icon: String { ["house.fill", "magnifyingglass", "square.stack.fill", "gearshape.fill", "square.grid.2x2.fill"][rawValue] }
 }
 
 struct RootView: View {
@@ -728,7 +728,12 @@ struct RootView: View {
     var panelW: CGFloat { max(330, min(430, shape.size.width * 0.394)) }
     var shift: CGFloat { panelW + 16 }
     var spotify: Bool { th.style == .spotify }
-    var fullScreen: Bool { th.style == .spotify || th.style == .bloom }
+    var fullScreen: Bool { th.style == .spotify || th.style == .appleMusic }
+    var am: Bool { th.style == .appleMusic }
+    /// The player beside the page on wide screens. Apple Music keeps its full-screen player there too (two columns).
+    var sidePanel: Bool { shape.wide && !am }
+    /// Apple Music on iOS 26.1+: the system's own tab bar (see AMTabs).
+    var nativeTabs: Bool { am && amNative }
 
     func updateShape() {
         // At launch no window is "key" yet; any window of the app will do, and if there's none, look again straight away.
@@ -747,13 +752,13 @@ struct RootView: View {
         guard n != shape else { return }
         shape = n
         PanelMotion.shared.shift = shift
-        PanelMotion.shared.jump(to: n.wide && showPlayer && player.current != nil ? 1 : 0)
+        PanelMotion.shared.jump(to: n.wide && !am && showPlayer && player.current != nil ? 1 : 0)
     }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             pages
-            if shape.wide {
+            if sidePanel {
                 PanelPicture().ignoresSafeArea().allowsHitTesting(false)
                 if player.current != nil {
                     // Pinned to the real top of the window, whatever the safe areas are.
@@ -766,15 +771,15 @@ struct RootView: View {
         .background(GeometryReader { g in Color.clear.onChange(of: g.size) { _, _ in updateShape() } }.allowsHitTesting(false))
         .overlay {
             // Bars stay at the bottom of the screen; the keyboard slides over them.
-            Chrome(tab: $tab, shape: shape, height: $chromeH) { showPlayer = true }
+            Chrome(tab: $tab, shape: shape, height: $chromeH, native: nativeTabs) { showPlayer = true }
                 .ignoresSafeArea(.keyboard)
         }
         // Spotify's player fills the whole screen to the corners (a sheet leaves a gap at the top and sides); pull it
         // down to close, with the page showing behind it as it goes. The classic player stays a sheet.
-        .fullScreenCover(isPresented: Binding(get: { showPlayer && !shape.wide && fullScreen }, set: { showPlayer = $0 })) {
-            Group { if th.style == .bloom { BloomPlayer() } else { SpotifyPlayer() } }.modifier(PullDownToClose()).presentationBackground(.clear)
+        .fullScreenCover(isPresented: Binding(get: { showPlayer && !sidePanel && fullScreen }, set: { showPlayer = $0 })) {
+            Group { if th.style == .appleMusic { AMPlayer() } else { SpotifyPlayer() } }.modifier(PullDownToClose()).presentationBackground(.clear)
         }
-        .sheet(isPresented: Binding(get: { showPlayer && !shape.wide && !fullScreen }, set: { showPlayer = $0 })) { PlayerView() }
+        .sheet(isPresented: Binding(get: { showPlayer && !sidePanel && !fullScreen }, set: { showPlayer = $0 })) { PlayerView() }
         .environment(\.pageEdge, shape.roomy ? 24 : 16)
         .background(th.surface.ignoresSafeArea())
         .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }
@@ -782,38 +787,55 @@ struct RootView: View {
         .overlay(alignment: .top) { UpdateBanner().animation(.spring(response: 0.4, dampingFraction: 0.8), value: Updater.shared.newVersion) }
         .onAppear { updateShape(); Updater.shared.check(); th.update(for: player.current) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in updateShape(); Updater.shared.check() }
-        .onReceive(NotificationCenter.default.publisher(for: .init("shirClosePlayer"))) { _ in if !shape.wide { showPlayer = false } }
+        .onReceive(NotificationCenter.default.publisher(for: .init("shirClosePlayer"))) { _ in if !sidePanel { showPlayer = false } }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenPlayer"))) { _ in showPlayer = true }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenSettings"))) { _ in withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) { tab = .settings } }
         // Split screen: the window can move sides without changing size, so check where it sits once a second
         // (only changes state when something actually changed, so it costs nothing otherwise).
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in updateShape() }
-        .onChange(of: showPlayer) { _, open in if shape.wide { PanelMotion.shared.animate(to: open ? 1 : 0, speed: PanelMotion.shared.release()) } }
+        .onChange(of: showPlayer) { _, open in if sidePanel { PanelMotion.shared.animate(to: open ? 1 : 0, speed: PanelMotion.shared.release()) } }
         .onChange(of: tab) { _, t in nav.tab = t.rawValue; PanelMotion.shared.tab = t.rawValue }
         .tint(th.accent)
         .onChange(of: now.id) { _, _ in th.update(for: player.current) }
         .background(HiddenWeb().frame(width: 1, height: 1).opacity(0.01))
         .preferredColorScheme(.dark)
     }
-    var pages: some View {
-        ZStack {
-            stack(.home) { HomeView() }
-            stack(.search) { SearchView() }
-            stack(.library) { LibraryView() }
-            stack(.settings) { SettingsView() }
+    @ViewBuilder var pages: some View {
+        if #available(iOS 26.1, *), nativeTabs {
+            AMTabs(tab: $tab, page: { t in AnyView(stack(t, native: true) { page(t) }) }, open: { showPlayer = true })
+        } else {
+            ZStack {
+                stack(.home) { HomeView() }
+                stack(.search) { SearchView() }
+                stack(.library) { LibraryView() }
+                stack(.settings) { SettingsView() }
+                if am { stack(.new) { AMNew() } }
+            }
         }
     }
-    @ViewBuilder func stack<V: View>(_ t: AppTab, @ViewBuilder _ v: () -> V) -> some View {
+    @ViewBuilder func page(_ t: AppTab) -> some View {
+        switch t {
+        case .home: HomeView()
+        case .search: SearchView()
+        case .library: LibraryView()
+        case .settings: SettingsView()
+        case .new: AMNew()
+        }
+    }
+    @ViewBuilder func stack<V: View>(_ t: AppTab, native: Bool = false, @ViewBuilder _ v: () -> V) -> some View {
         // Only the tab you're looking at makes room for the player, in one step (see PanelMotion).
-        let pad = shape.wide && layout.narrow && tab == t ? shift : 0
-        NavigationStack(path: Binding(get: { nav.paths[t.rawValue] ?? [] }, set: { nav.paths[t.rawValue] = $0 })) {
+        let pad = sidePanel && layout.narrow && tab == t ? shift : 0
+        let s = NavigationStack(path: Binding(get: { nav.paths[t.rawValue] ?? [] }, set: { nav.paths[t.rawValue] = $0 })) {
             v().background(NavProbe(tab: t.rawValue).frame(width: 1, height: 1)).navigationDestination(for: Route.self, destination: destination)
         }
-        // Pages scroll behind the bars (so the glass has something to bend) and can still scroll clear of them.
-        .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: chromeH).allowsHitTesting(false) }
-        .padding(.leading, pad)
-        .animation(nil, value: pad)
-        .opacity(tab == t ? 1 : 0).allowsHitTesting(tab == t)
+        if native { s }     // inside the system TabView, which makes its own room for the bar and shows one tab at a time
+        else {
+            // Pages scroll behind the bars (so the glass has something to bend) and can still scroll clear of them.
+            s.safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: chromeH).allowsHitTesting(false) }
+                .padding(.leading, pad)
+                .animation(nil, value: pad)
+                .opacity(tab == t ? 1 : 0).allowsHitTesting(tab == t)
+        }
     }
 }
 
@@ -822,12 +844,21 @@ struct Chrome: View {
     @Binding var tab: AppTab
     let shape: RootView.Shape
     @Binding var height: CGFloat
+    var native = false        // the system tab bar draws the bar and small player; only the other-device bar is ours
     let open: () -> Void
     @ObservedObject var now = NowID.shared
     @ObservedObject var th = Theme.shared
     @ObservedObject var rail = RailState.shared
     var body: some View {
-        let spotify = th.style == .spotify, bloom = th.style == .bloom, side = spotify && shape.rail, bloomSide = bloom && shape.rail
+        if native {
+            RemoteBar()
+                .animation(.spring(response: 0.35, dampingFraction: 0.85), value: Connect.shared.remote?.id)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .padding(.bottom, now.id == nil ? 70 : 124)
+        } else { custom }
+    }
+    @ViewBuilder var custom: some View {
+        let spotify = th.style == .spotify, am = th.style == .appleMusic, side = spotify && shape.rail, amSide = am && shape.rail
         ZStack(alignment: .bottom) {
             // A soft fade that reaches the very edge of the screen, black only right at the bottom.
             Color.clear
@@ -852,7 +883,7 @@ struct Chrome: View {
                 })
                 .ignoresSafeArea()
                 .opacity(spotify && (!side || now.id != nil) ? 1 : 0)
-                .modifier(MiniFade(on: shape.wide))
+                .modifier(MiniFade(on: shape.wide && !am))
                 .allowsHitTesting(false)
             VStack(spacing: 8) {
                 // Music playing on another of your phones: control it from here (like Spotify Connect).
@@ -863,26 +894,26 @@ struct Chrome: View {
                     mini
                         // Beside the pill on the Duo's outer screen it moves aside when the pill grows, like Spotify;
                         // on a normal iPhone it lifts a little to make room for the glass.
-                        .padding(shape.railLeft ? .leading : .trailing, side && !shape.wide ? (rail.held ? 118 : 90) : bloomSide && !shape.wide ? 72 : 0)
+                        .padding(shape.railLeft ? .leading : .trailing, side && !shape.wide ? (rail.held ? 118 : 90) : amSide && !shape.wide ? 72 : 0)
                         .offset(y: spotify && !side && rail.held ? -14 : 0)
                         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: rail.held)
                         .ignoresSafeArea(.container, edges: .trailing)
-                        .modifier(MiniFade(on: shape.wide))
+                        .modifier(MiniFade(on: shape.wide && !am))
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                if bloom { if !bloomSide { BloomTabBar(tab: $tab) } }     // the Duo's outer screen: a glass column at the side instead
+                if am { if !amSide { AMTabBar(tab: $tab) } }     // the Duo's outer screen: a glass column at the side instead
                 else if !spotify { NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing) }
                 else if !side { SpotifyTabBar(tab: $tab) }      // normal iPhone: Spotify's own bar; the Duo keeps the glass pill
             }
             .frame(maxWidth: .infinity)
-            .padding(.bottom, spotify ? (side ? 6 : shape.bottom >= 30 ? -8 : 8) : bloom ? (shape.bottom >= 30 ? 0 : 8) : 0)
+            .padding(.bottom, spotify ? (side ? 6 : shape.bottom >= 30 ? -8 : 8) : am ? (shape.bottom >= 30 ? 0 : 8) : 0)
             .background(GeometryReader { g in Color.clear.onAppear { height = g.size.height }.onChange(of: g.size.height) { _, h in height = h } }.allowsHitTesting(false))
             .animation(.spring(response: 0.4, dampingFraction: 0.85), value: now.id == nil)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .overlay(alignment: shape.railLeft ? .bottomLeading : .bottomTrailing) {
-            if bloomSide {
-                BloomTabBar(tab: $tab, upright: true).padding(shape.railLeft ? .leading : .trailing, 8).padding(.bottom, 8)
+            if amSide {
+                AMTabBar(tab: $tab, upright: true).padding(shape.railLeft ? .leading : .trailing, 8).padding(.bottom, 8)
                     .ignoresSafeArea(.container, edges: shape.railLeft ? .leading : .trailing)
             } else if side {
                 // A fixed-width slot, so the pill grows equally to both sides; sits a little in from the edge
@@ -892,7 +923,7 @@ struct Chrome: View {
         }
     }
     @ViewBuilder var mini: some View {
-        if th.style == .bloom { BloomMini(open: open) } else if th.style == .spotify { SpotifyMini(open: open) } else { MiniPlayer(open: open) }
+        if th.style == .appleMusic { AMMini(open: open) } else if th.style == .spotify { SpotifyMini(open: open) } else { MiniPlayer(open: open) }
     }
 }
 
@@ -901,7 +932,7 @@ struct NavBar: View {
     @ObservedObject var th = Theme.shared
     var body: some View {
         HStack {
-            ForEach(AppTab.allCases, id: \.rawValue) { t in
+            ForEach(AppTab.allCases.filter { $0 != .new }, id: \.rawValue) { t in
                 Button { tab = t } label: {
                     VStack(spacing: 4) {
                         Image(systemName: t.icon).font(.system(size: 20, weight: .semibold))
@@ -973,7 +1004,7 @@ struct HomeView: View {
     @ObservedObject var mixes = Mixes.shared
     @ObservedObject var th = Theme.shared
     var body: some View {
-        if th.style == .bloom { BloomHome() } else if th.style == .spotify { SpotifyHome() } else { classic }
+        if th.style == .appleMusic { AMHome() } else if th.style == .spotify { SpotifyHome() } else { classic }
     }
     var classic: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -1184,7 +1215,7 @@ struct SidePlayerPanel: View {
     @LabState private var pulling = false
     var body: some View {
         Group {
-            if th.style == .bloom { BloomPlayer(onClose: close) } else if th.style == .spotify { SpotifyPlayer(onClose: close) } else { PlayerView(onClose: close) }
+            if th.style == .appleMusic { AMPlayer(onClose: close) } else if th.style == .spotify { SpotifyPlayer(onClose: close) } else { PlayerView(onClose: close) }
         }
         .frame(width: width, height: max(100, height - 16))
         .clipShape(RoundedRectangle(cornerRadius: 40, style: .continuous))
