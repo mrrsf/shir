@@ -127,20 +127,22 @@ struct AMListShell<Art: View>: View {
             // A phone or the Duo's outer screen on its side: cover beside the title and buttons, the songs below.
             let side = !split && w > h && w >= 560
             if split {
+                ZStack(alignment: .topLeading) {
+                // Like the Music app: the artwork covers most of the page from the top-left corner and fades away towards
+                // the songs and the bottom, so the page takes its colour; the title sits about halfway down over it.
+                if header == .fullBleed {
+                    art(max(w * 0.62, h)).frame(width: w * 0.62, height: h * 0.95).clipped()
+                        .mask(LinearGradient(stops: [.init(color: .black, location: 0.5), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                        .mask(LinearGradient(stops: [.init(color: .black, location: 0.45), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+                        .modifier(AMExtend())
+                        .ignoresSafeArea(.container, edges: [.top, .leading])
+                        .allowsHitTesting(false)
+                }
                 HStack(alignment: .top, spacing: 0) {
-                    let col = w * 0.42, artH = min(col, h * 0.82)
-                    ZStack(alignment: .top) {
-                    if header == .fullBleed {
-                        // Out to the top and side of the screen, fading into the page below and towards the songs.
-                        art(max(col, artH)).frame(width: col, height: artH).clipped()
-                            .mask(LinearGradient(stops: [.init(color: .black, location: 0.55), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
-                            .mask(LinearGradient(stops: [.init(color: .black, location: 0.7), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
-                            .modifier(AMExtend())
-                            .ignoresSafeArea(.container, edges: [.top, .leading])
-                    }
+                    let col = w * 0.42
                     ScrollView {
                         VStack(spacing: 0) {
-                            if header == .fullBleed { Color.clear.frame(height: artH * 0.68) }
+                            if header == .fullBleed { Color.clear.frame(height: max(0, h * 0.5)) }
                             else { inset(min(w * 0.3, h - 300, 330)) }
                             titleBlock(.center).padding(.top, header == .fullBleed ? 0 : 18)
                             buttons.padding(.top, 18)
@@ -149,7 +151,6 @@ struct AMListShell<Art: View>: View {
                             }
                         }.padding(.horizontal, 24).padding(.top, 24).padding(.bottom, amBottom + 40)
                     }
-                    }
                     .frame(width: col)
                     ScrollView {
                         VStack(spacing: 0) {
@@ -157,6 +158,7 @@ struct AMListShell<Art: View>: View {
                             footer(shown)
                         }.padding(.top, 12).padding(.bottom, amBottom + 40)
                     }
+                }
                 }
             } else {
                 ScrollView {
