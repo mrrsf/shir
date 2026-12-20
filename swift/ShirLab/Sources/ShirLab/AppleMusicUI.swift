@@ -854,33 +854,73 @@ struct AMTabs: View {
 @available(iOS 26.1, *)
 struct AMAccessory: View {
     @Environment(\.tabViewBottomAccessoryPlacement) private var placement
+    @Environment(\.horizontalSizeClass) private var hsc
     @ObservedObject var p = Player.shared
     let open: () -> Void
+    @LabState private var sheetFor: Track?
     var body: some View {
         if let t = p.current {
             let inline = placement == .inline
+            // The Duo open (a regular width): the whole set of controls in the bar, like the Music app there.
+            if hsc == .regular && !inline { wide(t) } else { compact(t, inline: inline) }
+        }
+    }
+    func compact(_ t: Track, inline: Bool) -> some View {
+        HStack(spacing: 10) {
+            Artwork(url: t.art, size: inline ? 26 : 32).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)
+                if !inline { Text(p.loading ? "Loading…" : (p.error ?? t.artistLine)).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+            }
+            Spacer(minLength: 4)
+            playButton
+            if !inline {
+                Button { p.next() } label: { Image(systemName: "forward.fill").font(.system(size: 17)).frame(width: 34, height: 34) }
+                    .buttonStyle(Press()).accessibilityLabel("Next")
+            }
+        }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 10)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: open)
+    }
+    var playButton: some View {
+        Button { p.toggle() } label: {
+            Group {
+                if p.loading { ProgressView() }
+                else { Image(systemName: p.isPlaying ? "pause.fill" : "play.fill").contentTransition(.symbolEffect(.replace)) }
+            }.font(.system(size: 19)).frame(width: 34, height: 34)
+        }.buttonStyle(Press()).accessibilityLabel(p.isPlaying ? "Pause" : "Play")
+    }
+    func icon(_ name: String, _ label: String, on: Bool = false, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name).font(.system(size: 17, weight: .semibold)).foregroundStyle(on ? amTabBlue : Color.primary).frame(width: 38, height: 34)
+        }.buttonStyle(Press()).accessibilityLabel(label)
+    }
+    func wide(_ t: Track) -> some View {
+        HStack(spacing: 6) {
+            icon("shuffle", "Shuffle", on: p.shuffle) { p.shuffle.toggle() }
+            icon("backward.fill", "Previous") { p.previous() }
+            playButton
+            icon("forward.fill", "Next") { p.next() }
+            icon(p.repeatOne ? "repeat.1" : "repeat", "Repeat", on: p.repeatOne || p.repeatAll) { p.cycleRepeat() }
             HStack(spacing: 10) {
-                Artwork(url: t.art, size: inline ? 26 : 32).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                Artwork(url: t.art, size: 32).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 VStack(alignment: .leading, spacing: 0) {
                     Text(t.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                    if !inline { Text(p.loading ? "Loading…" : (p.error ?? t.artistLine)).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    Text(p.loading ? "Loading…" : (p.error ?? t.artistLine)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Button { p.toggle() } label: {
-                    Group {
-                        if p.loading { ProgressView() }
-                        else { Image(systemName: p.isPlaying ? "pause.fill" : "play.fill").contentTransition(.symbolEffect(.replace)) }
-                    }.font(.system(size: 19)).frame(width: 34, height: 34)
-                }.buttonStyle(Press()).accessibilityLabel(p.isPlaying ? "Pause" : "Play")
-                if !inline {
-                    Button { p.next() } label: { Image(systemName: "forward.fill").font(.system(size: 17)).frame(width: 34, height: 34) }
-                        .buttonStyle(Press()).accessibilityLabel("Next")
-                }
             }
-            .foregroundStyle(.primary)
-            .padding(.horizontal, 10)
+            .padding(.leading, 10)
             .contentShape(Rectangle())
             .onTapGesture(perform: open)
+            icon("ellipsis", "More") { sheetFor = t }
+            icon("quote.bubble", "Lyrics") { AMPane.shared.pane = .lyrics; open() }
+            icon("list.bullet", "Up Next") { AMPane.shared.pane = .queue; open() }
         }
+        .foregroundStyle(.primary)
+        .padding(.horizontal, 10)
+        .trackSheet($sheetFor, beside: nil)
     }
 }

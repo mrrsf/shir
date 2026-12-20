@@ -97,35 +97,60 @@ struct AMListShell<Art: View>: View {
     var body: some View {
         let shown = sort.apply(songs)
         GeometryReader { g in
-            let w = g.size.width
-            ScrollView {
-                VStack(spacing: 0) {
-                    top(w, topInset: g.safeAreaInsets.top)
-                    VStack(spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(title).font(.title2.bold()).foregroundStyle(.white).multilineTextAlignment(.center)
-                            if let titleMark { Image(systemName: titleMark).font(.headline).foregroundStyle(.white) }
-                        }
-                        if let subtitle {
-                            Text(subtitle).font(.title3).foregroundStyle(.white).multilineTextAlignment(.center)
-                                .onTapGesture { subtitleTap?() }
-                        }
-                        if let meta { Text(meta).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.55)).padding(.top, 2) }
+            let w = g.size.width, h = g.size.height
+            // The Duo open and wider than tall: cover, title and buttons on the left, the songs on the right.
+            let split = w > h && w >= 820
+            // A phone or the Duo's outer screen on its side: cover beside the title and buttons, the songs below.
+            let side = !split && w > h && w >= 560
+            if split {
+                HStack(alignment: .top, spacing: 0) {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            inset(min(w * 0.3, h - 300, 330))
+                            titleBlock(.center).padding(.top, 18)
+                            buttons.padding(.top, 18)
+                            if let about, !about.isEmpty {
+                                Text(about).font(.subheadline).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center).padding(.top, 16)
+                            }
+                        }.padding(.horizontal, 24).padding(.top, 24).padding(.bottom, amBottom + 40)
                     }
-                    .padding(.horizontal, 24)
-                    .padding(.top, header == .fullBleed ? 0 : 18)
-                    buttons.padding(.top, 18)
-                    if let about, !about.isEmpty {
-                        Text(about).font(.subheadline).foregroundStyle(.white.opacity(0.6)).frame(maxWidth: .infinity, alignment: .leading)
-                            .pageEdge().padding(.top, 18)
+                    .frame(width: w * 0.42)
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            rows(shown, wide: true)
+                            footer(shown)
+                        }.padding(.top, 12).padding(.bottom, amBottom + 40)
                     }
-                    rows(shown).padding(.top, 20)
-                    footer(shown)
                 }
-                .frame(maxWidth: 760).frame(maxWidth: .infinity)
-                .padding(.bottom, amBottom + 40)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        if side {
+                            HStack(alignment: .center, spacing: 28) {
+                                inset(min(h * 0.6, 300)).padding(.top, 0)
+                                VStack(alignment: .leading, spacing: 0) {
+                                    titleBlock(.leading)
+                                    buttons.padding(.top, 22)
+                                }
+                                Spacer(minLength: 0)
+                            }.pageEdge().padding(.top, 12)
+                        } else {
+                            top(w)
+                            titleBlock(.center).padding(.horizontal, 24).padding(.top, header == .fullBleed ? 0 : 18)
+                            buttons.padding(.top, 18)
+                        }
+                        if let about, !about.isEmpty {
+                            Text(about).font(.subheadline).foregroundStyle(.white.opacity(0.6)).frame(maxWidth: .infinity, alignment: .leading)
+                                .pageEdge().padding(.top, 18)
+                        }
+                        rows(shown, wide: w >= 560).padding(.top, 20)
+                        footer(shown)
+                    }
+                    .frame(maxWidth: side ? .infinity : 760).frame(maxWidth: .infinity)
+                    .padding(.bottom, amBottom + 40)
+                }
+                .ignoresSafeArea(.container, edges: header == .fullBleed && !side ? .top : [])
             }
-            .ignoresSafeArea(.container, edges: header == .fullBleed ? .top : [])
         }
         .background(page.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
@@ -141,7 +166,7 @@ struct AMListShell<Art: View>: View {
         .preferredColorScheme(.dark)
     }
     /// Full-bleed: the art fills the width and fades into the page; inset: a rounded cover in the middle.
-    @ViewBuilder func top(_ w: CGFloat, topInset: CGFloat) -> some View {
+    @ViewBuilder func top(_ w: CGFloat) -> some View {
         switch header {
         case .fullBleed:
             let h = min(w, 560)
@@ -149,12 +174,27 @@ struct AMListShell<Art: View>: View {
                 .overlay(LinearGradient(stops: [.init(color: page.opacity(0), location: 0.5), .init(color: page.opacity(0.75), location: 0.85), .init(color: page, location: 1)], startPoint: .top, endPoint: .bottom))
                 .padding(.bottom, -64)
         case .inset:
-            let s = min(w * 0.58, 330)
-            art(s).frame(width: s, height: s)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.white.opacity(0.1), lineWidth: 0.5))
-                .shadow(color: .black.opacity(0.35), radius: 22, y: 12)
-                .padding(.top, 12)
+            inset(min(w * 0.58, 330)).padding(.top, 12)
+        }
+    }
+    /// The rounded cover with its shadow (albums; every page when the screen is on its side).
+    func inset(_ s: CGFloat) -> some View {
+        art(s).frame(width: s, height: s)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.white.opacity(0.1), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.35), radius: 22, y: 12)
+    }
+    func titleBlock(_ align: HorizontalAlignment) -> some View {
+        VStack(alignment: align, spacing: 3) {
+            HStack(spacing: 6) {
+                Text(title).font(.title2.bold()).foregroundStyle(.white).multilineTextAlignment(align == .center ? .center : .leading)
+                if let titleMark { Image(systemName: titleMark).font(.headline).foregroundStyle(.white) }
+            }
+            if let subtitle {
+                Text(subtitle).font(.title3).foregroundStyle(.white).multilineTextAlignment(align == .center ? .center : .leading)
+                    .onTapGesture { subtitleTap?() }
+            }
+            if let meta { Text(meta).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.55)).padding(.top, 2) }
         }
     }
     var buttons: some View {
@@ -178,7 +218,8 @@ struct AMListShell<Art: View>: View {
                 .frame(width: 48, height: 48).background(.white.opacity(0.13), in: Circle())
         }.buttonStyle(Press()).accessibilityLabel(label)
     }
-    @ViewBuilder func rows(_ shown: [Track]) -> some View {
+    func time(_ s: Int) -> String { String(format: "%d:%02d", s / 60, s % 60) }
+    @ViewBuilder func rows(_ shown: [Track], wide: Bool = false) -> some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             Divider().overlay(.white.opacity(0.15))
             ForEach(Array(shown.enumerated()), id: \.offset) { i, t in
@@ -202,6 +243,8 @@ struct AMListShell<Art: View>: View {
                         }
                         Spacer(minLength: 8)
                         if lib.isDownloaded(t) { Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(.white.opacity(0.45)) }
+                        // Room to spare (on its side, the Duo open): each song's length, like the Music app.
+                        if wide && t.duration > 0 { Text(time(t.duration)).font(.body.monospacedDigit()).foregroundStyle(.white.opacity(0.5)).padding(.leading, 8) }
                         if picked == nil {
                             if let p = playlist {
                                 Menu {
@@ -448,7 +491,7 @@ struct AMTile: View {
     var body: some View {
         switch e {
         case let .album(a): AMAlbumCard(a: a, width: width)
-        case let .song(t, list): AMSongCard(t: t, list: list, i: list.firstIndex { $0.id == t.id } ?? 0, width: width)
+        case let .song(t, list): AMSongLink(t: t, list: list, width: width)
         case let .artist(a): AMArtistCard(a: a, width: width)
         case let .mix(m):
             NavigationLink(value: Route.mix(m.id)) {
@@ -553,5 +596,25 @@ struct AMBrowseTiles: View {
                 }.buttonStyle(Press())
             }
         }.pageEdge()
+    }
+}
+
+/// A song tile on Home or a "see all" page: opens the song's single or album page (holding it down offers Play).
+struct AMSongLink: View {
+    let t: Track; let list: [Track]; let width: CGFloat
+    @ObservedObject var now = NowID.shared
+    var body: some View {
+        NavigationLink(value: Route.songAlbum(t)) {
+            VStack(alignment: .leading, spacing: 2) {
+                AMCover(url: t.thumb, size: width).padding(.bottom, 6)
+                Text(t.title).font(.subheadline.weight(.medium)).foregroundStyle(now.playing(t.id) ? amAccent : Color.white).lineLimit(1)
+                Text(t.artistLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            }.frame(width: width, alignment: .leading)
+        }
+        .buttonStyle(Press())
+        .contextMenu {
+            Button { Player.shared.play(list, at: list.firstIndex { $0.id == t.id } ?? 0) } label: { Label("Play", systemImage: "play.fill") }
+            TrackMenu(t: t)
+        }
     }
 }
