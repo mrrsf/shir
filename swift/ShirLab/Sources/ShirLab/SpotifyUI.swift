@@ -928,7 +928,8 @@ struct SpotifyLibrary: View {
     /// Downloaded in full (the green arrow under its name, like Spotify).
     func downloaded(_ e: Entry) -> Bool {
         switch e {
-        case .downloads, .album: return true
+        case .downloads: return true
+        case let .album(a): return lib.isDownloaded(album: a.id)
         case .liked: return !lib.liked.isEmpty && lib.liked.allSatisfy(lib.isDownloaded)
         case let .playlist(p): return !p.tracks.isEmpty && p.tracks.allSatisfy(lib.isDownloaded)
         case .artist: return false
@@ -940,7 +941,7 @@ struct SpotifyLibrary: View {
         if filter == nil || filter == 2 { e.append(.downloads) }
         if filter == 2 { if downloaded(.liked) { e.append(.liked) }; e += lib.playlists.filter { downloaded(.playlist($0)) }.map { .playlist($0) } }
         if filter == nil || filter == 0 { e += lib.playlists.map { .playlist($0) } }
-        if filter == nil || filter == 2 { e += lib.albums.map { .album($0) } }
+        if filter == nil || filter == 2 { e += lib.albums.map { .album($0) } + lib.partAlbums.map { .album($0.album) } }
         if filter == nil || filter == 1 { e += lib.followed.map { .artist($0) } }
         return q.isEmpty ? e : e.filter { $0.title.localizedCaseInsensitiveContains(q) }
     }
@@ -1002,7 +1003,9 @@ struct SpotifyLibrary: View {
         case .downloads: return "\(lib.downloads.count) songs"
         case let .playlist(p): return "Playlist • \(p.tracks.count) songs"
         case .artist: return "Artist"
-        case let .album(a): return (["Album"] + [a.artists.map(\.name).joined(separator: ", ")].filter { !$0.isEmpty }).joined(separator: " • ")
+        case let .album(a):
+            let part = lib.partAlbums.first { $0.album.id == a.id }.map { "\($0.count) downloaded" }
+            return (["Album"] + [a.artists.map(\.name).joined(separator: ", "), part ?? ""].filter { !$0.isEmpty }).joined(separator: " • ")
         }
     }
     @ViewBuilder func art(_ e: Entry, _ size: CGFloat) -> some View {

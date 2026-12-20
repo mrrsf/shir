@@ -115,6 +115,17 @@ final class Library: ObservableObject {
     }
     /// Downloads a whole album and puts it in Your Library; again removes it (and its songs' downloads).
     func isDownloaded(album id: String) -> Bool { albums.contains { $0.id == id } }
+    /// Albums you have only some songs of downloaded: they show in Your Library (and under Downloaded) too, with how
+    /// many songs are on the phone. Singles (the album is just the song) stay in Downloaded only.
+    var partAlbums: [(album: AlbumItem, count: Int)] {
+        var order: [String] = [], found: [String: (album: AlbumItem, count: Int)] = [:]
+        for t in downloads where hasAudio(t.id) {
+            guard let a = t.album, a.id.hasPrefix("MPRE"), !a.name.isEmpty, !FullAlbums.maybeSingle(t), !isDownloaded(album: a.id) else { continue }
+            if found[a.id] == nil { order.append(a.id); found[a.id] = (AlbumItem(id: a.id, title: a.name, artists: t.artists, year: nil, thumb: t.thumb), 0) }
+            found[a.id]!.count += 1
+        }
+        return order.compactMap { found[$0] }
+    }
     func toggleDownload(album a: AlbumItem, songs: [Track]) {
         if isDownloaded(album: a.id) {
             albums.removeAll { $0.id == a.id }
