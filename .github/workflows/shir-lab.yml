@@ -50,7 +50,9 @@ jobs:
             xcrun simctl boot "$PH"; xcrun simctl bootstatus "$PH" -b >/dev/null
             xcrun simctl install "$PH" "$P/Debug-iphonesimulator/Shir.app"
             xcrun simctl launch "$PH" com.shirmusic.app; sleep 12; shot "$PH" "$O/phone-signin"; xcrun simctl terminate "$PH" com.shirmusic.app
-            (xcrun simctl launch --console-pty "$PH" com.shirmusic.app -lab > "$O/phone.txt" 2>&1 &) ; sleep 75; shot "$PH" "$O/phone-player"; xcrun simctl shutdown "$PH" || true
+            (xcrun simctl launch --console-pty "$PH" com.shirmusic.app -lab > "$O/phone.txt" 2>&1 &) ; sleep 75; shot "$PH" "$O/phone-player"; xcrun simctl terminate "$PH" com.shirmusic.app
+            # The Apple Music theme (the theme is read from UserDefaults, which launch arguments can set).
+            (xcrun simctl launch --console-pty "$PH" com.shirmusic.app -lab -themeStyle "Apple Music" > "$O/phone-am.txt" 2>&1 &) ; sleep 60; shot "$PH" "$O/am-player"; xcrun simctl shutdown "$PH" || true
           fi
           for W in $W1 $W2; do
             xcrun simctl boot "$W" || true; xcrun simctl bootstatus "$W" -b >/dev/null
