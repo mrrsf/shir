@@ -22,7 +22,8 @@ import Foundation
             for _ in 0..<12 { try? await Task.sleep(nanoseconds: 1_000_000_000); print("AT", Player.shared.time, Player.shared.isPlaying, Player.shared.duration) }
             Player.shared.seek(400); try? await Task.sleep(nanoseconds: 4_000_000_000); print("SEEK", Player.shared.time)
             Player.shared.next(); try? await Task.sleep(nanoseconds: 6_000_000_000); print("NEXT", Player.shared.current?.title ?? "-", Player.shared.time, Player.shared.error ?? "")
-            NotificationCenter.default.post(name: .init("shirOpenPlayer"), object: nil)
+            if args.contains("-amTheme") { Nav.shared.open(.theme("Shabbos Table", "shabbos zemiros")) }
+            else { NotificationCenter.default.post(name: .init("shirOpenPlayer"), object: nil) }
             print("LAB DONE")
         }
     }

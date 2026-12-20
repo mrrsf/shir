@@ -174,16 +174,18 @@ struct LyricsView: View {
     @ObservedObject var s = LyricsStore.shared
     @ObservedObject var mxm = MusixmatchAuth.shared
     @LabState private var showLogin = false
+    /// Apple Music theme: just the lyrics (no heading or close button); where they come from sits at the end.
+    var bare = false
     var close: () -> Void
 
     var body: some View {
         VStack(spacing: 10) {
-            HStack {
+            if !bare { HStack {
                 Text("Lyrics").font(.title2.bold())
                 Spacer()
                 if !s.results.isEmpty || !s.options.isEmpty { LyricsSourceMenu() }
                 TonalButton(icon: "chevron.down", size: 44) { withAnimation { close() } }
-            }
+            } }
             content
         }
         .onAppear { if let t = p.current { s.load(t) } }
@@ -209,39 +211,58 @@ struct LyricsView: View {
         } else {
             let r = s.results[min(s.chosen, s.results.count - 1)]
             if let syn = r.synced, case let lines = LRC.parse(syn), !lines.isEmpty {
-                synced(lines)
+                SyncedLyrics(lines: lines, big: bare, footer: bare ? AnyView(LyricsSourceMenu()) : nil)
             } else {
+                let text = r.plain ?? r.synced ?? ""
+                let rtl = lyricsAreRTL(text.components(separatedBy: "\n"))
                 ScrollView {
-                    Text(r.plain ?? r.synced ?? "")
-                        .font(.title3.weight(.semibold)).lineSpacing(6)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical)
+                    VStack(alignment: rtl ? .trailing : .leading, spacing: 16) {
+                        Text(text)
+                            .font(bare ? .system(size: 28, weight: .bold) : .title3.weight(.semibold)).lineSpacing(6)
+                            .multilineTextAlignment(rtl ? .trailing : .leading)
+                            .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
+                        if bare { LyricsSourceMenu() }
+                    }.padding(.vertical)
                 }
             }
         }
     }
 
-    func synced(_ lines: [LyricLine]) -> some View { SyncedLyrics(lines: lines) }
+}
+
+/// Lyrics that are mostly Hebrew (or another right-to-left script) line up on the right, English lines in them too,
+/// as the Music app does.
+func lyricsAreRTL(_ lines: [String]) -> Bool {
+    let filled = lines.filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    guard !filled.isEmpty else { return false }
+    let rtl = filled.filter { $0.unicodeScalars.contains { (0x0590...0x08FF).contains($0.value) } }.count
+    return rtl * 2 >= filled.count
 }
 
 /// The moving lyrics. The clock is only used to find the current line, so nothing redraws until the line changes.
 struct SyncedLyrics: View {
     let lines: [LyricLine]
+    var big = false
+    var footer: AnyView? = nil
     @LabState private var cur = -1
     static func line(_ lines: [LyricLine], _ t: Double) -> Int { lines.lastIndex { $0.t <= t + 0.3 } ?? -1 }
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 18) {
+                let rtl = lyricsAreRTL(lines.map(\.text))
+                VStack(alignment: rtl ? .trailing : .leading, spacing: big ? 22 : 18) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
                         Text(l.text.isEmpty ? "♪" : l.text)
-                            .font(.title2.bold())
+                            .font(big ? .system(size: 30, weight: .bold) : .title2.bold())
+                            .multilineTextAlignment(rtl ? .trailing : .leading)
                             .foregroundStyle(.white.opacity(i == cur ? 1 : i < cur ? 0.45 : 0.3))
-                            .scaleEffect(i == cur ? 1.03 : 1, anchor: .leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .scaleEffect(i == cur ? 1.03 : 1, anchor: rtl ? .trailing : .leading)
+                            .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
                             .contentShape(Rectangle())
                             .onTapGesture { Player.shared.seek(l.t) }
                             .id(i)
                     }
+                    if let footer { footer.padding(.top, 20) }
                 }.padding(.vertical, 120)
             }
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))

@@ -4,7 +4,7 @@ import ShirKosher
 
 let gold = Color(red: 0.88, green: 0.75, blue: 0.53)
 
-enum Route: Hashable { case artist(String, String), album(String), songAlbum(Track), playlist(String), liked, downloads, recent, theme(String, String), discography(String, [AlbumItem]), allSongs(String, [Track]), mix(String) }
+enum Route: Hashable { case artist(String, String), album(String), songAlbum(Track), playlist(String), liked, downloads, recent, theme(String, String), discography(String, [AlbumItem]), allSongs(String, [Track]), mix(String), seeAll(String) }
 
 /// One navigation path per tab, so anything (player, mini player) can open an artist page.
 @MainActor final class Nav: ObservableObject {
@@ -93,8 +93,11 @@ struct HomePlan {
             case let .album(a): used.insert(key(.album(KosherAlbum(id: a.id, title: a.title, artists: a.artists.map(\.name)))))
             }
         }
-        if hero { self.hero = albumsOf(take(h.latestReleases.map { .album($0) }, min: 1, max: 1)).first }
-        latest = albumsOf(take(h.latestReleases.map { .album($0) }, min: 4, title: "New releases"))
+        // "New" means out this year or last year: the feed's list is the newest of a few artists' albums, which can be years old.
+        let thisYear = Calendar.current.component(.year, from: Date())
+        let fresh = h.latestReleases.filter { (Int($0.year ?? "") ?? 0) >= thisYear - 1 }
+        if hero { self.hero = albumsOf(take(fresh.map { .album($0) }, min: 1, max: 1)).first }
+        latest = albumsOf(take(fresh.map { .album($0) }, min: 2, title: "New releases"))
         if hero && self.hero == nil { heroSong = songs(take(h.quickPicks.map { .song($0) }, min: 1, max: 1)).first }
         picks = songs(take(h.quickPicks.map { .song($0) }, min: 2, max: maxPicks, title: "Made for you"))
         top = songs(take(h.topSongs.map { .song($0) }, min: 4, title: "Top songs"))
@@ -359,13 +362,14 @@ struct SongCard: View {
         case let .album(id): AlbumView(id: id)
         case let .songAlbum(t): AlbumView(id: "", song: t)
         case let .discography(name, albums): DiscographyView(name: name, albums: albums)
-        case let .allSongs(name, songs): AllSongsView(name: name, songs: songs)
-        case let .mix(id): MixPage(id: id)
-        case let .playlist(id): if Theme.shared.style == .spotify { SpotifyPlaylistPage(id: id) } else { PlaylistView(id: id) }
-        case .liked: if Theme.shared.style == .spotify { SpotifyListPage(kind: .liked) } else { TrackListView(title: "Liked songs") { Library.shared.liked } }
-        case .downloads: if Theme.shared.style == .spotify { SpotifyListPage(kind: .downloads) } else { TrackListView(title: "Downloads") { Library.shared.downloads } }
-        case .recent: if Theme.shared.style == .spotify { SpotifyListPage(kind: .recent) } else { TrackListView(title: "Recently played") { Library.shared.recent } }
-        case let .theme(title, q): if Theme.shared.style == .spotify { SpotifyThemePage(title: title, query: q) } else { ThemeView(title: title, query: q) }
+        case let .allSongs(name, songs): if Theme.shared.style == .appleMusic { AMSongsPage(title: name, songs: songs) } else { AllSongsView(name: name, songs: songs) }
+        case let .seeAll(title): AMSeeAllPage(title: title)
+        case let .mix(id): if Theme.shared.style == .appleMusic { AMMixPage(id: id) } else { MixPage(id: id) }
+        case let .playlist(id): if Theme.shared.style == .appleMusic { AMPlaylistPage(id: id) } else if Theme.shared.style == .spotify { SpotifyPlaylistPage(id: id) } else { PlaylistView(id: id) }
+        case .liked: if Theme.shared.style == .appleMusic { AMListPage(kind: .liked) } else if Theme.shared.style == .spotify { SpotifyListPage(kind: .liked) } else { TrackListView(title: "Liked songs") { Library.shared.liked } }
+        case .downloads: if Theme.shared.style == .appleMusic { AMListPage(kind: .downloads) } else if Theme.shared.style == .spotify { SpotifyListPage(kind: .downloads) } else { TrackListView(title: "Downloads") { Library.shared.downloads } }
+        case .recent: if Theme.shared.style == .appleMusic { AMListPage(kind: .recent) } else if Theme.shared.style == .spotify { SpotifyListPage(kind: .recent) } else { TrackListView(title: "Recently played") { Library.shared.recent } }
+        case let .theme(title, q): if Theme.shared.style == .appleMusic { AMThemePage(title: title, query: q) } else if Theme.shared.style == .spotify { SpotifyThemePage(title: title, query: q) } else { ThemeView(title: title, query: q) }
         }
     }
 }
