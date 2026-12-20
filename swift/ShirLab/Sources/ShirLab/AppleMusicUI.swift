@@ -1,5 +1,6 @@
 import SwiftUI
 import MediaPlayer
+import AVFoundation
 import ShirKosher
 
 // "Apple Music" layouts, used when Settings → Theme is "Apple Music": modelled on the Music app in iOS 27.
@@ -38,12 +39,11 @@ var amBottom: CGFloat { amNative ? 24 : 110 }
 struct AMSize {
     let width: CGFloat
     var large: Bool { width >= 418 }
-    /// Shelf card width: about 2.2 cards on a standard phone, 2.5 on a large one, 3 on the squarer Duo screen.
-    func card(height: CGFloat) -> CGFloat {
-        let edge: CGFloat = 16, gap: CGFloat = 12
-        let count: CGFloat = height / max(1, width) < 1.6 ? 3.15 : large ? 2.45 : 2.2
-        return max(120, min(200, (width - edge - gap * (count.rounded(.down))) / count))
-    }
+    /// Square shelf cards, sized like the Music app's: about 160 pt on a standard phone (two and a half showing),
+    /// never over 195 pt, so the Duo's open screen shows about five, as Apple's does.
+    func card(height: CGFloat) -> CGFloat { min(195, max(140, width * 0.4)) }
+    /// Top Picks' tall cards (3:4): about 250 pt on a phone, at most 268 pt (three and a half on the Duo open).
+    var tall: CGFloat { min(268, max(220, width * 0.62)) }
 }
 
 // MARK: Home
@@ -55,7 +55,7 @@ struct AMHome: View {
     var body: some View {
         GeometryReader { g in
             let sz = AMSize(width: g.size.width), card = sz.card(height: g.size.height)
-            let tall = min(340, max(250, (g.size.width - 44) * (g.size.width > 560 ? 0.42 : 0.8)))
+            let tall = sz.tall
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 28) {
                     AMTitle(text: "Home")
@@ -72,6 +72,7 @@ struct AMHome: View {
                             AMShelf(title: "Top Picks for You", all: made.isEmpty ? nil : made.map { .mix($0) }) {
                                 ForEach(made) { AMMixPickCard(m: $0, width: tall) }
                                 ForEach(stations, id: \.artist) { s in AMStationCard(artist: s.artist, photo: s.photo, songs: s.songs, width: tall) }
+                                ForEach(Self.moods(), id: \.title) { t in AMMoodCard(title: t.title, query: t.query, width: tall) }
                             }
                         }
                         if !lib.recent.isEmpty {
@@ -118,6 +119,12 @@ struct AMHome: View {
         .background(amInk)
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { if k.home == nil { k.loadHome() }; if k.pendingHome != nil { k.applyPending() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) }; mixes.refreshIfNeeded() }
+    }
+    /// Two of Shir's kosher categories as "Mood for You" cards, a different pair each day.
+    static func moods() -> [(title: String, query: String)] {
+        let all = KosherHomeFeed.themes, day = Calendar.current.ordinality(of: .day, in: .era, for: Date()) ?? 0
+        guard all.count >= 2 else { return all }
+        return [all[day % all.count], all[(day + 3) % all.count]]
     }
     /// Up to four artists from the picks, each with their songs and photo, for the station cards.
     static func stations(_ picks: [Track], _ h: KosherHomeFeed.Content) -> [(artist: String, photo: String?, songs: [Track])] {
@@ -511,6 +518,7 @@ struct AMPlayer: View {
             .padding(.bottom, 8)
             .frame(maxWidth: roomy || side ? .infinity : 640).frame(maxWidth: .infinity)
             .onChange(of: pane.pane != .none || roomy, initial: true) { _, v in PlayerDrag.shared.inList = v }
+            .onChange(of: roomy ? w / 2 : 0, initial: true) { _, x in PlayerDrag.shared.listFromX = x }
         }
         .onAppear { PlayerDrag.shared.atTop = true }
         .background(AMBackdrop(art: p.current?.art ?? ""))
@@ -589,11 +597,39 @@ struct AMPlayer: View {
                 .contentTransition(.symbolEffect(.replace))
         }.buttonStyle(Press()).accessibilityLabel(lib.isLiked(t) ? "Remove from Liked Songs" : "Add to Liked Songs")
     }
+    /// The Music app's ⋯ menu: Download / Favourite / Share across the top, then playlists, a station, Go to, and
+    /// hiding a song with no singing. (Apple's View Credits and Report a Concern have nothing honest behind them in Shir.)
     func moreButton(_ t: Track) -> some View {
-        Button { sheetFor = t } label: {
-            Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).frame(width: 40, height: 40)
-        }.buttonStyle(Press()).accessibilityLabel("More")
-            .trackSheet($sheetFor, beside: onClose != nil ? .leading : nil, onLyrics: { pane.toggle(.lyrics) }, onQueue: { pane.toggle(.queue) })
+        Menu {
+            ControlGroup {
+                Button { lib.isDownloaded(t) ? lib.removeDownload(t) : lib.download(t) } label: {
+                    Label(lib.isDownloaded(t) ? "Remove" : "Download", systemImage: lib.isDownloaded(t) ? "checkmark.circle" : "arrow.down.circle")
+                }
+                Button { lib.toggleLike(t) } label: {
+                    Label(lib.isLiked(t) ? "Undo" : "Favourite", systemImage: lib.isLiked(t) ? "star.slash" : "star")
+                }
+                ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) { Label("Share", systemImage: "square.and.arrow.up") }
+            }
+            Menu {
+                ForEach(lib.playlists) { pl in Button(pl.name) { lib.add(t, to: pl) } }
+                Button { lib.add(t, to: lib.newPlaylist("Playlist \(lib.playlists.count + 1)")) } label: { Label("New Playlist", systemImage: "plus") }
+            } label: { Label("Add to Playlist", systemImage: "text.badge.plus") }
+            Button { Player.shared.radio = true; Player.shared.play(t) } label: { Label("Create Station", systemImage: "dot.radiowaves.left.and.right") }
+            Menu {
+                if t.artists.contains(where: { !$0.id.isEmpty }) {
+                    Button { Nav.shared.openArtist(of: t) } label: { Label("Artist", systemImage: "music.microphone") }
+                }
+                Button {
+                    NotificationCenter.default.post(name: .init("shirClosePlayer"), object: nil)
+                    Nav.shared.open(.songAlbum(t))
+                } label: { Label("Album", systemImage: "square.stack") }
+            } label: { Label("Go to", systemImage: "arrow.up.right") }
+            Divider()
+            Button(role: .destructive) { Kosher.shared.hideNoSinging(t) } label: { Label("No Singing – Hide This Song", systemImage: "mic.slash") }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).frame(width: 40, height: 40).contentShape(Rectangle())
+        }
+        .accessibilityLabel("More")
     }
     @ViewBuilder func controls(_ t: Track, large: Bool, inColumns: Bool = false) -> some View {
         VStack(spacing: large ? 22 : 18) {
@@ -619,6 +655,9 @@ struct AMPlayer: View {
     }
     func transport(large: Bool) -> some View {
         HStack {
+            Button { p.shuffle.toggle() } label: {
+                Image(systemName: "shuffle").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white.opacity(p.shuffle ? 1 : 0.5))
+            }.accessibilityLabel("Shuffle")
             Spacer()
             Button { p.previous() } label: { Image(systemName: "backward.fill").font(.system(size: large ? 36 : 32)) }.accessibilityLabel("Previous")
             Spacer()
@@ -631,6 +670,9 @@ struct AMPlayer: View {
             Spacer()
             Button { p.next() } label: { Image(systemName: "forward.fill").font(.system(size: large ? 36 : 32)) }.accessibilityLabel("Next")
             Spacer()
+            Button { p.cycleRepeat() } label: {
+                Image(systemName: p.repeatOne ? "repeat.1" : "repeat").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white.opacity(p.repeatOne || p.repeatAll ? 1 : 0.5))
+            }.accessibilityLabel("Repeat")
         }.buttonStyle(Press())
     }
     func toggleIcon(_ name: String, on: Bool) -> some View {
@@ -648,11 +690,12 @@ struct AMPlayer: View {
     /// Lyrics | AirPlay and your other devices | Up Next. In two columns lyrics are always beside the cover, so the
     /// right-hand button switches that column between lyrics and Up Next.
     func bottomRow(inColumns: Bool) -> some View {
-        HStack {
+        HStack(spacing: 12) {
+            AirPlayButton().frame(width: 30, height: 30)
+            AMRouteName()
+            DevicesButton()
+            Spacer()
             Button { pane.toggle(.lyrics) } label: { roundToggle("quote.bubble.fill", on: pane.pane == .lyrics || (inColumns && pane.pane == .none)) }.accessibilityLabel("Lyrics")
-            Spacer()
-            HStack(spacing: 16) { AirPlayButton().frame(width: 30, height: 30); DevicesButton() }
-            Spacer()
             Button { pane.toggle(.queue) } label: { roundToggle("list.bullet", on: pane.pane == .queue) }.accessibilityLabel("Up Next")
         }.buttonStyle(Press()).padding(.top, 4)
     }
@@ -835,6 +878,7 @@ struct AMTabs: View {
     @Binding var tab: AppTab
     let page: (AppTab) -> AnyView
     let open: () -> Void
+    let zoom: Namespace.ID
     @ObservedObject var now = NowID.shared
     var body: some View {
         TabView(selection: $tab) {
@@ -845,7 +889,7 @@ struct AMTabs: View {
             Tab(value: AppTab.search, role: .search) { page(.search).tint(amAccent) }
         }
         .tabBarMinimizeBehavior(.onScrollDown)
-        .tabViewBottomAccessory(isEnabled: now.id != nil) { AMAccessory(open: open) }
+        .tabViewBottomAccessory(isEnabled: now.id != nil) { AMAccessory(open: open).matchedTransitionSource(id: "nowPlaying", in: zoom) }
         .tint(amTabBlue)
     }
 }
@@ -922,5 +966,28 @@ struct AMAccessory: View {
         .foregroundStyle(.primary)
         .padding(.horizontal, 10)
         .trackSheet($sheetFor, beside: nil)
+    }
+}
+
+/// Where the sound is going (iPhone speaker, AirPods…), beside the AirPlay button like the Music app.
+struct AMRouteName: View {
+    @LabState private var name = ""
+    func read() {
+        let o = AVAudioSession.sharedInstance().currentRoute.outputs.first
+        name = o.map { $0.portType == .builtInSpeaker || $0.portType == .builtInReceiver ? "" : $0.portName } ?? ""
+    }
+    var body: some View {
+        Text(name).font(.subheadline.weight(.medium)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+            .onAppear(perform: read)
+            .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in DispatchQueue.main.async { read() } }
+    }
+}
+
+/// The player grows out of the small player and shrinks back into it (with the system's own swipe down to close).
+struct AMZoom: ViewModifier {
+    let ns: Namespace.ID
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) { content.navigationTransition(.zoom(sourceID: "nowPlaying", in: ns)) }
+        else { content.modifier(PullDownToClose()) }
     }
 }

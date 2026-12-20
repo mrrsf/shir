@@ -106,8 +106,9 @@ struct AMListShell<Art: View>: View {
                 HStack(alignment: .top, spacing: 0) {
                     ScrollView {
                         VStack(spacing: 0) {
-                            inset(min(w * 0.3, h - 300, 330))
-                            titleBlock(.center).padding(.top, 18)
+                            if header == .fullBleed { top(w * 0.42).padding(.horizontal, -24).padding(.top, -24) }
+                            else { inset(min(w * 0.3, h - 300, 330)) }
+                            titleBlock(.center).padding(.top, header == .fullBleed ? 0 : 18)
                             buttons.padding(.top, 18)
                             if let about, !about.isEmpty {
                                 Text(about).font(.subheadline).foregroundStyle(.white.opacity(0.6)).multilineTextAlignment(.center).padding(.top, 16)
@@ -115,6 +116,7 @@ struct AMListShell<Art: View>: View {
                         }.padding(.horizontal, 24).padding(.top, 24).padding(.bottom, amBottom + 40)
                     }
                     .frame(width: w * 0.42)
+                    .ignoresSafeArea(.container, edges: header == .fullBleed ? .top : [])
                     ScrollView {
                         VStack(spacing: 0) {
                             rows(shown, wide: true)
@@ -517,11 +519,12 @@ struct AMMixPickCard: View {
         NavigationLink(value: Route.mix(m.id)) {
             ZStack(alignment: .bottomLeading) {
                 AMMixArt(hue: m.hue, title: m.title)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Made for You").font(.subheadline)
-                    Text(names.joined(separator: ", ") + (names.count >= 5 ? ", and more" : "")).font(.subheadline).lineLimit(3)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Made for You").font(.caption)
+                    Text(m.title).font(.footnote.bold())
+                    Text(names.joined(separator: ", ") + (names.count >= 5 ? ", and more" : "")).font(.caption).lineLimit(2)
                 }
-                .foregroundStyle(.white.opacity(0.92)).padding(16)
+                .foregroundStyle(.white.opacity(0.92)).padding(14)
             }
             .frame(width: width, height: width * 1.33)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -534,36 +537,94 @@ struct AMMixPickCard: View {
 }
 
 /// A tall "Featuring <artist>" card: plays the artist's songs and keeps going with similar ones (Shir's radio).
+/// Like Apple's station cards the circles drift slowly and their covers change every few seconds.
 struct AMStationCard: View {
     let artist: String; let photo: String?; let songs: [Track]; let width: CGFloat
     @LabState private var tint = Color(white: 0.25)
+    var arts: [String] {
+        var seen = Set<String>()
+        return songs.map(\.art).filter { seen.insert(String($0.prefix { $0 != "=" })).inserted }
+    }
     var body: some View {
         Button { Player.shared.radio = true; Player.shared.shuffle = false; Player.shared.play(songs) } label: {
             ZStack(alignment: .bottomLeading) {
                 tint
-                ZStack {
-                    if let a = songs.first?.art {
-                        Artwork(url: a, size: width * 0.42).padding(width * 0.1).background(.white.opacity(0.18), in: Circle()).clipShape(Circle())
-                            .offset(x: -width * 0.08, y: -width * 0.18)
+                TimelineView(.animation(minimumInterval: 1.0 / 20)) { tl in
+                    let t = tl.date.timeIntervalSinceReferenceDate, arts = self.arts
+                    let step = Int(t / 4)       // a new cover every 4 seconds
+                    ZStack {
+                        if !arts.isEmpty {
+                            let a = arts[step % arts.count]
+                            Artwork(url: a, size: width * 0.5).clipShape(Circle())
+                                .id(a).transition(.opacity)
+                                .offset(x: -width * 0.12 + CGFloat(sin(t / 3)) * 4, y: -width * 0.22 + CGFloat(cos(t / 3.5)) * 4)
+                        }
+                        if let photo, !photo.isEmpty {
+                            Artwork(url: photo, size: width * 0.3, round: true)
+                                .offset(x: width * 0.24 + CGFloat(cos(t / 2.7)) * 5, y: width * 0.08 + CGFloat(sin(t / 3.1)) * 5)
+                        }
+                        if arts.count > 1 {
+                            let b = arts[(step + 1) % arts.count]
+                            Artwork(url: b, size: width * 0.24).clipShape(Circle())
+                                .id(b).transition(.opacity)
+                                .offset(x: -width * 0.02 + CGFloat(sin(t / 2.3)) * 5, y: width * 0.3 + CGFloat(cos(t / 2.9)) * 4)
+                        }
                     }
-                    if let photo, !photo.isEmpty {
-                        Artwork(url: photo, size: width * 0.34, round: true).overlay(Circle().stroke(.white.opacity(0.2), lineWidth: 1))
-                            .offset(x: width * 0.22, y: width * 0.22)
-                    }
-                    if songs.count > 1 {
-                        Artwork(url: songs[1].art, size: width * 0.26, round: true).offset(x: -width * 0.22, y: width * 0.36)
-                    }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center).offset(y: -width * 0.12)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Featuring \(artist)").font(.subheadline).foregroundStyle(.white.opacity(0.85))
-                    Text("\(artist) & Similar Artists").font(.title3.bold()).foregroundStyle(.white).lineLimit(2)
-                }.padding(16)
+                    .animation(.easeInOut(duration: 0.8), value: step)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .offset(y: -width * 0.1)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Featuring \(artist)").font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                    Text("\(artist) & Similar Artists").font(.footnote.bold()).foregroundStyle(.white).lineLimit(2)
+                }.padding(14)
             }
             .frame(width: width, height: width * 1.33)
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(Press())
         .modifier(AMTint(thumb: songs.first?.thumb, tint: $tint))
+    }
+}
+
+/// A four-pointed star drawn as a line, like the Music app's mood cards.
+struct AMStarLine: Shape {
+    func path(in r: CGRect) -> Path {
+        let c = CGPoint(x: r.midX, y: r.midY), R = min(r.width, r.height) / 2, k = R * 0.18
+        var p = Path()
+        let tips = [CGPoint(x: c.x, y: c.y - R), CGPoint(x: c.x + R, y: c.y), CGPoint(x: c.x, y: c.y + R), CGPoint(x: c.x - R, y: c.y)]
+        p.move(to: tips[0])
+        for i in 0..<4 { p.addQuadCurve(to: tips[(i + 1) % 4], control: CGPoint(x: c.x + (i == 0 || i == 1 ? k : -k), y: c.y + (i == 1 || i == 2 ? k : -k))) }
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// "Mood for You": a bright card with a slowly turning star, opening one of Shir's kosher categories.
+struct AMMoodCard: View {
+    let title: String; let query: String; let width: CGFloat
+    var hue: Double { Double(abs(title.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }) % 360) / 360 }
+    var body: some View {
+        NavigationLink(value: Route.theme(title, query)) {
+            ZStack(alignment: .bottomLeading) {
+                Color(hue: hue, saturation: 0.85, brightness: 0.95)
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { tl in
+                    let t = tl.date.timeIntervalSinceReferenceDate
+                    AMStarLine().stroke(.white.opacity(0.85), lineWidth: 2.5)
+                        .frame(width: width * 0.72, height: width * 0.72)
+                        .rotationEffect(.degrees(t * 6))
+                        .scaleEffect(1 + 0.04 * sin(t / 2))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity).offset(y: -width * 0.12)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Mood for You").font(.caption)
+                    Text(title).font(.footnote.bold())
+                    Text("Kosher songs picked for \(title.lowercased()).").font(.caption).lineLimit(2)
+                }.foregroundStyle(.white).padding(14)
+            }
+            .frame(width: width, height: width * 1.33)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }.buttonStyle(Press())
     }
 }
 

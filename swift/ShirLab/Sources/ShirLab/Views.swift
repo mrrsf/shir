@@ -148,7 +148,11 @@ struct ClassicShelves: View {
 @MainActor final class PlayerDrag {
     static let shared = PlayerDrag()
     var atTop = true, inList = false
+    /// Two columns (lyrics or Up Next on the right): only the right-hand column is a list, so pulls starting left of this go.
+    var listFromX: CGFloat = 0
     var allowed: Bool { atTop && !inList }
+    /// A pull from the strip at the top (the grabber line) always closes the player; elsewhere only outside a list.
+    func allowed(at p: CGPoint) -> Bool { p.y < 120 || (atTop && (!inList || (listFromX > 0 && p.x < listFromX))) }
 }
 
 struct PullDownToClose: ViewModifier {
@@ -162,7 +166,7 @@ struct PullDownToClose: ViewModifier {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 14, coordinateSpace: .global)
                     .onChanged { v in
-                        if !on { on = PlayerDrag.shared.allowed && v.startLocation.y < h * 0.6 && v.translation.height > abs(v.translation.width) }
+                        if !on { on = PlayerDrag.shared.allowed(at: v.startLocation) && v.startLocation.y < h * 0.6 && v.translation.height > abs(v.translation.width) }
                         if on { y = max(0, v.translation.height) }
                     }
                     .onEnded { v in
@@ -715,6 +719,7 @@ struct RootView: View {
     @ObservedObject var th = Theme.shared
     @LabState private var tab = AppTab.home
     @LabState private var showPlayer = false
+    @Namespace private var playerZoom      // the Apple Music player zooms out of / back into the small player
     @ObservedObject var prefs = Prefs.shared
     @ObservedObject var nav = Nav.shared
     @ObservedObject var layout = PanelLayout.shared
@@ -782,7 +787,10 @@ struct RootView: View {
         // Spotify's player fills the whole screen to the corners (a sheet leaves a gap at the top and sides); pull it
         // down to close, with the page showing behind it as it goes. The classic player stays a sheet.
         .fullScreenCover(isPresented: Binding(get: { showPlayer && !sidePanel && fullScreen }, set: { showPlayer = $0 })) {
-            Group { if th.style == .appleMusic { AMPlayer() } else { SpotifyPlayer() } }.modifier(PullDownToClose()).presentationBackground(.clear)
+            Group {
+                if th.style == .appleMusic { AMPlayer().modifier(AMZoom(ns: playerZoom)) }
+                else { SpotifyPlayer().modifier(PullDownToClose()).presentationBackground(.clear) }
+            }
         }
         .sheet(isPresented: Binding(get: { showPlayer && !sidePanel && !fullScreen }, set: { showPlayer = $0 })) { PlayerView() }
         .environment(\.pageEdge, shape.roomy ? 24 : 16)
@@ -807,7 +815,7 @@ struct RootView: View {
     }
     @ViewBuilder var pages: some View {
         if #available(iOS 26.1, *), nativeTabs {
-            AMTabs(tab: $tab, page: { t in AnyView(stack(t, native: true) { page(t) }) }, open: { showPlayer = true })
+            AMTabs(tab: $tab, page: { t in AnyView(stack(t, native: true) { page(t) }) }, open: { showPlayer = true }, zoom: playerZoom)
         } else {
             ZStack {
                 stack(.home) { HomeView() }
