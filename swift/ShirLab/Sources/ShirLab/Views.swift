@@ -536,6 +536,9 @@ struct SettingsView: View {
                 : "Off. When the admin turns this on, they can see what you're playing and control playback from their side.")) {
                 LabeledContent("Listening activity", value: act.enabled ? "On" : "Off")
             }
+            Section(footer: Text("Every song you listen to for 30 seconds or more is saved to your Shir account, for a year-end Rewind of what you listened to most. The app admin can see this history.")) {
+                LabeledContent("Listening history", value: "Saved")
+            }
             Section("Admin") {
                 if k.adminUnlocked {
                     Toggle("Kosher filter", isOn: $k.filterEnabled)

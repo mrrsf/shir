@@ -24,6 +24,7 @@ import Foundation
             "songId": t.id, "title": t.title, "artists": t.artists.map(\.name), "artistIds": t.artists.map(\.id),
             "album": t.album?.name ?? "", "albumId": t.album?.id ?? "", "art": t.art,
             "length": Int(length.rounded()), "video": video, "at": iso,
+            "user": Account.shared.name ?? "", "email": Account.shared.email ?? "",
         ]
         pending.append(e)
         if pending.count > 2000 { pending.removeFirst(pending.count - 2000) }
