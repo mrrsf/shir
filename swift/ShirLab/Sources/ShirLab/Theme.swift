@@ -17,7 +17,7 @@ final class Theme: ObservableObject {
     @Published var artColor = Color(red: 0.25, green: 0.22, blue: 0.2)
 
     enum Style: String, CaseIterable { case materialYou = "Material You", spotify = "Spotify", appleMusic = "Apple Music", youtubeMusic = "YouTube Music" }
-    @Published var style: Style = Style(rawValue: (UserDefaults.standard.string(forKey: "themeStyle") ?? "").replacingOccurrences(of: "Bloom", with: "Apple Music")   // the theme was called Bloom in Shir 9.7–10.0) ?? .materialYou
+    @Published var style: Style = Style(rawValue: (UserDefaults.standard.string(forKey: "themeStyle") ?? "").replacingOccurrences(of: "Bloom", with: "Apple Music")) ?? .materialYou   // called Bloom in Shir 9.7–10.0
 
     func setStyle(_ st: Style) {
         style = st; UserDefaults.standard.set(st.rawValue, forKey: "themeStyle")
