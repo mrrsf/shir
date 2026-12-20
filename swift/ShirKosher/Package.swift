@@ -1,5 +1,5 @@
 // swift-tools-version:5.9
-// ShirKosher: the kosher filter from Shir's Kotlin app (shared/.../kosher), ported 1:1 to pure Swift + Foundation.
+// ShirKosher: the kosher filter from Shir's Kotlin app (original Kotlin sources kept in Tools/kotlin), ported 1:1 to pure Swift + Foundation.
 // Builds and tests on Linux (e.g. a Raspberry Pi) as well as Apple platforms.
 import PackageDescription
 

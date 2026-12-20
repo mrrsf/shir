@@ -2,7 +2,7 @@
 """Regenerates Sources/ShirKosher/Resources/kosher_seed.json from the Kotlin KosherSeed.kt (single source of truth)."""
 import json, os, re, sys
 here = os.path.dirname(os.path.abspath(__file__))
-src = os.path.join(here, "../../../shared/src/commonMain/kotlin/com/metrolist/shared/kosher/KosherSeed.kt")
+src = os.path.join(here, "kotlin/KosherSeed.kt")
 text = open(src, encoding="utf-8").read()
 def block(name):
     m = re.search(r"val %s: List<String> = listOf\((.*?)\n    \)" % name, text, re.S)

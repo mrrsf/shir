@@ -17,7 +17,7 @@ else
   cp "$IPA" "$D/Shir.ipa"
   IPA_HREF="$U/Shir.ipa?v=$BUILD"
 fi
-cp iosApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png "$D/icon.png"
+cp swift/ShirLab/Assets.xcassets/AppIcon.appiconset/AppIcon.png "$D/icon.png"
 if command -v sips >/dev/null; then sips -z 57 57 "$D/icon.png" --out "$D/icon57.png" >/dev/null; else cp "$D/icon.png" "$D/icon57.png"; fi
 cat > "$D/manifest.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>

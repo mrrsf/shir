@@ -19,7 +19,7 @@ targets:
       - path: Sources/ShirLab/Resources/icons
         type: folder
         buildPhase: resources
-      - path: ../../iosApp/Assets.xcassets
+      - path: Assets.xcassets
     dependencies:
       - package: ShirKosher
       - target: ShirWatch      # goes inside the iPhone app; iOS installs it on the Watch

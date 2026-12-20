@@ -3,7 +3,7 @@
 app's dependencies (Settings, network, YouTube models) replaced by plain parameters. Run by gen_expected.sh."""
 import os, re
 here = os.path.dirname(os.path.abspath(__file__))
-K = os.path.join(here, "../../../shared/src/commonMain/kotlin/com/metrolist/shared/kosher/")
+K = os.path.join(here, "kotlin/")
 def src(n): return open(K + n, encoding="utf-8").read()
 def grab(text, start):
     i = text.index(start)

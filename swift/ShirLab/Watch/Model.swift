@@ -120,7 +120,7 @@ extension Phone: WCSessionDelegate {
 /// Made-up contents for the automatic screenshots on GitHub.
 @MainActor enum Demo {
     static let on = ProcessInfo.processInfo.arguments.contains("-demo")
-    static let art = "https://raw.githubusercontent.com/mrrsf/shir/main/iosApp/Assets.xcassets/Icon-Midnight.appiconset/AppIcon.png"
+    static let art = "https://raw.githubusercontent.com/mrrsf/shir/main/swift/ShirLab/Assets.xcassets/Icon-Midnight.appiconset/AppIcon.png"
     static let songs = [("Evergreen", "Zusha"), ("Baer Lights Us Up", "Baer Hatorah"), ("Lev El Hamayan (לב אל המעין)", "Beri Weber"), ("Ma Yedidus", "Yaakov Shwekey"), ("Get Back Up", "Zusha")]
         .enumerated().map { Song(id: "\($0.offset)", title: $0.element.0, artist: $0.element.1, art: art, dur: 190) }
     static func fill() {
