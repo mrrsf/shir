@@ -1104,7 +1104,7 @@ struct ThemeView: View {
                 }.listRowBackground(Color.clear)
             }
             ForEach(Array(songs.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: songs, i: i).id(t.id).listRowBackground(Color.clear) }
-            if !loaded { HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear) }
+            if !loaded && songs.isEmpty { HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear) }
             else if songs.isEmpty { Text("Nothing found right now.").foregroundStyle(.secondary).listRowBackground(Color.clear) }
         }
         .listStyle(.plain).scrollContentBackground(.hidden).background(Theme.shared.surface)
@@ -1112,8 +1112,8 @@ struct ThemeView: View {
         .navigationTitle(title)
         .task {
             guard !loaded else { return }
-            let r = (try? await Backend.shared.search(query, "song")) ?? SearchResults()
-            songs = Kosher.shared.filter(r).songs; loaded = true
+            await loadThemeSongs(title: title, query: query) { songs += $0 }
+            loaded = true
             Backend.shared.prepare(songs)
         }
     }
