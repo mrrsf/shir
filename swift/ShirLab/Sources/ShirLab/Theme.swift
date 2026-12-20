@@ -16,8 +16,8 @@ final class Theme: ObservableObject {
     /// Deep colour from the current artwork (used by the Spotify-style player and mini player).
     @Published var artColor = Color(red: 0.25, green: 0.22, blue: 0.2)
 
-    enum Style: String, CaseIterable { case materialYou = "Material You", spotify = "Spotify", appleMusic = "Apple Music", youtubeMusic = "YouTube Music" }
-    @Published var style: Style = Style(rawValue: UserDefaults.standard.string(forKey: "themeStyle") ?? "") ?? .materialYou
+    enum Style: String, CaseIterable { case materialYou = "Material You", spotify = "Spotify", bloom = "Bloom", youtubeMusic = "YouTube Music" }
+    @Published var style: Style = Style(rawValue: (UserDefaults.standard.string(forKey: "themeStyle") ?? "").replacingOccurrences(of: "Apple Music", with: "Bloom")) ?? .materialYou
 
     func setStyle(_ st: Style) {
         style = st; UserDefaults.standard.set(st.rawValue, forKey: "themeStyle")
@@ -31,7 +31,7 @@ final class Theme: ObservableObject {
     private func applyFixed() {
         switch style {
         case .spotify: fixed(0x1DB954, 0x000000, 0x282828, 0x121212)
-        case .appleMusic: fixed(0xFA2D48, 0xFFFFFF, 0x2C2C2E, 0x000000)
+        case .bloom: fixed(0xFF6B7D, 0xFFFFFF, 0x211C21, 0x0A090A)
         case .youtubeMusic: fixed(0xFF0033, 0xFFFFFF, 0x212121, 0x030303)
         case .materialYou: break
         }

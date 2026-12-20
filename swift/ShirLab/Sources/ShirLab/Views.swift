@@ -379,7 +379,7 @@ struct AlbumView: View {
     @LabState private var page: AlbumPage?
     @LabState private var failed = false
     var body: some View {
-        if th.style == .spotify { SpotifyAlbum(id: id, song: song) } else { classic }
+        if th.style == .bloom { BloomAlbum(id: id, song: song) } else if th.style == .spotify { SpotifyAlbum(id: id, song: song) } else { classic }
     }
     var classic: some View {
         ScrollView {
@@ -421,7 +421,7 @@ struct LibraryView: View {
     @LabState private var newName = ""
     @LabState private var askName = false
     var body: some View {
-        if th.style == .spotify { SpotifyLibrary() } else { classic }
+        if th.style == .bloom { BloomLibrary() } else if th.style == .spotify { SpotifyLibrary() } else { classic }
     }
     var classic: some View {
         List {
@@ -727,6 +727,7 @@ struct RootView: View {
     var panelW: CGFloat { max(330, min(430, shape.size.width * 0.394)) }
     var shift: CGFloat { panelW + 16 }
     var spotify: Bool { th.style == .spotify }
+    var fullScreen: Bool { th.style == .spotify || th.style == .bloom }
 
     func updateShape() {
         // At launch no window is "key" yet; any window of the app will do, and if there's none, look again straight away.
@@ -769,10 +770,10 @@ struct RootView: View {
         }
         // Spotify's player fills the whole screen to the corners (a sheet leaves a gap at the top and sides); pull it
         // down to close, with the page showing behind it as it goes. The classic player stays a sheet.
-        .fullScreenCover(isPresented: Binding(get: { showPlayer && !shape.wide && spotify }, set: { showPlayer = $0 })) {
-            SpotifyPlayer().modifier(PullDownToClose()).presentationBackground(.clear)
+        .fullScreenCover(isPresented: Binding(get: { showPlayer && !shape.wide && fullScreen }, set: { showPlayer = $0 })) {
+            Group { if th.style == .bloom { BloomPlayer() } else { SpotifyPlayer() } }.modifier(PullDownToClose()).presentationBackground(.clear)
         }
-        .sheet(isPresented: Binding(get: { showPlayer && !shape.wide && !spotify }, set: { showPlayer = $0 })) { PlayerView() }
+        .sheet(isPresented: Binding(get: { showPlayer && !shape.wide && !fullScreen }, set: { showPlayer = $0 })) { PlayerView() }
         .environment(\.pageEdge, shape.roomy ? 24 : 16)
         .background(th.surface.ignoresSafeArea())
         .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }
@@ -825,7 +826,7 @@ struct Chrome: View {
     @ObservedObject var th = Theme.shared
     @ObservedObject var rail = RailState.shared
     var body: some View {
-        let spotify = th.style == .spotify, side = spotify && shape.rail
+        let spotify = th.style == .spotify, bloom = th.style == .bloom, side = spotify && shape.rail, bloomSide = bloom && shape.rail
         ZStack(alignment: .bottom) {
             // A soft fade that reaches the very edge of the screen, black only right at the bottom.
             Color.clear
@@ -861,24 +862,28 @@ struct Chrome: View {
                     mini
                         // Beside the pill on the Duo's outer screen it moves aside when the pill grows, like Spotify;
                         // on a normal iPhone it lifts a little to make room for the glass.
-                        .padding(shape.railLeft ? .leading : .trailing, side && !shape.wide ? (rail.held ? 118 : 90) : 0)
+                        .padding(shape.railLeft ? .leading : .trailing, side && !shape.wide ? (rail.held ? 118 : 90) : bloomSide && !shape.wide ? 72 : 0)
                         .offset(y: spotify && !side && rail.held ? -14 : 0)
                         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: rail.held)
                         .ignoresSafeArea(.container, edges: .trailing)
                         .modifier(MiniFade(on: shape.wide))
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
-                if !spotify { NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing) }
+                if bloom { if !bloomSide { BloomTabBar(tab: $tab) } }     // the Duo's outer screen: a glass column at the side instead
+                else if !spotify { NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing) }
                 else if !side { SpotifyTabBar(tab: $tab) }      // normal iPhone: Spotify's own bar; the Duo keeps the glass pill
             }
             .frame(maxWidth: .infinity)
-            .padding(.bottom, spotify ? (side ? 6 : shape.bottom >= 30 ? -8 : 8) : 0)
+            .padding(.bottom, spotify ? (side ? 6 : shape.bottom >= 30 ? -8 : 8) : bloom ? (shape.bottom >= 30 ? 0 : 8) : 0)
             .background(GeometryReader { g in Color.clear.onAppear { height = g.size.height }.onChange(of: g.size.height) { _, h in height = h } }.allowsHitTesting(false))
             .animation(.spring(response: 0.4, dampingFraction: 0.85), value: now.id == nil)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .overlay(alignment: shape.railLeft ? .bottomLeading : .bottomTrailing) {
-            if side {
+            if bloomSide {
+                BloomTabBar(tab: $tab, upright: true).padding(shape.railLeft ? .leading : .trailing, 8).padding(.bottom, 8)
+                    .ignoresSafeArea(.container, edges: shape.railLeft ? .leading : .trailing)
+            } else if side {
                 // A fixed-width slot, so the pill grows equally to both sides; sits a little in from the edge
                 SpotifyRail(tab: $tab).frame(width: 90).padding(shape.railLeft ? .leading : .trailing, 4).padding(.bottom, 4)
                     .ignoresSafeArea(.container, edges: shape.railLeft ? .leading : .trailing)
@@ -886,7 +891,7 @@ struct Chrome: View {
         }
     }
     @ViewBuilder var mini: some View {
-        if th.style == .spotify { SpotifyMini(open: open) } else { MiniPlayer(open: open) }
+        if th.style == .bloom { BloomMini(open: open) } else if th.style == .spotify { SpotifyMini(open: open) } else { MiniPlayer(open: open) }
     }
 }
 
@@ -966,7 +971,7 @@ struct HomeView: View {
     @ObservedObject var lib = Library.shared
     @ObservedObject var th = Theme.shared
     var body: some View {
-        if th.style == .spotify { SpotifyHome() } else { classic }
+        if th.style == .bloom { BloomHome() } else if th.style == .spotify { SpotifyHome() } else { classic }
     }
     var classic: some View {
         ZStack(alignment: .bottomTrailing) {
@@ -1175,7 +1180,7 @@ struct SidePlayerPanel: View {
     @LabState private var pulling = false
     var body: some View {
         Group {
-            if th.style == .spotify { SpotifyPlayer(onClose: close) } else { PlayerView(onClose: close) }
+            if th.style == .bloom { BloomPlayer(onClose: close) } else if th.style == .spotify { SpotifyPlayer(onClose: close) } else { PlayerView(onClose: close) }
         }
         .frame(width: width, height: max(100, height - 16))
         .clipShape(RoundedRectangle(cornerRadius: 40, style: .continuous))
