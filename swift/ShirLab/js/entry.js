@@ -483,10 +483,13 @@ async function songVersion(videoId, title, artist, artistId) {
   } catch { return null; }
 }
 // The music video of a song (the other way round from songVersion): YouTube's own song/video pairing, else a search.
-async function videoVersion(songId, title, artist, artistId) {
+async function videoVersion(songId, title, artist, artistId, dur) {
+  // A music video runs about as long as its song (a little longer for an intro or outro): anything else is another
+  // performance or a medley, even if YouTube pairs them.
+  const fits = (v) => !dur || !v.duration || (v.duration >= dur - 15 && v.duration <= dur + Math.max(45, dur * 0.35));
   try {
     const u = await yt.music.getUpNext(songId, false);
-    for (const x of u.contents || []) { const p = queuePair(x); if (p.some(t => t.id === songId)) { const v = p.find(t => t.id !== songId && t.videoType === 'video'); if (v) return v; } }
+    for (const x of u.contents || []) { const p = queuePair(x); if (p.some(t => t.id === songId)) { const v = p.find(t => t.id !== songId && t.videoType === 'video'); if (v && fits(v)) return v; if (v) log('video for ' + songId + ': paired ' + v.id + ' is ' + v.duration + 's, song ' + dur + 's: skipped'); } }
   } catch {}
   try {
     const r = await yt.music.search(cleanT(title) + ' ' + artist, { type: 'video' });
@@ -499,7 +502,7 @@ async function videoVersion(songId, title, artist, artistId) {
     const other = /\b(remix|cover|karaoke|instrumental|reaction|live|acapella|a capella|slowed|sped up|lesson|tutorial)\b/;
     if (base.length < 3) return null;
     return o.songs.find(v => {
-      if (v.id === songId || v.videoType !== 'video') return false;
+      if (v.id === songId || v.videoType !== 'video' || !fits(v)) return false;
       const vt = flat(v.title);
       if (!(' ' + vt + ' ').includes(' ' + base + ' ')) return false;
       if (other.test(vt) && !other.test(flat(title))) return false;

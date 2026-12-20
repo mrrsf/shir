@@ -56,7 +56,7 @@ final class Player: ObservableObject {
     func video(for t: Track) async -> Track? {
         if let known = videos[t.id] { return known }
         var v: Track?
-        do { v = try await Backend.shared.call("videoVersion", [t.id, t.title, t.artists.first?.name ?? "", t.artists.first?.id ?? ""], as: Track?.self) }
+        do { v = try await Backend.shared.call("videoVersion", [t.id, t.title, t.artists.first?.name ?? "", t.artists.first?.id ?? "", Double(t.duration)], as: Track?.self) }
         catch { return nil }       // no answer this time: ask again next time
         if var x = v { x.title = t.title; x.artists = t.artists; x.album = t.album; v = Kosher.shared.ok(x) ? x : nil }
         if videos.count > 300 { videos = [:] }
@@ -162,6 +162,7 @@ final class Player: ObservableObject {
                 self.saveTick += 1; if self.saveTick % 20 == 0 { self.saveSession() }
                 if let c = self.current { if let real = self.realLength(c) { if abs(real - self.duration) > 0.5 { self.duration = real; self.updateNowPlaying() } } else if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, self.duration <= 0 { self.duration = d } }   // the real length always wins; the player's own estimate is only a stand-in until it arrives
                 self.checkTransition()
+                if let c = self.current { PlayLog.shared.tick(c, time: self.time, length: self.duration, video: self.videoOn) }
             }
         }
     }
@@ -286,7 +287,7 @@ final class Player: ObservableObject {
         streamJob = nil; longId = nil; longSong = nil; streamLoader = nil; retriedId = nil
         time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; loading = false; isPlaying = true; loadingSince = Date()
         videoOn = false; watching = nil
-        Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t)
+        Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t); PlayLog.shared.newPlay(t)
         updateNowPlaying()
         songStarted(t)
         prefetchAhead(); fillRadioIfNeeded()
@@ -539,7 +540,7 @@ final class Player: ObservableObject {
     private func trackEnded() {
         if sleepAtSongEnd { sleepAtSongEnd = false; pause(); return }
         if let p = prepared, fadingOut == nil, player.items().contains(where: { $0 === p.item }) { adoptPrepared(atEnd: false); return }
-        if repeatOne { seek(0); player.play(); return }
+        if repeatOne { seek(0); player.play(); if let t = current { PlayLog.shared.newPlay(t) }; return }
         if index + 1 < queue.count || shuffle { next(auto: true) }
         else if repeatAll, !queue.isEmpty { index = 0; start(auto: true) }
         else { isPlaying = false; updateNowPlaying(); ShirActivity.shared.onPlayback() }
@@ -558,7 +559,7 @@ final class Player: ObservableObject {
         player.automaticallyWaitsToMinimizeStalling = false
         videoOn = t.videoType == "video" && !auto && watching == t.id && Prefs.shared.musicVideos
         if t.videoType == "video" { if videoOn { startVideo(t, again: again) } else { startSong(for: t, auto: auto) }; return }
-        if !again { Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t) }
+        if !again { Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t); PlayLog.shared.newPlay(t) }
         updateNowPlaying()
         songStarted(t)
         let t0 = Date()
@@ -615,7 +616,7 @@ final class Player: ObservableObject {
 
     private struct VideoLink: Codable { var url: String; var duration: Double }
     private func startVideo(_ t: Track, again: Bool) {
-        if !again { Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t) }
+        if !again { Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t); PlayLog.shared.newPlay(t) }
         updateNowPlaying()
         let t0 = Date()
         loadTask = Task { [weak self] in
