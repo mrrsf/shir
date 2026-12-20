@@ -23,6 +23,7 @@ targets:
     dependencies:
       - package: ShirKosher
       - target: ShirWatch      # goes inside the iPhone app; iOS installs it on the Watch
+      - target: ShirWidget     # the Home Screen widget, inside the app
     info:
       path: build/Info.plist
       properties:
@@ -48,6 +49,7 @@ targets:
       properties:
         keychain-access-groups: ["$(AppIdentifierPrefix)*"]
         com.apple.developer.carplay-audio: true      # granted by Apple 17 Dec 2026; needed for Shir to show up in the car
+        com.apple.security.application-groups: [group.com.shirmusic.app]   # shared with the widget
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.shirmusic.app
@@ -82,3 +84,28 @@ targets:
         TARGETED_DEVICE_FAMILY: "4"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
+  ShirWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Sources/ShirLab/WidgetShared.swift]   # the shared file is also part of the app
+    info:
+      path: build/Widget-Info.plist
+      properties:
+        CFBundleDisplayName: Shir
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: build/Widget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.shirmusic.app]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shirmusic.app.widget
+        PRODUCT_NAME: ShirWidget
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+        ARCHS: arm64

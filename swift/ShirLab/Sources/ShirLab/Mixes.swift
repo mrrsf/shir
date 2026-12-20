@@ -128,6 +128,8 @@ struct PersonalMix: Codable, Identifiable, Hashable {
         }
     }
     func mix(_ id: String) -> PersonalMix? { shown.first { $0.id == id } }
+    /// When the mixes were last made (seconds since 1970).
+    var updatedAt: Double { builtAt }
 
     func played() { newPlays += 1; if newPlays >= 15 { newPlays = 0; refresh() } }
 

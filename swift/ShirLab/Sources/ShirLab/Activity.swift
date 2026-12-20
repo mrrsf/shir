@@ -84,6 +84,7 @@ final class ShirActivity: ObservableObject {
     // MARK: Reporting (called by the player on events)
 
     func onTrackChanged(_ t: Track?) {
+        ShirWidgetStore.save()
         guard enabled else { return }
         if let t {
             recent.insert(["id": t.id, "title": t.title, "artist": t.artistLine, "at": Int64(Date().timeIntervalSince1970 * 1000)], at: 0)
@@ -92,7 +93,7 @@ final class ShirActivity: ObservableObject {
         report(force: true, includeRecent: true)
     }
 
-    func onPlayback() { report(force: false); Connect.shared.playbackChanged(); WatchLink.shared.changed() }
+    func onPlayback() { ShirWidgetStore.save(); report(force: false); Connect.shared.playbackChanged(); WatchLink.shared.changed() }
 
     private func report(force: Bool, includeRecent: Bool = false) {
         guard enabled else { return }

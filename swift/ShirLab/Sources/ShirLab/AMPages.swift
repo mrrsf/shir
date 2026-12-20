@@ -1,0 +1,558 @@
+import SwiftUI
+import ShirKosher
+
+// Apple Music theme: list pages (album, playlist, Favourite Songs, Downloaded, mixes, categories), "see all" grids,
+// the moving mix artwork, and Home's tall Top Picks cards. Modelled on the Music app in iOS 27.
+
+// MARK: Moving artwork
+
+/// The slowly flowing colour artwork Apple uses for its mixes (New Music, Favourites…), in one hue per mix.
+struct AMMixArt: View {
+    let hue: Double
+    var title: String? = nil
+    var animate = true
+    static func wrap(_ x: Double) -> Double { x - floor(x) }
+    static func colors(_ h: Double) -> [Color] {
+        func c(_ dh: Double, _ s: Double, _ b: Double) -> Color { Color(hue: wrap(h + dh), saturation: s, brightness: b) }
+        return [c(0, 0.32, 1), c(0.03, 0.78, 0.96), c(-0.02, 0.42, 1),
+                c(0.02, 0.9, 0.92), c(0, 0.28, 1), c(-0.03, 0.85, 0.94),
+                c(0.01, 0.55, 0.98), c(0.04, 0.95, 0.86), c(-0.01, 0.4, 1)]
+    }
+    static func points(_ t: Double) -> [SIMD2<Float>] {
+        func w(_ a: Double, _ s: Double) -> Float { Float(sin(t * s + a)) }
+        return [SIMD2(0, 0), SIMD2(0.5 + 0.18 * w(0, 0.31), 0), SIMD2(1, 0),
+                SIMD2(0, 0.5 + 0.18 * w(1, 0.27)), SIMD2(0.5 + 0.22 * w(2, 0.23), 0.5 + 0.22 * w(3, 0.29)), SIMD2(1, 0.5 + 0.18 * w(4, 0.33)),
+                SIMD2(0, 1), SIMD2(0.5 + 0.18 * w(5, 0.21), 1), SIMD2(1, 1)]
+    }
+    var body: some View {
+        GeometryReader { g in
+            ZStack {
+                TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animate)) { tl in
+                    let t = tl.date.timeIntervalSinceReferenceDate
+                    if #available(iOS 18.0, *) {
+                        MeshGradient(width: 3, height: 3, points: Self.points(t), colors: Self.colors(hue))
+                    } else {
+                        let c = Self.colors(hue)
+                        LinearGradient(colors: [c[1], c[4], c[7]], startPoint: UnitPoint(x: 0.5 + 0.5 * sin(t / 5), y: 0), endPoint: UnitPoint(x: 0.5 - 0.5 * sin(t / 6), y: 1))
+                    }
+                }
+                if let title {
+                    Text(title).font(.system(size: g.size.width * 0.16, weight: .bold)).foregroundStyle(.white)
+                        .multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.5)
+                        .shadow(color: .black.opacity(0.12), radius: 8)
+                        .padding(g.size.width * 0.1)
+                }
+            }
+        }
+    }
+}
+
+/// Favourite Songs' artwork: a red star on pale grey, like the Music app's.
+struct AMSymbolArt: View {
+    let symbol: String
+    var body: some View {
+        GeometryReader { g in
+            ZStack {
+                Color(red: 0.92, green: 0.93, blue: 0.94)
+                Image(systemName: symbol).font(.system(size: min(g.size.width, g.size.height) * 0.42, weight: .semibold)).foregroundStyle(amAccent)
+            }
+        }
+    }
+}
+
+// MARK: List page
+
+/// What's on the page: header art, title, Shuffle / Play / one more button, the songs, and "N songs, M minutes".
+struct AMListShell<Art: View>: View {
+    enum Header { case fullBleed, inset }
+    let title: String
+    var titleMark: String? = nil              // e.g. the star after "Favourite Songs"
+    var subtitle: String? = nil
+    var subtitleTap: (() -> Void)? = nil
+    var meta: String? = nil
+    var about: String? = nil
+    var header: Header = .fullBleed
+    var tint: Color = Color(white: 0.17)
+    let songs: [Track]
+    var numbered = false
+    var loading = false
+    var playlist: Playlist? = nil
+    var sortKey: String? = nil
+    var removal: (label: String, run: @MainActor ([Track]) -> Void)? = nil
+    var share: String? = nil
+    var menu: AnyView? = nil
+    /// The button right of Play; downloads everything when not set.
+    var right: AnyView? = nil
+    @ViewBuilder let art: (CGFloat) -> Art
+    @ObservedObject var lib = Library.shared
+    @ObservedObject var now = NowID.shared
+    @LabState private var sortChoice: SongSort?
+    @LabState private var picked: Set<String>?
+    @LabState private var confirming = false
+    @LabState private var sheetFor: Track?
+    var sort: SongSort {
+        sortChoice ?? sortKey.flatMap { UserDefaults.standard.string(forKey: "sort." + $0) }.flatMap(SongSort.init) ?? .added
+    }
+    var page: Color { amDeeper(tint) }
+    var body: some View {
+        let shown = sort.apply(songs)
+        GeometryReader { g in
+            let w = g.size.width
+            ScrollView {
+                VStack(spacing: 0) {
+                    top(w, topInset: g.safeAreaInsets.top)
+                    VStack(spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(title).font(.title2.bold()).foregroundStyle(.white).multilineTextAlignment(.center)
+                            if let titleMark { Image(systemName: titleMark).font(.headline).foregroundStyle(.white) }
+                        }
+                        if let subtitle {
+                            Text(subtitle).font(.title3).foregroundStyle(.white).multilineTextAlignment(.center)
+                                .onTapGesture { subtitleTap?() }
+                        }
+                        if let meta { Text(meta).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.55)).padding(.top, 2) }
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.top, header == .fullBleed ? 0 : 18)
+                    buttons.padding(.top, 18)
+                    if let about, !about.isEmpty {
+                        Text(about).font(.subheadline).foregroundStyle(.white.opacity(0.6)).frame(maxWidth: .infinity, alignment: .leading)
+                            .pageEdge().padding(.top, 18)
+                    }
+                    rows(shown).padding(.top, 20)
+                    footer(shown)
+                }
+                .frame(maxWidth: 760).frame(maxWidth: .infinity)
+                .padding(.bottom, amBottom + 40)
+            }
+            .ignoresSafeArea(.container, edges: header == .fullBleed ? .top : [])
+        }
+        .background(page.ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar { toolbar }
+        .confirmationDialog(removalTitle, isPresented: $confirming, titleVisibility: .visible) {
+            if let removal, let sel = picked {
+                Button(removal.label, role: .destructive) { removal.run(songs.filter { sel.contains($0.id) }); withAnimation { picked = nil } }
+            }
+        }
+        .onChange(of: songs.count) { if songs.isEmpty { picked = nil } }
+        .trackSheet($sheetFor, beside: nil)
+        .preferredColorScheme(.dark)
+    }
+    /// Full-bleed: the art fills the width and fades into the page; inset: a rounded cover in the middle.
+    @ViewBuilder func top(_ w: CGFloat, topInset: CGFloat) -> some View {
+        switch header {
+        case .fullBleed:
+            let h = min(w, 560)
+            art(max(w, h)).frame(width: w, height: h).clipped()
+                .overlay(LinearGradient(stops: [.init(color: page.opacity(0), location: 0.5), .init(color: page.opacity(0.75), location: 0.85), .init(color: page, location: 1)], startPoint: .top, endPoint: .bottom))
+                .padding(.bottom, -64)
+        case .inset:
+            let s = min(w * 0.58, 330)
+            art(s).frame(width: s, height: s)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(.white.opacity(0.1), lineWidth: 0.5))
+                .shadow(color: .black.opacity(0.35), radius: 22, y: 12)
+                .padding(.top, 12)
+        }
+    }
+    var buttons: some View {
+        HStack(spacing: 16) {
+            circle("shuffle", "Shuffle") { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) }
+            Button { Player.shared.shuffle = false; Player.shared.play(sort.apply(songs)) } label: {
+                Label("Play", systemImage: "play.fill").font(.headline).foregroundStyle(.black)
+                    .frame(width: 160, height: 48).background(.white, in: Capsule())
+            }.buttonStyle(Press())
+            if let right { right } else {
+                let all = !songs.isEmpty && songs.allSatisfy(lib.isDownloaded)
+                circle(all ? "checkmark" : "arrow.down", all ? "Downloaded" : "Download") { if !all { songs.forEach(lib.download) } }
+            }
+        }
+        .disabled(songs.isEmpty)
+        .opacity(songs.isEmpty ? 0.5 : 1)
+    }
+    func circle(_ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: 48, height: 48).background(.white.opacity(0.13), in: Circle())
+        }.buttonStyle(Press()).accessibilityLabel(label)
+    }
+    @ViewBuilder func rows(_ shown: [Track]) -> some View {
+        LazyVStack(alignment: .leading, spacing: 0) {
+            Divider().overlay(.white.opacity(0.15))
+            ForEach(Array(shown.enumerated()), id: \.offset) { i, t in
+                VStack(spacing: 0) {
+                    HStack(spacing: 12) {
+                        if let picked {
+                            let on = picked.contains(t.id)
+                            Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 22)).foregroundStyle(on ? amAccent : .secondary)
+                        }
+                        if numbered {
+                            Group {
+                                if now.playing(t.id) { Image(systemName: "waveform").foregroundStyle(amAccent).symbolEffect(.variableColor.iterative, isActive: Player.shared.isPlaying) }
+                                else { Text("\(i + 1)").foregroundStyle(.white.opacity(0.5)) }
+                            }.font(.body.monospacedDigit()).frame(width: 26, alignment: .leading)
+                        } else {
+                            Artwork(url: t.art, size: 48).clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        }
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(t.title).font(.body).foregroundStyle(now.playing(t.id) ? amAccent : Color.white).lineLimit(1)
+                            if !numbered { Text(t.artistLine).font(.subheadline).foregroundStyle(.white.opacity(0.55)).lineLimit(1) }
+                        }
+                        Spacer(minLength: 8)
+                        if lib.isDownloaded(t) { Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(.white.opacity(0.45)) }
+                        if picked == nil {
+                            if let p = playlist {
+                                Menu {
+                                    TrackMenu(t: t)
+                                    Button(role: .destructive) { lib.remove(t, from: p) } label: { Label("Remove from Playlist", systemImage: "minus.circle") }
+                                } label: { Image(systemName: "ellipsis").foregroundStyle(.white.opacity(0.7)).frame(width: 36, height: 40).contentShape(Rectangle()) }
+                            } else {
+                                Button { sheetFor = t } label: { Image(systemName: "ellipsis").foregroundStyle(.white.opacity(0.7)).frame(width: 36, height: 40).contentShape(Rectangle()) }
+                                    .buttonStyle(Press()).accessibilityLabel("More")
+                            }
+                        }
+                    }
+                    .padding(.vertical, numbered ? 11 : 6)
+                    // Favourite songs get a small star in the margin, like the Music app.
+                    .overlay(alignment: .leading) {
+                        if lib.isLiked(t) { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(.white.opacity(0.45)).offset(x: -13) }
+                    }
+                    Divider().overlay(.white.opacity(0.15)).padding(.leading, numbered ? 38 : 60)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if var sel = picked {
+                        if sel.contains(t.id) { sel.remove(t.id) } else { sel.insert(t.id) }
+                        picked = sel; Haptics.tab()
+                    } else { Player.shared.play(shown, at: i) }
+                }
+                .contextMenu { TrackMenu(t: t) }
+            }
+            if loading { SkeletonRows().padding(.top, 6) }
+        }.pageEdge()
+    }
+    @ViewBuilder func footer(_ shown: [Track]) -> some View {
+        if !shown.isEmpty {
+            let secs = shown.reduce(0) { $0 + $1.duration }, mins = Int((Double(secs) / 60).rounded())
+            let time = mins >= 60 ? "\(mins / 60) hour\(mins / 60 == 1 ? "" : "s"), \(mins % 60) minute\(mins % 60 == 1 ? "" : "s")" : "\(mins) minute\(mins == 1 ? "" : "s")"
+            Text("\(shown.count) song\(shown.count == 1 ? "" : "s"), \(time)").font(.subheadline).foregroundStyle(.white.opacity(0.55))
+                .frame(maxWidth: .infinity, alignment: .leading).pageEdge().padding(.top, 18)
+        } else if !loading {
+            Text("Nothing here yet.").foregroundStyle(.white.opacity(0.55)).padding(.top, 24)
+        }
+    }
+    @ToolbarContentBuilder var toolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if let sel = picked {
+                Button(sel.count == songs.count ? "None" : "All") { picked = sel.count == songs.count ? [] : Set(songs.map(\.id)) }
+                Button(role: .destructive) { confirming = true } label: { Label("Remove", systemImage: "trash") }.tint(.red).disabled(sel.isEmpty)
+                Button { withAnimation { picked = nil } } label: { Label("Done", systemImage: "checkmark") }
+            } else {
+                if let share { ShareLink(item: share) { Label("Share", systemImage: "square.and.arrow.up") } }
+                Menu {
+                    if let key = sortKey {
+                        Picker(selection: Binding(get: { sort }, set: { v in
+                            withAnimation(.easeOut(duration: 0.2)) { sortChoice = v }
+                            UserDefaults.standard.set(v.rawValue, forKey: "sort." + key)
+                        })) { ForEach(SongSort.allCases, id: \.self) { Text($0.label).tag($0) } } label: { Label("Sort By", systemImage: "arrow.up.arrow.down") }
+                        .pickerStyle(.menu)
+                    }
+                    if removal != nil, !songs.isEmpty { Button { withAnimation { picked = [] } } label: { Label("Select", systemImage: "checkmark.circle") } }
+                    if let menu { menu }
+                    if !songs.isEmpty {
+                        Button { songs.forEach(lib.download) } label: { Label("Download All", systemImage: "arrow.down.circle") }
+                        Button { Player.shared.radio = true; Player.shared.play(songs.shuffled()) } label: { Label("Play Similar Songs Too", systemImage: "infinity") }
+                    }
+                } label: { Label("More", systemImage: "ellipsis") }
+            }
+        }
+    }
+    var removalTitle: String { let n = picked?.count ?? 0; return n == 1 ? "1 song selected" : "\(n) songs selected" }
+}
+
+/// A colour a third of the way to black (Color.mix needs iOS 18).
+func amDeeper(_ c: Color) -> Color {
+    var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+    UIColor(c).getRed(&r, green: &g, blue: &b, alpha: &a)
+    return Color(red: r * 0.65, green: g * 0.65, blue: b * 0.65)
+}
+
+/// The page colour from a cover, a little deeper than the cover itself.
+struct AMTint: ViewModifier {
+    let thumb: String?
+    @Binding var tint: Color
+    func body(content: Content) -> some View {
+        content.task(id: thumb) {
+            if let t = thumb, let c = await Theme.shared.deepColor(t) { withAnimation(.easeInOut(duration: 0.35)) { tint = c } }
+        }
+    }
+}
+
+struct AMListPage: View {
+    enum Kind { case liked, downloads, recent }
+    let kind: Kind
+    @ObservedObject var lib = Library.shared
+    var body: some View {
+        let songs = kind == .liked ? lib.liked : kind == .downloads ? lib.downloads : lib.recent
+        let removal: (label: String, run: @MainActor ([Track]) -> Void)? = switch kind {
+            case .liked: ("Remove from Favourite Songs", { lib.unlike($0) })
+            case .downloads: ("Remove Downloads", { lib.removeDownloads($0) })
+            case .recent: nil
+        }
+        AMListShell(title: kind == .liked ? "Favourite Songs" : kind == .downloads ? "Downloaded" : "Recently Played",
+                    titleMark: kind == .liked ? "star.fill" : nil,
+                    subtitle: Account.shared.name.flatMap { $0.split(separator: " ").first.map(String.init) },
+                    tint: Color(white: 0.2), songs: songs,
+                    sortKey: kind == .recent ? nil : kind == .liked ? "liked" : "downloads", removal: removal) { _ in
+            AMSymbolArt(symbol: kind == .liked ? "star.fill" : kind == .downloads ? "arrow.down" : "clock")
+        }
+    }
+}
+
+struct AMPlaylistPage: View {
+    let id: String
+    @ObservedObject var lib = Library.shared
+    @LabState private var adding = false
+    @LabState private var renaming = false
+    @LabState private var newName = ""
+    @LabState private var tint = Color(white: 0.2)
+    @Environment(\.dismiss) private var dismiss
+    var body: some View {
+        if let p = lib.playlists.first(where: { $0.id == id }) {
+            AMListShell(title: p.name, subtitle: Account.shared.name.flatMap { $0.split(separator: " ").first.map(String.init) },
+                        tint: tint, songs: p.tracks, playlist: p, sortKey: "playlist." + p.id,
+                        removal: ("Remove from Playlist", { lib.remove($0, from: p) }),
+                        share: p.tracks.isEmpty ? nil : ([p.name] + p.tracks.map { "\($0.title) – \($0.artistLine)" }).joined(separator: "\n"),
+                        menu: AnyView(Group {
+                            Button { adding = true } label: { Label("Add Songs", systemImage: "plus") }
+                            Button { newName = p.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                            Button(role: .destructive) { lib.deletePlaylist(p); dismiss() } label: { Label("Delete Playlist", systemImage: "trash") }
+                        }),
+                        right: AnyView(Button { adding = true } label: {
+                            Image(systemName: "plus").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                                .frame(width: 48, height: 48).background(.white.opacity(0.13), in: Circle())
+                        }.buttonStyle(Press()).accessibilityLabel("Add Songs"))) { w in
+                let arts = Array(p.tracks.map(\.art).prefix(4))
+                if arts.count >= 4 {
+                    VStack(spacing: 0) {
+                        HStack(spacing: 0) { Artwork(url: arts[0], size: w / 2); Artwork(url: arts[1], size: w / 2) }
+                        HStack(spacing: 0) { Artwork(url: arts[2], size: w / 2); Artwork(url: arts[3], size: w / 2) }
+                    }
+                } else if let a = arts.first { Artwork(url: a, size: w) }
+                else { AMSymbolArt(symbol: "music.note.list") }
+            }
+            .modifier(AMTint(thumb: p.tracks.first?.thumb, tint: $tint))
+            .sheet(isPresented: $adding) { AddSongsSheet(playlistId: p.id) }
+            .alert("Rename Playlist", isPresented: $renaming) {
+                TextField("Name", text: $newName)
+                Button("Save") { if let i = lib.playlists.firstIndex(where: { $0.id == id }), !newName.isEmpty { lib.playlists[i].name = newName } }
+                Button("Cancel", role: .cancel) {}
+            }
+        }
+    }
+}
+
+/// "Updated today" / "Updated 3 days ago".
+func amUpdated(_ at: Double) -> String? {
+    guard at > 0 else { return nil }
+    let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date(timeIntervalSince1970: at)), to: Calendar.current.startOfDay(for: Date())).day ?? 0
+    return days <= 0 ? "Updated today" : days == 1 ? "Updated yesterday" : "Updated \(days) days ago"
+}
+
+struct AMMixPage: View {
+    let id: String
+    @ObservedObject var mixes = Mixes.shared
+    var body: some View {
+        let m = mixes.mix(id)
+        let name = Account.shared.name.flatMap { $0.split(separator: " ").first.map(String.init) }
+        AMListShell(title: m?.title ?? "Mix", subtitle: name.map { "Shir for \($0)" } ?? "Made for You", meta: amUpdated(mixes.updatedAt), about: m?.subtitle,
+                    tint: Color(hue: m?.hue ?? 0.97, saturation: 0.85, brightness: 0.42), songs: m?.songs ?? []) { _ in
+            AMMixArt(hue: m?.hue ?? 0.97)
+        }
+        .task { Backend.shared.prepare(Array((m?.songs ?? []).prefix(6))) }
+    }
+}
+
+struct AMThemePage: View {
+    let title: String; let query: String
+    @LabState private var songs: [Track] = []
+    @LabState private var loaded = false
+    @LabState private var tint = Color(white: 0.2)
+    var body: some View {
+        AMListShell(title: title, subtitle: "Shir", meta: loaded ? nil : "Finding kosher songs…", tint: tint, songs: songs, loading: !loaded && songs.isEmpty) { w in
+            if let a = songs.first?.art { Artwork(url: a, size: w) } else { AMMixArt(hue: Double(abs(title.hashValue % 100)) / 100) }
+        }
+        .modifier(AMTint(thumb: songs.first?.thumb, tint: $tint))
+        .task {
+            guard !loaded else { return }
+            await loadThemeSongs(title: title, query: query) { more in withAnimation(.easeOut(duration: 0.25)) { songs += more } }
+            loaded = true
+            Backend.shared.prepare(songs)
+        }
+    }
+}
+
+struct AMSongsPage: View {
+    let title: String; let songs: [Track]
+    @LabState private var tint = Color(white: 0.2)
+    var body: some View {
+        AMListShell(title: title, tint: tint, songs: songs) { w in
+            if let a = songs.first?.art { Artwork(url: a, size: w) } else { AMSymbolArt(symbol: "music.note") }
+        }
+        .modifier(AMTint(thumb: songs.first?.thumb, tint: $tint))
+    }
+}
+
+// MARK: See all
+
+/// One tile on a shelf or a "see all" page.
+enum AMEntry: Identifiable {
+    case album(AlbumItem), song(Track, [Track]), artist(ArtistItem), mix(PersonalMix)
+    var id: String {
+        switch self { case let .album(a): "a" + a.id; case let .song(t, _): "s" + t.id; case let .artist(a): "r" + a.id; case let .mix(m): "m" + m.id }
+    }
+}
+
+/// What a shelf's "see all" page shows, kept by the shelf's title until the page opens.
+@MainActor enum AMSeeAll {
+    static var store: [String: [AMEntry]] = [:]
+    static func open(_ title: String, _ items: [AMEntry]) { store[title] = items; Nav.shared.open(.seeAll(title)) }
+}
+
+struct AMSeeAllPage: View {
+    let title: String
+    var body: some View {
+        let items = AMSeeAll.store[title] ?? []
+        GeometryReader { g in
+            let cols = max(2, Int((g.size.width - 32) / 175))
+            let w = (g.size.width - 32 - CGFloat(cols - 1) * 14) / CGFloat(cols)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(title).font(.title2.bold()).foregroundStyle(.white).pageEdge().padding(.top, 8)
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(w), spacing: 14, alignment: .top), count: cols), alignment: .leading, spacing: 22) {
+                        ForEach(items) { AMTile(e: $0, width: w) }
+                    }.pageEdge()
+                }.padding(.bottom, amBottom + 40)
+            }
+        }
+        .background(amInk)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// A shelf or grid tile for anything.
+struct AMTile: View {
+    let e: AMEntry; let width: CGFloat
+    var body: some View {
+        switch e {
+        case let .album(a): AMAlbumCard(a: a, width: width)
+        case let .song(t, list): AMSongCard(t: t, list: list, i: list.firstIndex { $0.id == t.id } ?? 0, width: width)
+        case let .artist(a): AMArtistCard(a: a, width: width)
+        case let .mix(m):
+            NavigationLink(value: Route.mix(m.id)) {
+                VStack(alignment: .leading, spacing: 2) {
+                    AMMixArt(hue: m.hue, title: m.title).frame(width: width, height: width)
+                        .clipShape(RoundedRectangle(cornerRadius: amRadius, style: .continuous)).padding(.bottom, 6)
+                    Text(m.title).font(.subheadline.weight(.medium)).foregroundStyle(.white).lineLimit(1)
+                    Text(m.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }.frame(width: width, alignment: .leading)
+            }.buttonStyle(Press())
+        }
+    }
+}
+
+// MARK: Home's Top Picks
+
+/// A tall Top Picks card for a mix: the moving artwork with the mix's name, and who's in it underneath.
+struct AMMixPickCard: View {
+    let m: PersonalMix; let width: CGFloat
+    var body: some View {
+        var seen = Set<String>()
+        let names = Array(m.songs.flatMap { $0.artists.map(\.name) }.filter { seen.insert($0).inserted }.prefix(5))
+        NavigationLink(value: Route.mix(m.id)) {
+            ZStack(alignment: .bottomLeading) {
+                AMMixArt(hue: m.hue, title: m.title)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Made for You").font(.subheadline)
+                    Text(names.joined(separator: ", ") + (names.count >= 5 ? ", and more" : "")).font(.subheadline).lineLimit(3)
+                }
+                .foregroundStyle(.white.opacity(0.92)).padding(16)
+            }
+            .frame(width: width, height: width * 1.33)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }.buttonStyle(Press())
+        .contextMenu {
+            Button { Player.shared.play(m.songs) } label: { Label("Play", systemImage: "play.fill") }
+            Button { Player.shared.shuffle = true; Player.shared.play(m.songs.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle") }
+        }
+    }
+}
+
+/// A tall "Featuring <artist>" card: plays the artist's songs and keeps going with similar ones (Shir's radio).
+struct AMStationCard: View {
+    let artist: String; let photo: String?; let songs: [Track]; let width: CGFloat
+    @LabState private var tint = Color(white: 0.25)
+    var body: some View {
+        Button { Player.shared.radio = true; Player.shared.shuffle = false; Player.shared.play(songs) } label: {
+            ZStack(alignment: .bottomLeading) {
+                tint
+                ZStack {
+                    if let a = songs.first?.art {
+                        Artwork(url: a, size: width * 0.42).padding(width * 0.1).background(.white.opacity(0.18), in: Circle()).clipShape(Circle())
+                            .offset(x: -width * 0.08, y: -width * 0.18)
+                    }
+                    if let photo, !photo.isEmpty {
+                        Artwork(url: photo, size: width * 0.34, round: true).overlay(Circle().stroke(.white.opacity(0.2), lineWidth: 1))
+                            .offset(x: width * 0.22, y: width * 0.22)
+                    }
+                    if songs.count > 1 {
+                        Artwork(url: songs[1].art, size: width * 0.26, round: true).offset(x: -width * 0.22, y: width * 0.36)
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center).offset(y: -width * 0.12)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Featuring \(artist)").font(.subheadline).foregroundStyle(.white.opacity(0.85))
+                    Text("\(artist) & Similar Artists").font(.title3.bold()).foregroundStyle(.white).lineLimit(2)
+                }.padding(16)
+            }
+            .frame(width: width, height: width * 1.33)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(Press())
+        .modifier(AMTint(thumb: songs.first?.thumb, tint: $tint))
+    }
+}
+
+// MARK: Search's category tiles
+
+struct AMBrowseTiles: View {
+    @ObservedObject var k = Kosher.shared
+    let colors: [Color] = [Color(red: 0.74, green: 0.2, blue: 0.27), Color(red: 0.78, green: 0.75, blue: 0.24), Color(red: 0.24, green: 0.6, blue: 0.29),
+                           Color(red: 0.85, green: 0.68, blue: 0.24), Color(red: 0.88, green: 0.36, blue: 0.48), Color(red: 0.4, green: 0.53, blue: 0.9),
+                           Color(red: 0.32, green: 0.72, blue: 0.48), Color(red: 0.56, green: 0.45, blue: 0.86)]
+    func art(_ i: Int) -> String? {
+        guard let h = k.home else { return nil }
+        let pics = h.speedDial.compactMap { if case let .artist(a) = $0 { return a.thumbnail } else { return nil } }.filter { !$0.isEmpty }
+            + h.latestReleases.map { Kosher.album($0).thumb }
+        return pics.isEmpty ? nil : pics[(i * 2) % pics.count]
+    }
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)], spacing: 14) {
+            ForEach(Array(KosherHomeFeed.themes.enumerated()), id: \.offset) { i, t in
+                let c = colors[i % colors.count]
+                NavigationLink(value: Route.theme(t.title, t.query)) {
+                    c.aspectRatio(16 / 9, contentMode: .fit)
+                        .overlay(alignment: .top) {
+                            if let a = art(i) { Artwork(url: a, size: 120).grayscale(1).colorMultiply(c).offset(y: 8) }
+                        }
+                        .overlay(alignment: .bottomLeading) {
+                            Text(t.title).font(.title3.bold()).foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.leading).padding(12)
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }.buttonStyle(Press())
+            }
+        }.pageEdge()
+    }
+    }
+}

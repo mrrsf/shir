@@ -1,5 +1,7 @@
 import AppIntents
 import Foundation
+import UIKit
+import WidgetKit
 
 /// Siri and the Shortcuts app: "Play Shir", "Next song in Shir", "Play my liked songs in Shir", "Play something in Shir".
 /// Everything that plays goes through the kosher check, the same as tapping a song.
@@ -75,5 +77,41 @@ struct ShirShortcuts: AppShortcutsProvider {
                     shortTitle: "Next song", systemImageName: "forward.fill")
         AppShortcut(intent: ShirPrevious(), phrases: ["Previous song in \(.applicationName)", "Go back in \(.applicationName)"],
                     shortTitle: "Previous song", systemImageName: "backward.fill")
+    }
+}
+
+/// Keeps the Home Screen widget up to date: writes what's playing (and a small cover) into the App Group.
+@MainActor enum ShirWidgetStore {
+    private static var lastArt: String?
+    private static var last: ShirShared.NowPlaying?
+    static func start() {
+        ShirWidgetBridge.toggle = {
+            let p = Player.shared
+            if p.queue.isEmpty { p.play(Library.shared.recent.filter { Kosher.shared.ok($0) }) } else { p.toggle() }
+        }
+        ShirWidgetBridge.next = { Player.shared.next() }
+        ShirWidgetBridge.previous = { Player.shared.previous() }
+        save()
+    }
+    static func save() {
+        guard let infoURL = ShirShared.infoURL else { return }
+        let p = Player.shared
+        guard let t = p.current else { return }
+        let now = ShirShared.NowPlaying(id: t.id, title: t.title, artist: t.artistLine, playing: p.isPlaying || p.loading)
+        guard now.id != last?.id || now.playing != last?.playing || now.title != last?.title else { return }
+        last = now
+        if let d = try? JSONEncoder().encode(now) { try? d.write(to: infoURL, options: .atomic) }
+        WidgetCenter.shared.reloadAllTimelines()
+        let art = t.art
+        guard art != lastArt, let url = artURL(art, 300), let dest = ShirShared.artURL else { return }
+        lastArt = art
+        Task {
+            guard let img = await ImageStore.shared.load(url) else { lastArt = nil; return }
+            let size = CGSize(width: 300, height: 300)
+            let small = UIGraphicsImageRenderer(size: size).image { _ in img.draw(in: CGRect(origin: .zero, size: size)) }
+            guard lastArt == art, let jpg = small.jpegData(compressionQuality: 0.8) else { return }
+            try? jpg.write(to: dest, options: .atomic)
+            WidgetCenter.shared.reloadAllTimelines()
+        }
     }
 }

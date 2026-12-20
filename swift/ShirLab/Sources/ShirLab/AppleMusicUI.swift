@@ -55,6 +55,7 @@ struct AMHome: View {
     var body: some View {
         GeometryReader { g in
             let sz = AMSize(width: g.size.width), card = sz.card(height: g.size.height)
+            let tall = min(340, max(250, (g.size.width - 44) * (g.size.width > 560 ? 0.42 : 0.8)))
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 28) {
                     AMTitle(text: "Home")
@@ -64,57 +65,46 @@ struct AMHome: View {
                     }
                     if let h = k.home {
                         let plan = HomePlan(h, tiles: 8, picks: 15, hero: true, played: lib.jumpBackIn)
-                        // Top picks: big cards, the song's cover with its name on a colour band.
-                        let tops: [Track] = Array(([plan.heroSong].compactMap { $0 } + plan.picks).prefix(8))
-                        if !tops.isEmpty {
-                            AMShelf(title: "Top Picks for You") {
-                                ForEach(Array(tops.enumerated()), id: \.offset) { i, t in AMPickCard(t: t, list: tops, i: i, width: min(320, card * 1.55)) }
-                            }
-                        }
                         let made = mixes.shown
-                        if !made.isEmpty {
-                            AMShelf(title: mixesTitle()) {
-                                ForEach(made) { m in
-                                    NavigationLink(value: Route.mix(m.id)) {
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            MixCover(m: m, size: card).clipShape(RoundedRectangle(cornerRadius: 10)).padding(.bottom, 6)
-                                            Text(m.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
-                                        }.frame(width: card, alignment: .leading)
-                                    }.buttonStyle(Press())
-                                }
+                        let stations = Self.stations(plan.picks, h)
+                        // Top Picks: your mixes with their moving artwork, then "<artist> & Similar Artists" stations.
+                        if !made.isEmpty || !stations.isEmpty {
+                            AMShelf(title: "Top Picks for You", all: made.isEmpty ? nil : made.map { .mix($0) }) {
+                                ForEach(made) { AMMixPickCard(m: $0, width: tall) }
+                                ForEach(stations, id: \.artist) { s in AMStationCard(artist: s.artist, photo: s.photo, songs: s.songs, width: tall) }
                             }
                         }
                         if !lib.recent.isEmpty {
                             let plays = lib.jumpBackIn, list = plays.compactMap(\.track)
-                            AMShelf(title: "Recently Played") {
-                                ForEach(plays) { x in
-                                    switch x {
-                                    case let .album(a): AMAlbumCard(a: a, width: card)
-                                    case let .song(t): AMSongCard(t: t, list: list, i: list.firstIndex { $0.id == t.id } ?? 0, width: card)
-                                    }
-                                }
-                            }
+                            let entries: [AMEntry] = plays.map { x in switch x { case let .album(a): .album(a); case let .song(t): .song(t, list) } }
+                            AMShelf(title: "Recently Played", all: entries) { ForEach(entries) { AMTile(e: $0, width: card) } }
                         }
-                        if let a = plan.hero {
-                            AMShelf(title: "New Release") { AMAlbumCard(a: a, width: min(320, card * 1.55)) }
+                        if !plan.latest.isEmpty {
+                            let e = plan.latest.map { AMEntry.album($0) }
+                            AMShelf(title: "New Releases", all: e) { ForEach(e) { AMTile(e: $0, width: card) } }
                         }
-                        if !plan.latest.isEmpty { AMShelf(title: "New Releases") { ForEach(plan.latest) { AMAlbumCard(a: $0, width: card) } } }
-                        if !plan.top.isEmpty { AMShelf(title: "Top Songs") { ForEach(Array(plan.top.enumerated()), id: \.offset) { i, t in AMSongCard(t: t, list: plan.top, i: i, width: card) } } }
-                        if !plan.albums.isEmpty { AMShelf(title: "Popular Albums") { ForEach(plan.albums) { AMAlbumCard(a: $0, width: card) } } }
+                        if !plan.top.isEmpty {
+                            let e = plan.top.map { AMEntry.song($0, plan.top) }
+                            AMShelf(title: "Top Songs", all: e) { ForEach(e) { AMTile(e: $0, width: card) } }
+                        }
+                        if !plan.albums.isEmpty {
+                            let e = plan.albums.map { AMEntry.album($0) }
+                            AMShelf(title: "Popular Albums", all: e) { ForEach(e) { AMTile(e: $0, width: card) } }
+                        }
                         ForEach(plan.mixes, id: \.title) { m in
-                            AMShelf(title: m.title) { ForEach(Array(m.songs.enumerated()), id: \.offset) { i, t in AMSongCard(t: t, list: m.songs, i: i, width: card) } }
+                            let e = m.songs.map { AMEntry.song($0, m.songs) }
+                            AMShelf(title: m.title, all: e) { ForEach(e) { AMTile(e: $0, width: card) } }
                         }
                         ForEach(plan.sections, id: \.title) { s in
                             let songs = s.items.compactMap { if case let .song(x) = $0 { return Kosher.track(x) } else { return nil } }
-                            AMShelf(title: s.title) {
-                                ForEach(s.items, id: \.id) { item in
-                                    switch item {
-                                    case let .artist(a): AMArtistCard(a: ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? ""), width: card)
-                                    case let .album(a): AMAlbumCard(a: Kosher.album(a), width: card)
-                                    case let .song(x): AMSongCard(t: Kosher.track(x), list: songs, i: songs.firstIndex { $0.id == x.id } ?? 0, width: card)
-                                    }
+                            let e: [AMEntry] = s.items.map { item in
+                                switch item {
+                                case let .artist(a): .artist(ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? ""))
+                                case let .album(a): .album(Kosher.album(a))
+                                case let .song(x): .song(Kosher.track(x), songs)
                                 }
                             }
+                            AMShelf(title: s.title, all: e) { ForEach(e) { AMTile(e: $0, width: card) } }
                         }
                     } else {
                         VStack(spacing: 12) { ProgressView(); Text("Building your kosher home page…").foregroundStyle(.secondary) }
@@ -128,6 +118,13 @@ struct AMHome: View {
         .background(amInk)
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { if k.home == nil { k.loadHome() }; if k.pendingHome != nil { k.applyPending() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) }; mixes.refreshIfNeeded() }
+    }
+    /// Up to four artists from the picks, each with their songs and photo, for the station cards.
+    static func stations(_ picks: [Track], _ h: KosherHomeFeed.Content) -> [(artist: String, photo: String?, songs: [Track])] {
+        var order: [String] = [], by: [String: [Track]] = [:]
+        for t in picks { guard let a = t.artists.first?.name else { continue }; if by[a] == nil { order.append(a) }; by[a, default: []].append(t) }
+        let photos: [String: String] = Dictionary(h.speedDial.compactMap { if case let .artist(a) = $0, let p = a.thumbnail { return (KosherWhitelist.normalize(a.title), p) } else { return nil } }, uniquingKeysWith: { a, _ in a })
+        return order.prefix(4).map { ($0, photos[KosherWhitelist.normalize($0)], by[$0] ?? []) }
     }
 }
 
@@ -145,13 +142,25 @@ struct AMTitle: View {
     }
 }
 
+/// A row of cards with its heading. Only a shelf that has more to show gets the chevron, and then the heading opens
+/// all of it (like the Music app).
 struct AMShelf<Content: View>: View {
-    let title: String; @ViewBuilder let content: Content
+    let title: String
+    var all: [AMEntry]? = nil
+    @ViewBuilder let content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 4) {
-                Text(title).font(.title3.bold()).foregroundStyle(.white).lineLimit(1)
-                Image(systemName: "chevron.right").font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
+            Group {
+                if let all {
+                    Button { AMSeeAll.open(title, all) } label: {
+                        HStack(spacing: 4) {
+                            Text(title).font(.title3.bold()).foregroundStyle(.white).lineLimit(1)
+                            Image(systemName: "chevron.right").font(.subheadline.weight(.bold)).foregroundStyle(.secondary)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(Press()).accessibilityHint("Shows all")
+                } else {
+                    Text(title).font(.title3.bold()).foregroundStyle(.white).lineLimit(1)
+                }
             }.pageEdge()
             ScrollView(.horizontal, showsIndicators: false) { LazyHStack(alignment: .top, spacing: 12) { content }.pageEdge() }
         }
@@ -255,7 +264,7 @@ struct AMLibrary: View {
                         }.accessibilityLabel("New playlist")))
                     .padding(.bottom, 10)
                     VStack(spacing: 0) {
-                        row("Liked Songs", "heart", "\(lib.liked.count)", .liked)
+                        row("Favourite Songs", "star", "\(lib.liked.count)", .liked)
                         row("Downloaded", "arrow.down.circle", "\(lib.downloads.count)", .downloads)
                         row("Recently Played", "clock", "", .recent, last: true)
                     }.pageEdge()
@@ -325,41 +334,29 @@ struct AMAlbum: View {
     var song: Track? = nil
     @ObservedObject var k = Kosher.shared
     @ObservedObject var lib = Library.shared
-    @ObservedObject var now = NowID.shared
     @LabState private var page: AlbumPage?
     @LabState private var pageId = ""
     @LabState private var failed = false
-    @LabState private var tint = amInk
-    @Environment(\.horizontalSizeClass) private var hsc
+    @LabState private var tint = Color(white: 0.2)
     var ready: AlbumPage? { page ?? (song.map { Backend.shared.knownAlbum($0) } ?? id).flatMap { Backend.shared.cachedAlbum($0) } }
     var known: AlbumPage? {
         if let t = song { return AlbumPage(title: t.album?.name ?? "", artists: t.artists, year: "", thumb: t.art, songs: []) }
         return Hints.albums[id].map { AlbumPage(title: $0.title, artists: $0.artists, year: $0.year ?? "", thumb: $0.thumb, songs: []) }
     }
     var body: some View {
-        GeometryReader { g in
-            ScrollView {
-                if let p = ready { content(p, width: g.size.width) }
-                else if let p = known { content(p, width: g.size.width, loading: true) }
-                else if failed { retry.padding(.top, 80).frame(maxWidth: .infinity) }
-                else { ProgressView().padding(.top, 120).frame(maxWidth: .infinity) }
-            }
+        Group {
+            if let p = ready ?? known { content(p, loading: ready == nil) }
+            else if failed { retry.frame(maxWidth: .infinity, maxHeight: .infinity).background(amInk) }
+            else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity).background(amInk) }
         }
-        // The page takes a colour that goes with the cover, fading to the page background lower down.
-        .background(LinearGradient(colors: [tint, amInk], startPoint: .top, endPoint: .center).ignoresSafeArea())
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .task { if let t = (ready ?? known)?.thumb { await colour(t) } }
+        .modifier(AMTint(thumb: (ready ?? known)?.thumb, tint: $tint))
         .task { await load() }
     }
     var retry: some View {
         VStack(spacing: 12) {
             Text("Couldn't load this album.").foregroundStyle(.secondary)
-            Button("Try again") { Task { await load() } }.buttonStyle(.bordered).tint(amAccent)
+            Button("Try Again") { Task { await load() } }.buttonStyle(.bordered).tint(amAccent)
         }
-    }
-    func colour(_ thumb: String) async {
-        if let c = await Theme.shared.deepColor(thumb) { withAnimation(.easeInOut(duration: 0.35)) { tint = c } }
     }
     func load() async {
         guard page == nil else { return }
@@ -367,73 +364,31 @@ struct AMAlbum: View {
         do {
             let (real, p) = try await Backend.shared.album(id, song: song)
             pageId = real
-            let hadCover = known != nil
             withAnimation(.easeOut(duration: 0.2)) { page = p }
             Backend.shared.prepare(p.songs.filter(k.ok))
-            if !hadCover { await colour(p.thumb) }
         } catch { if !Task.isCancelled { failed = true } }
     }
-    @ViewBuilder func content(_ p: AlbumPage, width: CGFloat, loading: Bool = false) -> some View {
+    @ViewBuilder func content(_ p: AlbumPage, loading: Bool) -> some View {
         let id = self.id.isEmpty ? pageId : self.id
         let item = AlbumItem(id: id, title: p.title, artists: p.artists, year: p.year, thumb: p.thumb)
         let songs = k.ok(item) ? p.songs.filter(k.ok) : []
-        // Cover: about two thirds of a standard phone, a little bigger on a large one, capped on wide windows.
-        let art = min(hsc == .regular ? 320 : 290, width * (AMSize(width: width).large ? 0.68 : 0.64))
-        VStack(spacing: 6) {
-            AMCover(url: p.thumb, size: art).shadow(color: .black.opacity(0.45), radius: 24, y: 14).padding(.top, 8).padding(.bottom, 12)
-            if p.title.isEmpty { RoundedRectangle(cornerRadius: 5).fill(.white.opacity(0.13)).frame(width: 200, height: 24) }
-            else { Text(p.title).font(.title2.bold()).foregroundStyle(.white).multilineTextAlignment(.center) }
-            if let a = p.artists.first {
-                Button { if !a.id.isEmpty { Nav.shared.open(.artist(a.id, a.name)) } } label: {
-                    Text(p.artists.map(\.name).joined(separator: ", ")).font(.title3).foregroundStyle(amAccent).multilineTextAlignment(.center)
-                }.buttonStyle(Press())
-            }
-            Text(["Album", p.year].filter { !$0.isEmpty }.joined(separator: " · ")).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-            HStack(spacing: 14) {
-                bigButton("Play", "play.fill") { Player.shared.shuffle = false; Player.shared.play(songs) }
-                bigButton("Shuffle", "shuffle") { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) }
-            }.disabled(songs.isEmpty).padding(.top, 14)
-            HStack(spacing: 26) {
-                Button { lib.toggleDownload(album: item, songs: songs) } label: {
-                    Image(systemName: lib.isDownloaded(album: id) ? "arrow.down.circle.fill" : "arrow.down.circle")
-                }.accessibilityLabel("Download")
-                Button { songs.forEach { if !lib.isLiked($0) { lib.toggleLike($0) } } } label: {
-                    Image(systemName: !songs.isEmpty && songs.allSatisfy(lib.isLiked) ? "heart.fill" : "heart")
-                }.accessibilityLabel("Like all")
-                ShareLink(item: URL(string: "https://music.youtube.com/browse/\(id)")!) { Image(systemName: "square.and.arrow.up") }
-            }.font(.system(size: 22)).foregroundStyle(amAccent).buttonStyle(Press()).padding(.top, 8).disabled(songs.isEmpty)
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(songs.enumerated()), id: \.offset) { i, t in
-                    VStack(spacing: 0) {
-                        HStack(spacing: 14) {
-                            Group {
-                                if now.playing(t.id) { Image(systemName: "waveform").foregroundStyle(amAccent).symbolEffect(.variableColor.iterative, isActive: Player.shared.isPlaying) }
-                                else { Text("\(i + 1)").foregroundStyle(.secondary) }
-                            }.font(.subheadline.monospacedDigit()).frame(width: 24)
-                            Text(t.title).foregroundStyle(.white).lineLimit(1)
-                            Spacer()
-                            if lib.isDownloaded(t) { Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(.secondary) }
-                            Menu { TrackMenu(t: t) } label: { Image(systemName: "ellipsis").foregroundStyle(.secondary).padding(8) }
-                        }.padding(.vertical, 8)
-                        Divider().padding(.leading, 38)
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { Player.shared.play(songs, at: i) }
-                    .contextMenu { TrackMenu(t: t) }
-                }
-                if loading { if failed { retry.frame(maxWidth: .infinity).padding(.top, 20) } else { SkeletonRows() } }
-                else if songs.isEmpty { Text("No kosher songs on this album.").foregroundStyle(.secondary).padding(.top, 10) }
-                else { Text("\(songs.count) songs").font(.footnote).foregroundStyle(.secondary).padding(.top, 14) }
-            }.padding(.top, 18)
+        let saved = lib.isDownloaded(album: id)
+        AMListShell(title: p.title.isEmpty ? " " : p.title,
+                    subtitle: p.artists.map(\.name).joined(separator: ", "),
+                    subtitleTap: { if let a = p.artists.first, !a.id.isEmpty { Nav.shared.open(.artist(a.id, a.name)) } },
+                    meta: ["Album", p.year].filter { !$0.isEmpty }.joined(separator: " · "),
+                    header: .inset, tint: tint, songs: songs, numbered: true, loading: loading && !failed,
+                    share: id.isEmpty ? nil : "https://music.youtube.com/browse/\(id)",
+                    menu: AnyView(Group {
+                        Button { songs.forEach { if !lib.isLiked($0) { lib.toggleLike($0) } } } label: { Label("Favourite All Songs", systemImage: "star") }
+                    }),
+                    right: AnyView(Button { lib.toggleDownload(album: item, songs: songs) } label: {
+                        Image(systemName: saved ? "checkmark" : "arrow.down").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 48, height: 48).background(.white.opacity(0.13), in: Circle())
+                    }.buttonStyle(Press()).accessibilityLabel(saved ? "Remove download" : "Download album"))) { s in
+            Artwork(url: p.thumb, size: s)
         }
-        .pageEdge().padding(.bottom, 120)
-        .frame(maxWidth: 720).frame(maxWidth: .infinity)
-    }
-    func bigButton(_ title: String, _ icon: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Label(title, systemImage: icon).font(.headline).foregroundStyle(amAccent)
-                .frame(maxWidth: 170, minHeight: 48).background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }.buttonStyle(Press())
+        .overlay { if loading && failed { retry } }
     }
 }
 
@@ -587,7 +542,7 @@ struct AMPlayer: View {
             Spacer(minLength: 0)
             controls(t, large: large, inColumns: true)
         }.padding(.horizontal, pad)
-        let right = Group { if pane.pane == .queue { queue } else { LyricsView { pane.toggle(.lyrics) } } }
+        let right = Group { if pane.pane == .queue { queue } else { LyricsView(bare: true) { pane.toggle(.lyrics) } } }
             .padding(.horizontal, pad).padding(.bottom, 8)
         if w > h, #available(iOS 27.1, *) {
             ArrangementView { left } secondary: { right }
@@ -597,7 +552,7 @@ struct AMPlayer: View {
         }
     }
     @ViewBuilder var paneView: some View {
-        if pane.pane == .queue { queue } else { LyricsView { pane.toggle(.lyrics) } }
+        if pane.pane == .queue { queue } else { LyricsView(bare: true) { pane.toggle(.lyrics) } }
     }
     /// The small row at the top while lyrics or Up Next is open; tap the cover to go back.
     func header(_ t: Track) -> some View {
@@ -629,14 +584,14 @@ struct AMPlayer: View {
     }
     func likeButton(_ t: Track) -> some View {
         Button { lib.toggleLike(t) } label: {
-            Image(systemName: lib.isLiked(t) ? "star.fill" : "star").font(.system(size: 17, weight: .semibold))
-                .frame(width: 34, height: 34).background(.white.opacity(0.14), in: Circle())
+            Image(systemName: lib.isLiked(t) ? "star.fill" : "star").font(.system(size: 22, weight: .semibold))
+                .frame(width: 40, height: 40)
                 .contentTransition(.symbolEffect(.replace))
         }.buttonStyle(Press()).accessibilityLabel(lib.isLiked(t) ? "Remove from Liked Songs" : "Add to Liked Songs")
     }
     func moreButton(_ t: Track) -> some View {
         Button { sheetFor = t } label: {
-            Image(systemName: "ellipsis").font(.system(size: 18, weight: .bold)).frame(width: 34, height: 34).background(.white.opacity(0.14), in: Circle())
+            Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).frame(width: 40, height: 40)
         }.buttonStyle(Press()).accessibilityLabel("More")
             .trackSheet($sheetFor, beside: onClose != nil ? .leading : nil, onLyrics: { pane.toggle(.lyrics) }, onQueue: { pane.toggle(.queue) })
     }
@@ -654,7 +609,11 @@ struct AMPlayer: View {
             if let e = p.error { Text(e).font(.caption).foregroundStyle(amAccent).frame(maxWidth: .infinity, alignment: .leading) }
             AMSeek(duration: p.duration)
             transport(large: large)
-            AMVolume().frame(height: 34)
+            HStack(spacing: 10) {
+                Image(systemName: "speaker.fill").font(.system(size: 13))
+                AMVolume().frame(height: 34)
+                Image(systemName: "speaker.wave.3.fill").font(.system(size: 13))
+            }.foregroundStyle(.white.opacity(0.6))
             bottomRow(inColumns: inColumns)
         }
     }
@@ -680,15 +639,21 @@ struct AMPlayer: View {
             .frame(width: 36, height: 30).background(on ? Color.white.opacity(0.85) : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
     var bottomRow: some View { bottomRow(inColumns: false) }
+    /// Lyrics and Up Next: a pale round backing while they're open, like the Music app.
+    func roundToggle(_ name: String, on: Bool) -> some View {
+        Image(systemName: name).font(.system(size: 20, weight: .semibold))
+            .foregroundStyle(.white.opacity(on ? 1 : 0.7))
+            .frame(width: 40, height: 40).background(on ? Color.white.opacity(0.22) : Color.clear, in: Circle())
+    }
     /// Lyrics | AirPlay and your other devices | Up Next. In two columns lyrics are always beside the cover, so the
     /// right-hand button switches that column between lyrics and Up Next.
     func bottomRow(inColumns: Bool) -> some View {
         HStack {
-            Button { pane.toggle(.lyrics) } label: { toggleIcon("quote.bubble", on: pane.pane == .lyrics || (inColumns && pane.pane == .none)) }.accessibilityLabel("Lyrics")
+            Button { pane.toggle(.lyrics) } label: { roundToggle("quote.bubble.fill", on: pane.pane == .lyrics || (inColumns && pane.pane == .none)) }.accessibilityLabel("Lyrics")
             Spacer()
             HStack(spacing: 16) { AirPlayButton().frame(width: 30, height: 30); DevicesButton() }
             Spacer()
-            Button { pane.toggle(.queue) } label: { toggleIcon("list.bullet", on: pane.pane == .queue) }.accessibilityLabel("Up Next")
+            Button { pane.toggle(.queue) } label: { roundToggle("list.bullet", on: pane.pane == .queue) }.accessibilityLabel("Up Next")
         }.buttonStyle(Press()).padding(.top, 4)
     }
     /// Up Next, with shuffle, repeat and "keep playing" at the top of the list like the Music app.
@@ -761,8 +726,8 @@ struct AMBackdrop: View {
             LinearGradient(colors: [.black.opacity(0.15), .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
         }
         .animation(.easeInOut(duration: 0.6), value: art)
+        .clipped()              // clip first, then reach under the bars: clipping after cut it off at the bottom edge
         .ignoresSafeArea()
-        .clipped()
     }
 }
 
@@ -818,7 +783,7 @@ struct AMNew: View {
                     if let h = k.home {
                         let plan = HomePlan(h, tiles: 8, picks: 15, hero: true, played: lib.jumpBackIn)
                         if let a = plan.hero { feature(a, width: min(640, g.size.width - 32)).pageEdge() }
-                        if !plan.latest.isEmpty { AMShelf(title: "New Releases") { ForEach(plan.latest) { AMAlbumCard(a: $0, width: card) } } }
+                        if !plan.latest.isEmpty { AMShelf(title: "New Releases", all: plan.latest.map { .album($0) }) { ForEach(plan.latest) { AMAlbumCard(a: $0, width: card) } } }
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Browse by Category").font(.title3.bold()).foregroundStyle(.white)
                             LazyVGrid(columns: Array(repeating: GridItem(.fixed(tw), spacing: 12), count: cols), alignment: .leading, spacing: 12) {

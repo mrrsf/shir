@@ -262,6 +262,9 @@ struct SearchView: View {
     @LabState private var searchMode = false
     @FocusState private var focused: Bool
     var spotify: Bool { th.style == .spotify }
+    var am: Bool { th.style == .appleMusic }
+    /// Apple Music theme: search Shir (YouTube Music, kosher-filtered) or only your own library.
+    @LabState private var inLibrary = false
     var active: Bool { searchMode || focused || !q.isEmpty }
     /// Results stay in a comfortable column on wide screens, like Spotify.
     let column: CGFloat = 672
@@ -272,7 +275,12 @@ struct SearchView: View {
             let side: CGFloat = spotify && g.size.width >= 450 && g.safeAreaInsets.trailing < 40 ? max(0, 80 - max(0, (g.size.width - column) / 2)) : 0
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    if !q.isEmpty { results }
+                    if am {
+                        if !q.isEmpty { if inLibrary { libraryResults } else { results } }
+                        else if active { amRecent.padding(.top, 8) }
+                        else { AMBrowseTiles().padding(.top, 4) }
+                    }
+                    else if !q.isEmpty { results }
                     else if active || !spotify { recentList.padding(.top, 8) }
                     else { SpotifyBrowse() }
                 }
@@ -281,17 +289,145 @@ struct SearchView: View {
             }
             .modifier(ToTop(tab: .search))
             .scrollDismissesKeyboard(.immediately)
-            .safeAreaInset(edge: .top, spacing: 0) { if spotify { header(top: max(12, 28 - g.safeAreaInsets.top)).padding(.trailing, side) } }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if spotify { header(top: max(12, 28 - g.safeAreaInsets.top)).padding(.trailing, side) }
+                else if am { amHeader }
+            }
         }
         .background(th.surface)
         .navigationTitle("Search")
-        .modifier(SystemSearch(on: !spotify, q: $q) { submit() })
+        .modifier(SystemSearch(on: !spotify && !am, q: $q) { submit() })
         .animation(.spring(response: 0.32, dampingFraction: 0.9), value: active)
         .onChange(of: focused) { _, f in if f { searchMode = true } }
         .onChange(of: q) { _, v in m.update(v) }
         .onChange(of: k.rulesVersion) { _, _ in m.refilter() }
         .onChange(of: k.femaleMusic) { _, _ in m.refilter() }
         .onChange(of: k.filterEnabled) { _, _ in m.refilter() }
+    }
+
+    // MARK: Apple Music theme
+
+    /// "Search", the field, and while searching: a close button and Shir | Library.
+    var amHeader: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if !active { Text("Search").font(.system(size: 34, weight: .bold)).foregroundStyle(.white).transition(.opacity) }
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").font(.body.weight(.medium)).foregroundStyle(.secondary)
+                    TextField("", text: $q, prompt: Text(inLibrary ? "Your Library" : "Artists, Songs, Albums & More").foregroundStyle(Color.white.opacity(0.45)))
+                        .focused($focused).submitLabel(.search).onSubmit { if !inLibrary { submit() } else { focused = false } }
+                        .autocorrectionDisabled().textInputAutocapitalization(.never)
+                    if !q.isEmpty {
+                        Button { q = ""; focused = true } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }.buttonStyle(Press())
+                    }
+                }
+                .font(.system(size: 17)).foregroundStyle(.white)
+                .padding(.horizontal, 14).frame(height: 46)
+                .background(Color(white: 0.13), in: Capsule())
+                .contentShape(Capsule())
+                .onTapGesture { focused = true }
+                if active {
+                    Button { cancel() } label: {
+                        Image(systemName: "xmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                            .frame(width: 46, height: 46).modifier(Glass(shape: Circle()))
+                    }.buttonStyle(Press()).accessibilityLabel("Cancel").transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            if active {
+                Picker("Search in", selection: $inLibrary) {
+                    Text("Shir").tag(false)
+                    Text("Library").tag(true)
+                }.pickerStyle(.segmented)
+                if m.submitted && !q.isEmpty && !inLibrary {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(SearchFilter.allCases, id: \.self) { f in
+                                Button { m.setFilter(f) } label: {
+                                    Text(f == .all ? "Top Results" : f.rawValue).font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(m.filter == f ? Color.black : Color.white)
+                                        .padding(.horizontal, 14).frame(height: 32)
+                                        .background(m.filter == f ? Color.white : Color(white: 0.17), in: Capsule())
+                                }.buttonStyle(Press())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 16).padding(.top, active ? 8 : 12).padding(.bottom, 12)
+        .frame(maxWidth: column + 32).frame(maxWidth: .infinity)
+        .background(amInk.ignoresSafeArea(edges: .top))
+    }
+
+    /// "Recently Searched" with Clear, like the Music app.
+    @ViewBuilder var amRecent: some View {
+        if !recent.items.isEmpty {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Text("Recently Searched").font(.title3.bold())
+                    Spacer()
+                    Button("Clear") { withAnimation { recent.clear() } }.font(.body).foregroundStyle(amAccent)
+                }.padding(.bottom, 8)
+                Divider()
+                ForEach(recent.items) { r in
+                    HStack(spacing: 14) {
+                        Group {
+                            if r.kind == .query { Image(systemName: "magnifyingglass").font(.system(size: 20)).foregroundStyle(.secondary).frame(width: 56, height: 56) }
+                            else { Artwork(url: r.thumb, size: 56, round: r.kind == .artist) }
+                        }
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(r.title).font(.body).foregroundStyle(.white).lineLimit(1)
+                            if !r.subtitle.isEmpty { Text(r.subtitle.replacingOccurrences(of: " • ", with: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+                        }
+                        Spacer(minLength: 8)
+                        if r.kind == .artist || r.kind == .album { Image(systemName: "chevron.right").font(.subheadline.weight(.semibold)).foregroundStyle(.tertiary) }
+                    }
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                    .onTapGesture { openRecent(r) }
+                    .contextMenu { Button(role: .destructive) { withAnimation { recent.remove(r) } } label: { Label("Remove", systemImage: "trash") } }
+                    Divider().padding(.leading, 70)
+                }
+            }.padding(.horizontal, 16)
+        }
+    }
+
+    /// Search in your own library: songs you've favourited, downloaded, played or put in playlists, your playlists,
+    /// downloaded albums and the artists you follow.
+    @ViewBuilder var libraryResults: some View {
+        let (songs, lists, albums, artists) = libraryMatches()
+        if songs.isEmpty && lists.isEmpty && albums.isEmpty && artists.isEmpty {
+            Text("Nothing in your library matches \"\(q)\"").foregroundStyle(.secondary).padding(16)
+        }
+        ForEach(lists) { p in
+            NavigationLink(value: Route.playlist(p.id)) {
+                HStack(spacing: 12) {
+                    Group {
+                        if let a = p.tracks.first?.art { Artwork(url: a, size: 48) }
+                        else { RoundedRectangle(cornerRadius: 6).fill(amCard).frame(width: 48, height: 48).overlay(Image(systemName: "music.note.list").foregroundStyle(.secondary)) }
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(p.name).font(.system(size: 16)).foregroundStyle(.white).lineLimit(1)
+                        Text("Playlist · \(p.tracks.count) songs").font(.system(size: 13)).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }.padding(.horizontal, 16).frame(height: 63).contentShape(Rectangle())
+            }.buttonStyle(Press()).simultaneousGesture(TapGesture().onEnded { focused = false })
+        }
+        ForEach(artists) { a in SearchHitRow(h: .artist(a)) { focused = false } }
+        ForEach(albums) { a in SearchHitRow(h: .album(a)) { focused = false } }
+        ForEach(songs) { t in SearchHitRow(h: .song(t)) { focused = false } }
+    }
+
+    func libraryMatches() -> ([Track], [Playlist], [AlbumItem], [ArtistItem]) {
+        let words = KosherWhitelist.normalize(q).split(separator: " ").map(String.init)
+        func fits(_ text: String) -> Bool { let n = KosherWhitelist.normalize(text); return words.allSatisfy { n.contains($0) } }
+        var seen = Set<String>(), seenAlbums = Set<String>()
+        let songs = (lib.liked + lib.downloads + lib.playlists.flatMap(\.tracks) + lib.recent)
+            .filter { fits($0.title + " " + $0.artistLine + " " + ($0.album?.name ?? "")) && seen.insert($0.id).inserted }
+        let albums = (lib.albums + lib.partAlbums.map(\.album))
+            .filter { fits($0.title + " " + $0.artists.map(\.name).joined(separator: " ")) && seenAlbums.insert($0.id).inserted }
+        return (songs, lib.playlists.filter { fits($0.name) }, albums, lib.followed.filter { fits($0.name) })
     }
 
     // The search box stays at the top while the results scroll under it.
@@ -466,7 +602,7 @@ struct SearchHitRow: View {
             }.buttonStyle(Press())
             if case let .song(t) = h {
                 Menu { TrackMenu(t: t) } label: { Image(systemName: "ellipsis").font(.system(size: 16)).foregroundStyle(.secondary).frame(width: 40, height: 44).contentShape(Rectangle()) }
-                LikeButton(t: t)
+                if Theme.shared.style != .appleMusic { LikeButton(t: t) }
             }
         }
         .padding(.leading, 16).padding(.trailing, 10).frame(height: 63)

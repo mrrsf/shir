@@ -1453,14 +1453,28 @@ struct SpotifyThemePage: View {
         }
         .task {
             guard !loaded else { return }
-            let r = (try? await Backend.shared.search(query, "song")) ?? SearchResults()
-            withAnimation(.easeOut(duration: 0.25)) { songs = Kosher.shared.filter(r).songs; loaded = true }
+            await loadThemeSongs(title: title, query: query) { more in withAnimation(.easeOut(duration: 0.25)) { songs += more } }
+            loaded = true
             Backend.shared.prepare(songs)
             if let a = songs.first?.thumb, let c = await Theme.shared.deepColor(a) { withAnimation { tint = c } }
         }
     }
 }
 
+
+/// A category page's songs: all of the category's searches at once (the same ones as the Home chips), through the kosher
+/// filter, no repeats, handed over as each search comes back. One search alone left some categories with 2 songs.
+@MainActor func loadThemeSongs(title: String, query: String, _ add: @escaping ([Track]) -> Void) async {
+    let queries = SpotifyHome.chipQueries[title] ?? [query, query + " songs", query + " music"]
+    var seen = Set<String>()
+    await withTaskGroup(of: SearchResults.self) { g in
+        for q in queries { g.addTask { @MainActor in (try? await Backend.shared.search(q, "song")) ?? SearchResults() } }
+        for await r in g {
+            let more = Kosher.shared.filter(r).songs.filter { seen.insert($0.id).inserted }
+            if !more.isEmpty { add(more) }
+        }
+    }
+}
 
 /// Opens the single/album page a song belongs to, at once; the page finds the album itself. Music videos play in the player card.
 @MainActor func openAlbum(_ t: Track, orElse: @escaping () -> Void) {
