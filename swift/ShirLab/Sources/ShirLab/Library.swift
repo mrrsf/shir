@@ -136,6 +136,19 @@ final class Library: ObservableObject {
         }
     }
     func removeDownload(_ t: Track) { downloads.removeAll { $0.id == t.id }; try? FileManager.default.removeItem(at: fileURL(t.id)) }
+    /// Removes several downloads at once. A whole album you take songs out of goes back to being a part album.
+    func removeDownloads(_ ts: [Track]) {
+        let ids = Set(ts.map(\.id)), gone = Set(ts.compactMap { $0.album?.id })
+        downloads.removeAll { ids.contains($0.id) }
+        albums.removeAll { gone.contains($0.id) }
+        ids.forEach { try? FileManager.default.removeItem(at: fileURL($0)) }
+    }
+    func unlike(_ ts: [Track]) { let ids = Set(ts.map(\.id)); liked.removeAll { ids.contains($0.id) } }
+    func remove(_ ts: [Track], from p: Playlist) {
+        guard let i = playlists.firstIndex(where: { $0.id == p.id }) else { return }
+        let ids = Set(ts.map(\.id))
+        playlists[i].tracks.removeAll { ids.contains($0.id) }
+    }
 
     /// Keeps the non-download audio cache under ~300 MB (oldest first).
     func trimCache(limit: Int = 300 * 1024 * 1024) {

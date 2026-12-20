@@ -921,6 +921,8 @@ struct SpotifyLibrary: View {
     @LabState private var grid = true
     @LabState private var searching = false
     @LabState private var q = ""
+    @LabState private var order = UserDefaults.standard.integer(forKey: "sort.library")   // 0 recents, 1 alphabetical, 2 creator
+    static let orders = ["Recents", "Alphabetical", "Creator"]
     enum Entry: Identifiable { case liked, downloads, playlist(Playlist), artist(ArtistItem), album(AlbumItem)
         var id: String { switch self { case .liked: return "liked"; case .downloads: return "dl"; case let .playlist(p): return p.id; case let .artist(a): return a.id; case let .album(a): return "al-" + a.id } }
         var title: String { switch self { case .liked: return "Liked Songs"; case .downloads: return "Downloaded"; case let .playlist(p): return p.name; case let .artist(a): return a.name; case let .album(a): return a.title } }
@@ -943,6 +945,13 @@ struct SpotifyLibrary: View {
         if filter == nil || filter == 0 { e += lib.playlists.map { .playlist($0) } }
         if filter == nil || filter == 2 { e += lib.albums.map { .album($0) } + lib.partAlbums.map { .album($0.album) } }
         if filter == nil || filter == 1 { e += lib.followed.map { .artist($0) } }
+        if order != 0 {
+            // Liked Songs and Downloaded stay pinned on top, like Spotify.
+            let pinned = e.filter { $0.id == "liked" || $0.id == "dl" }
+            let rest = e.filter { p in !pinned.contains { $0.id == p.id } }
+            let key: (Entry) -> String = order == 1 ? { $0.title } : { creator($0) + "\u{1}" + $0.title }
+            e = pinned + rest.sorted { key($0).localizedStandardCompare(key($1)) == .orderedAscending }
+        }
         return q.isEmpty ? e : e.filter { $0.title.localizedCaseInsensitiveContains(q) }
     }
     var body: some View {
@@ -975,7 +984,11 @@ struct SpotifyLibrary: View {
                     }.pageEdge()
                 }.foregroundStyle(.white)
                 HStack {
-                    Label("Recents", systemImage: "arrow.up.arrow.down").font(.subheadline)
+                    Menu {
+                        Picker("Sort by", selection: Binding(get: { order }, set: { v in withAnimation { order = v }; UserDefaults.standard.set(v, forKey: "sort.library") })) {
+                            ForEach(Array(Self.orders.enumerated()), id: \.offset) { i, t in Text(t).tag(i) }
+                        }
+                    } label: { Label(Self.orders[min(order, Self.orders.count - 1)], systemImage: "arrow.up.arrow.down").font(.subheadline) }
                     Spacer()
                     Button { withAnimation { grid.toggle() } } label: { Image(systemName: grid ? "list.bullet" : "square.grid.2x2") }
                 }.foregroundStyle(.white).pageEdge()
@@ -996,6 +1009,14 @@ struct SpotifyLibrary: View {
     }
     func route(_ e: Entry) -> Route {
         switch e { case .liked: return .liked; case .downloads: return .downloads; case let .playlist(p): return .playlist(p.id); case let .artist(a): Hints.note(a); return .artist(a.id, a.name); case let .album(a): Hints.note(a); return .album(a.id) }
+    }
+    /// Who made it, for "Creator" order: your own playlists come first (empty), then artists and albums by artist name.
+    func creator(_ e: Entry) -> String {
+        switch e {
+        case .liked, .downloads, .playlist: return ""
+        case let .artist(a): return a.name
+        case let .album(a): return a.artists.first?.name ?? ""
+        }
     }
     func subtitle(_ e: Entry) -> String {
         switch e {
@@ -1185,12 +1206,19 @@ struct SpotifyAlbum: View {
 struct SpotifySongList: View {
     let songs: [Track]
     var playlist: Playlist? = nil
+    /// While set, tapping a row ticks it instead of playing it.
+    var picked: Binding<Set<String>>? = nil
     @ObservedObject var now = NowID.shared
     @ObservedObject var lib = Library.shared
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 14) {
             ForEach(Array(songs.enumerated()), id: \.offset) { i, t in
                 HStack(spacing: 12) {
+                    if let picked {
+                        let on = picked.wrappedValue.contains(t.id)
+                        Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
+                            .foregroundStyle(on ? spGreen : spGray).transition(.move(edge: .leading).combined(with: .opacity))
+                    }
                     Artwork(url: t.art, size: 48).clipShape(RoundedRectangle(cornerRadius: 3))
                     VStack(alignment: .leading, spacing: 3) {
                         Text(t.title).font(.system(size: 16)).foregroundStyle(now.playing(t.id) ? spGreen : .white).lineLimit(1)
@@ -1200,7 +1228,9 @@ struct SpotifySongList: View {
                         }
                     }
                     Spacer(minLength: 8)
-                    if let p = playlist {
+                    if picked != nil {
+                        EmptyView()
+                    } else if let p = playlist {
                         Menu {
                             TrackMenu(t: t)
                             Button(role: .destructive) { lib.remove(t, from: p) } label: { Label("Remove from this playlist", systemImage: "minus.circle") }
@@ -1210,7 +1240,12 @@ struct SpotifySongList: View {
                     }
                 }
                 .contentShape(Rectangle())
-                .onTapGesture { Player.shared.play(songs, at: i) }
+                .onTapGesture {
+                    if let picked {
+                        if picked.wrappedValue.contains(t.id) { picked.wrappedValue.remove(t.id) } else { picked.wrappedValue.insert(t.id) }
+                        Haptics.tab()
+                    } else { Player.shared.play(songs, at: i) }
+                }
             }
         }
     }
@@ -1227,15 +1262,47 @@ struct MoreButton: View {
     }
 }
 
+/// How a song list is ordered. Each page remembers its own choice.
+enum SongSort: String, CaseIterable {
+    case added, title, artist, album
+    var label: String { switch self { case .added: return "Recently added"; case .title: return "Title"; case .artist: return "Artist"; case .album: return "Album" } }
+    func apply(_ songs: [Track]) -> [Track] {
+        let key: (Track) -> String
+        switch self {
+        case .added: return songs
+        case .title: key = { $0.title }
+        case .artist: key = { $0.artistLine }
+        case .album: key = { $0.album?.name ?? "" }
+        }
+        // Ties keep the list's own order (so an album's songs stay in track order).
+        return songs.enumerated().sorted { x, y in
+            let r = key(x.element).localizedStandardCompare(key(y.element))
+            return r == .orderedSame ? x.offset < y.offset : r == .orderedAscending
+        }.map(\.element)
+    }
+}
+
 /// Header + actions shared by the list pages.
 struct SpotifyListShell<Art: View>: View {
     let title: String; let subtitle: String; let tint: Color; let songs: [Track]
     var playlist: Playlist? = nil
     var extra: AnyView? = nil
+    /// Set to let the page be sorted; the choice is saved under this name.
+    var sortKey: String? = nil
+    /// Set to let several songs be picked and taken off the page at once.
+    var removal: (label: String, run: @MainActor ([Track]) -> Void)? = nil
     @ViewBuilder let art: () -> Art
     @ObservedObject var lib = Library.shared
     @Environment(\.horizontalSizeClass) private var hsc
+    @LabState private var sortChoice: SongSort?
+    @LabState private var picked: Set<String>?
+    @LabState private var confirming = false
+    var sort: SongSort {
+        sortChoice ?? sortKey.flatMap { UserDefaults.standard.string(forKey: "sort." + $0) }.flatMap(SongSort.init) ?? .added
+    }
+    var shown: [Track] { sort.apply(songs) }
     var body: some View {
+        let shown = shown
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 art().frame(width: hsc == .regular ? 240 : 210, height: hsc == .regular ? 240 : 210)
@@ -1249,16 +1316,26 @@ struct SpotifyListShell<Art: View>: View {
                         Image(systemName: all ? "arrow.down.circle.fill" : "arrow.down.circle").font(.system(size: 26)).foregroundStyle(all ? spGreen : spGray)
                     }
                     if let extra { extra }
+                    if let key = sortKey {
+                        Menu {
+                            Picker("Sort by", selection: Binding(get: { sort }, set: { v in
+                                withAnimation(.easeOut(duration: 0.2)) { sortChoice = v }
+                                UserDefaults.standard.set(v.rawValue, forKey: "sort." + key)
+                            })) {
+                                ForEach(SongSort.allCases, id: \.self) { Text($0.label).tag($0) }
+                            }
+                        } label: { Image(systemName: "arrow.up.arrow.down").font(.system(size: 22)).foregroundStyle(sort == .added ? spGray : spGreen).frame(width: 30, height: 30) }
+                    }
                     Spacer()
                     Button { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) } label: {
                         Image(systemName: "shuffle").font(.system(size: 24)).foregroundStyle(Player.shared.shuffle ? spGreen : spGray)
                     }
-                    Button { Player.shared.shuffle = false; Player.shared.play(songs) } label: {
+                    Button { Player.shared.shuffle = false; Player.shared.play(shown) } label: {
                         Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.black)
                             .frame(width: 54, height: 54).background(spGreen, in: Circle())
                     }
                 }.buttonStyle(Press()).disabled(songs.isEmpty)
-                SpotifySongList(songs: songs, playlist: playlist).padding(.top, 6)
+                SpotifySongList(songs: shown, playlist: playlist, picked: picked == nil ? nil : Binding(get: { picked ?? [] }, set: { picked = $0 })).padding(.top, 6)
                 if songs.isEmpty { Text("Nothing here yet.").foregroundStyle(spGray).padding(.top, 20) }
             }
             .pageEdge().padding(.bottom, 120)
@@ -1268,6 +1345,33 @@ struct SpotifyListShell<Art: View>: View {
         .background(spBase)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                if removal != nil, !songs.isEmpty {
+                    if let sel = picked {
+                        Button(sel.count == songs.count ? "None" : "All") { picked = sel.count == songs.count ? [] : Set(songs.map(\.id)) }
+                        Button(role: .destructive) { confirming = true } label: { Image(systemName: "trash") }
+                            .tint(.red).disabled(sel.isEmpty)
+                        Button("Done") { withAnimation { picked = nil } }.bold()
+                    } else {
+                        Button("Select") { withAnimation { picked = [] } }
+                    }
+                }
+            }
+        }
+        .confirmationDialog(removalTitle, isPresented: $confirming, titleVisibility: .visible) {
+            if let removal, let sel = picked {
+                Button(removal.label, role: .destructive) {
+                    removal.run(songs.filter { sel.contains($0.id) })
+                    withAnimation { picked = nil }
+                }
+            }
+        }
+        .onChange(of: songs.count) { if songs.isEmpty { picked = nil } }
+    }
+    var removalTitle: String {
+        let n = picked?.count ?? 0
+        return n == 1 ? "1 song selected" : "\(n) songs selected"
     }
 }
 
@@ -1279,7 +1383,13 @@ struct SpotifyListPage: View {
         let songs = kind == .liked ? lib.liked : kind == .downloads ? lib.downloads : lib.recent
         let title = kind == .liked ? "Liked Songs" : kind == .downloads ? "Downloaded" : "Recently played"
         let tint = kind == .liked ? Color(red: 0.3, green: 0.2, blue: 0.75) : kind == .downloads ? Color(red: 0.05, green: 0.4, blue: 0.25) : Color(red: 0.3, green: 0.3, blue: 0.33)
-        SpotifyListShell(title: title, subtitle: "\(songs.count) songs", tint: tint, songs: songs) {
+        let removal: (label: String, run: @MainActor ([Track]) -> Void)? = switch kind {
+            case .liked: ("Remove from Liked Songs", { lib.unlike($0) })
+            case .downloads: ("Remove downloads", { lib.removeDownloads($0) })
+            case .recent: nil
+        }
+        SpotifyListShell(title: title, subtitle: "\(songs.count) songs", tint: tint, songs: songs,
+                         sortKey: kind == .recent ? nil : kind == .liked ? "liked" : "downloads", removal: removal) {
             switch kind {
             case .liked: LinearGradient(colors: [Color(red: 0.27, green: 0.13, blue: 0.95), Color(red: 0.6, green: 0.75, blue: 0.95)], startPoint: .topLeading, endPoint: .bottomTrailing)
                 .overlay(Image(systemName: "heart.fill").font(.system(size: 70)).foregroundStyle(.white))
@@ -1308,7 +1418,8 @@ struct SpotifyPlaylistPage: View {
                                     Button { newName = p.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
                                     Button(role: .destructive) { lib.deletePlaylist(p); dismiss() } label: { Label("Delete playlist", systemImage: "trash") }
                                 } label: { Image(systemName: "ellipsis").font(.system(size: 22)).foregroundStyle(spGray).frame(width: 30, height: 30) }
-                             })) {
+                             }),
+                             sortKey: "playlist." + p.id, removal: ("Remove from this playlist", { lib.remove($0, from: p) })) {
                 let arts = Array(p.tracks.map(\.thumb).prefix(4))
                 if arts.count >= 4 {
                     VStack(spacing: 0) {
