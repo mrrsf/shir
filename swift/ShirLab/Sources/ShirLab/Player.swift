@@ -372,7 +372,7 @@ final class Player: ObservableObject {
                 }
                 total += 1; quiet += 1
                 if let job, job.written != bytes { bytes = job.written; quiet = 0 }
-                guard quiet >= (self.videoOn ? 200 : 80) || total >= (self.longId == t.id ? 80 : 300) else { continue }      // a video needs longer to get going
+                guard quiet >= (self.videoOn ? 200 : 80) || total >= (self.longId == t.id ? 50 : 300) else { continue }      // a video needs longer to get going
                 self.logPlayerState(t, item, job)
                 if quiet >= 80, self.longId != t.id, let job, !job.done { job.fail("download stuck") }   // the retry starts a new one
                 self.recover(t, at: from)
@@ -384,7 +384,7 @@ final class Player: ObservableObject {
         installPlayer()
         resumeAt = (t.id, at)
         if longId == t.id {
-            Backend.shared.addLog("long song \(t.id): didn't start, using the normal way")
+            Backend.shared.addLog("quick start \(t.id): didn't start, using the normal way")
             noLong.insert(t.id); longId = nil; longSong = nil; streamJob?.gentle = false
             start(again: true); return
         }
@@ -777,7 +777,8 @@ final class Player: ObservableObject {
            let link = job.link, let head = job.head, let long = LongSong.make(head, link, length: job.length) {
             longSong = long.loader; longId = t0.id; streamJob = job; job.gentle = true
             player.automaticallyWaitsToMinimizeStalling = true
-            Backend.shared.addLog("long song \(t0.id): starting before it's downloaded")
+            if let d = LongSong.length(head), d > 1 { durations[t.id] = d; durations[t0.id] = d; if current?.id == t0.id { duration = d } }
+            Backend.shared.addLog("quick start \(t0.id): playing before it's downloaded")
             return long.item
         }
         let loader = StreamLoader(job: job)

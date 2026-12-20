@@ -1,12 +1,14 @@
 import AVFoundation
 
-/// Long songs (a 10-minute medley) start at once, before they've downloaded.
-/// YouTube's audio files are in fragments, and iOS reads through all of one before playing it, so a long song only
-/// started when most of it was in. Its first bytes hold an index of every fragment, though: from that we write a small
+/// Songs start at once, before they've downloaded.
+/// YouTube's audio files are in fragments, and iOS reads through all of one before playing it, so a song only
+/// started once all of it was in (1-2 s for a normal song, much longer for a medley). Its first bytes hold an index of every fragment, though: from that we write a small
 /// HLS playlist pointing at the same file, and iOS starts after the first fragment. The normal download carries on
 /// behind it for next time. If anything about this doesn't work, Player goes back to the normal way.
 final class LongSong: NSObject, AVAssetResourceLoaderDelegate {
-    static let from = 5_500_000        // bytes, about 6 minutes; shorter songs are in so fast that it makes no difference
+    /// Every song bigger than this starts this way. It used to be only songs over 6 minutes, on the idea that shorter ones
+    /// download so fast it makes no difference - but iOS still waited for the whole file, 1-2 s on every new song.
+    static let from = 300_000          // bytes, about 20 seconds of audio
     private let text: Data
     private init(_ t: String) { text = Data(t.utf8) }
 
