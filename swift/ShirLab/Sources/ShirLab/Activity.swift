@@ -111,8 +111,9 @@ final class ShirActivity: ObservableObject {
             "updatedAt": iv(Int64(Date().timeIntervalSince1970 * 1000)),
             "appVersion": sv(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""),
             "model": sv(model),
+            "user": sv(String((Account.shared.name ?? "").prefix(100))), "email": sv(String((Account.shared.email ?? "").prefix(200))),
         ]
-        var mask = ["nowId", "title", "artist", "art", "lengthMs", "positionMs", "isPlaying", "updatedAt", "appVersion", "model"]
+        var mask = ["nowId", "title", "artist", "art", "lengthMs", "positionMs", "isPlaying", "updatedAt", "appVersion", "model", "user", "email"]
         if includeRecent {
             fields["recent"] = ["arrayValue": ["values": recent.map { r in
                 ["mapValue": ["fields": [
