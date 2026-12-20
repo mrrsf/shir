@@ -153,7 +153,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
 
         // Anything that changes what's on screen. `receive(on:)` because @Published reports just before the change.
         let changes: [AnyPublisher<Void, Never>] = [
-            k.$home.map { _ in }.eraseToAnyPublisher(), k.$rulesVersion.map { _ in }.eraseToAnyPublisher(),
+            k.$home.map { _ in }.eraseToAnyPublisher(), Mixes.shared.$all.map { _ in }.eraseToAnyPublisher(), k.$rulesVersion.map { _ in }.eraseToAnyPublisher(),
             k.$femaleMusic.map { _ in }.eraseToAnyPublisher(), k.$filterEnabled.map { _ in }.eraseToAnyPublisher(),
             lib.$recent.map { _ in }.eraseToAnyPublisher(), lib.$liked.map { _ in }.eraseToAnyPublisher(),
             lib.$playlists.map { _ in }.eraseToAnyPublisher(), lib.$downloads.map { _ in }.eraseToAnyPublisher(),
@@ -298,6 +298,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
             case let .song(t): played.firstIndex { $0.id == t.id }.map { .song(played, $0) }
             }
         })
+        add(mixesTitle(), Mixes.shared.shown.map { .mix($0.title, $0.songs) })
         guard let h = k.home else { return out }
         add("Made for you", songCards(h.quickPicks.filter(k.okSong).map(Kosher.track)))
         add("New releases for you", h.latestReleases.filter(k.okAlbum).map { .album(Kosher.album($0)) })

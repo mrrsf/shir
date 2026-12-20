@@ -36,6 +36,7 @@ struct BloomSize {
 struct BloomHome: View {
     @ObservedObject var k = Kosher.shared
     @ObservedObject var lib = Library.shared
+    @ObservedObject var mixes = Mixes.shared
     var body: some View {
         GeometryReader { g in
             let sz = BloomSize(width: g.size.width), card = sz.card(height: g.size.height)
@@ -63,6 +64,19 @@ struct BloomHome: View {
                         if !tops.isEmpty {
                             BloomShelf(title: "Top Picks for You") {
                                 ForEach(Array(tops.enumerated()), id: \.offset) { i, t in BloomPickCard(t: t, list: tops, i: i, width: min(320, card * 1.55)) }
+                            }
+                        }
+                        let made = mixes.shown
+                        if !made.isEmpty {
+                            BloomShelf(title: mixesTitle()) {
+                                ForEach(made) { m in
+                                    NavigationLink(value: Route.mix(m.id)) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            MixCover(m: m, size: card).clipShape(RoundedRectangle(cornerRadius: 10)).padding(.bottom, 6)
+                                            Text(m.subtitle).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                                        }.frame(width: card, alignment: .leading)
+                                    }.buttonStyle(Press())
+                                }
                             }
                         }
                         if !lib.recent.isEmpty {
@@ -108,7 +122,7 @@ struct BloomHome: View {
         }
         .background(bloomInk)
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { if k.home == nil { k.loadHome() }; if k.pendingHome != nil { k.applyPending() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) } }
+        .onAppear { if k.home == nil { k.loadHome() }; if k.pendingHome != nil { k.applyPending() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) }; mixes.refreshIfNeeded() }
     }
 }
 

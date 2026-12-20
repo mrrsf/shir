@@ -9,16 +9,24 @@ import Foundation
     private var playKey = ""
     private var pending: [[String: Any]] = (UserDefaults.standard.array(forKey: "playLogPending") as? [[String: Any]]) ?? []
     private var sending = false
+    private var last: (t: Track, time: Double)?   // the song playing and how far it got, to notice skips
 
     /// A new play has started (a new song, or the same one again with repeat).
-    func newPlay(_ t: Track) { playKey = t.id + "@" + String(Int(Date().timeIntervalSince1970)) }
+    func newPlay(_ t: Track) {
+        // The one before was turned off after a few seconds, before it counted: a skip (it helps the mixes leave it out).
+        if let l = last, counted != playKey, playKey.hasPrefix(l.t.id + "@"), l.time >= 3 { PlayHistory.shared.add(l.t, skip: true) }
+        last = nil
+        playKey = t.id + "@" + String(Int(Date().timeIntervalSince1970))
+    }
 
     /// Called as the song plays.
     func tick(_ t: Track, time: Double, length: Double, video: Bool) {
         guard !playKey.isEmpty, playKey.hasPrefix(t.id + "@"), counted != playKey else { return }
+        last = (t, time)
         let need = length > 0 ? min(30, length * 0.5) : 30
         guard time >= need else { return }
         counted = playKey
+        PlayHistory.shared.add(t, skip: false)
         let iso = ISO8601DateFormatter().string(from: Date())
         let e: [String: Any] = [
             "songId": t.id, "title": t.title, "artists": t.artists.map(\.name), "artistIds": t.artists.map(\.id),

@@ -4,7 +4,7 @@ import ShirKosher
 
 let gold = Color(red: 0.88, green: 0.75, blue: 0.53)
 
-enum Route: Hashable { case artist(String, String), album(String), songAlbum(Track), playlist(String), liked, downloads, recent, theme(String, String), discography(String, [AlbumItem]), allSongs(String, [Track]) }
+enum Route: Hashable { case artist(String, String), album(String), songAlbum(Track), playlist(String), liked, downloads, recent, theme(String, String), discography(String, [AlbumItem]), allSongs(String, [Track]), mix(String) }
 
 /// One navigation path per tab, so anything (player, mini player) can open an artist page.
 @MainActor final class Nav: ObservableObject {
@@ -360,6 +360,7 @@ struct SongCard: View {
         case let .songAlbum(t): AlbumView(id: "", song: t)
         case let .discography(name, albums): DiscographyView(name: name, albums: albums)
         case let .allSongs(name, songs): AllSongsView(name: name, songs: songs)
+        case let .mix(id): MixPage(id: id)
         case let .playlist(id): if Theme.shared.style == .spotify { SpotifyPlaylistPage(id: id) } else { PlaylistView(id: id) }
         case .liked: if Theme.shared.style == .spotify { SpotifyListPage(kind: .liked) } else { TrackListView(title: "Liked songs") { Library.shared.liked } }
         case .downloads: if Theme.shared.style == .spotify { SpotifyListPage(kind: .downloads) } else { TrackListView(title: "Downloads") { Library.shared.downloads } }
@@ -969,6 +970,7 @@ struct MiniPlayer: View {
 struct HomeView: View {
     @ObservedObject var k = Kosher.shared
     @ObservedObject var lib = Library.shared
+    @ObservedObject var mixes = Mixes.shared
     @ObservedObject var th = Theme.shared
     var body: some View {
         if th.style == .bloom { BloomHome() } else if th.style == .spotify { SpotifyHome() } else { classic }
@@ -995,6 +997,8 @@ struct HomeView: View {
                     if let h = k.home {
                         let plan = HomePlan(h, tiles: 12, picks: 12, hero: false, played: lib.recent.prefix(15).map { .song($0) })
                         if !plan.tiles.isEmpty { SpeedDial(items: plan.tiles) }
+                        let mixes = Mixes.shared.shown
+                        if !mixes.isEmpty { Shelf(title: mixesTitle()) { ForEach(mixes) { MixCard(m: $0) } } }
                         if !plan.picks.isEmpty {
                             VStack(alignment: .leading, spacing: 10) {
                                 Text("Quick picks").font(.title2.weight(.semibold)).foregroundStyle(th.accent).padding(.horizontal)
@@ -1030,7 +1034,7 @@ struct HomeView: View {
         }
         .background(th.surface)
         .navigationTitle("Home")
-        .onAppear { if k.home == nil { k.loadHome() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) } }
+        .onAppear { if k.home == nil { k.loadHome() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) }; mixes.refreshIfNeeded() }
         .onChange(of: k.home?.quickPicks.first?.id) { _, _ in if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) } }
     }
 }

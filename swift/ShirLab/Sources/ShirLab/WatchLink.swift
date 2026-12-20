@@ -59,6 +59,7 @@ import WatchConnectivity
         }
         add("recent", "Recently played", l.recent); add("liked", "Liked Songs", l.liked); add("downloads", "Downloaded", l.downloads)
         for pl in l.playlists.prefix(40) { add("p:" + pl.id, pl.name, pl.tracks) }
+        for m in Mixes.shared.shown { add("x:" + m.id, m.title, m.songs) }
         for m in Kosher.shared.home?.mixes ?? [] { add("m:" + m.title, m.title, songs("m:" + m.title)) }
         d["lists"] = lists
         return d
@@ -75,6 +76,7 @@ import WatchConnectivity
         case "queue": let p = Player.shared; return Array(p.queue.dropFirst(p.index).prefix(60))
         default:
             if key.hasPrefix("p:") { return l.playlists.first { $0.id == key.dropFirst(2) }?.tracks ?? [] }
+            if key.hasPrefix("x:") { return Mixes.shared.mix(String(key.dropFirst(2)))?.songs ?? [] }
             if key.hasPrefix("m:") { return (k.home?.mixes.first { $0.title == key.dropFirst(2) }?.songs ?? []).filter(k.okSong).map(Kosher.track) }
             return []
         }

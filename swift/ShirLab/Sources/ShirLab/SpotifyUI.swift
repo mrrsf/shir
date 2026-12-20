@@ -21,6 +21,7 @@ let spGray = Color(red: 0.70, green: 0.70, blue: 0.70)       // #B3B3B3
 struct SpotifyHome: View {
     @ObservedObject var k = Kosher.shared
     @ObservedObject var lib = Library.shared
+    @ObservedObject var mixes = Mixes.shared
     @LabState private var chip: Int?
     @LabState private var chipSongs: [Track] = []
     @LabState private var chipAlbums: [AlbumItem] = []
@@ -94,6 +95,8 @@ struct SpotifyHome: View {
                             }
                         }
                     }
+                    let mixes = Mixes.shared.shown
+                    if !mixes.isEmpty { SpShelf(title: mixesTitle()) { ForEach(mixes) { SpMixCard(m: $0) } } }
                     if let a = plan.hero { SpotifyNewRelease(a: a) }
                     else if let t = plan.heroSong { SpotifyFeature(t: t, list: [t] + plan.picks) }
                     if !plan.latest.isEmpty { SpShelf(title: "New releases for you") { ForEach(plan.latest) { SpAlbumCard(a: $0) } } }
@@ -125,7 +128,7 @@ struct SpotifyHome: View {
         .modifier(PullUpRefresh { await k.refreshNow() })
         .background(spBase)
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { if k.home == nil { k.loadHome() }; if k.pendingHome != nil { k.applyPending() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) } }
+        .onAppear { if k.home == nil { k.loadHome() }; if k.pendingHome != nil { k.applyPending() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) }; mixes.refreshIfNeeded() }
     }
     /// Several searches per category so each chip fills up (dozens of songs, all through the kosher filter),
     /// shown as they arrive. The home feed's own mix for the category goes first.
