@@ -376,7 +376,8 @@ struct SpotifyPlayer: View {
                     Spacer(minLength: 0)
                     cover(t, art, video: CGSize(width: min(w, 640) - (w < 430 ? 32 : 48), height: max(art, 160)), videoButton: false)
                     Spacer(minLength: 0)
-                    HStack { SwitchToVideo(inset: false); Spacer(minLength: 0) }      // like Spotify: under the cover, above the title
+                    // Centred under the cover with room around it (it used to sit against the cover's corner).
+                    SwitchToVideo(inset: false).padding(.top, 16)
                     controls(t)
                     Spacer(minLength: 0)
                 }
@@ -393,6 +394,8 @@ struct SpotifyPlayer: View {
             .onGeometryChange(for: Bool.self) { $0.frame(in: .named("player")).minY < -(g.size.height * 0.8) } action: { v in
                 withAnimation(.easeInOut(duration: 0.2)) { pinned = v }
             }
+            // Pulling down closes the player only from the top of the page, never from the lyrics or the queue.
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .named("player")).minY > -4 } action: { PlayerDrag.shared.atTop = $0 }
             // The system already keeps the camera side clear; don't add our margin on top of it.
             .padding(.leading, g0.safeAreaInsets.leading >= 40 ? 4 : w < 430 ? 16 : 24).padding(.trailing, w < 430 ? 16 : side ? 32 : 24)
             .frame(maxWidth: side ? .infinity : 640).frame(maxWidth: .infinity)
@@ -401,6 +404,7 @@ struct SpotifyPlayer: View {
             }
             .overlay(alignment: .top) { if pinned, !showLyrics, !showQueue, let t = p.current { pinnedBar(t).transition(.opacity) } }
         }
+        .onChange(of: showLyrics || showQueue, initial: true) { _, v in PlayerDrag.shared.inList = v }
         .background(LinearGradient(colors: [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .preferredColorScheme(.dark)
     }

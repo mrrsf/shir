@@ -141,6 +141,13 @@ struct ClassicShelves: View {
 /// Pull the full-screen player down to close it, like Spotify: it follows the finger and closes past ~140 pt or on a
 /// quick flick; otherwise it springs back. Only a drag that starts in the top part (artwork, title) counts, so the
 /// lyrics and queue further down still scroll normally.
+/// Whether pulling the player down may close it: only with the page at its top, and not in full-screen lyrics or the queue.
+@MainActor final class PlayerDrag {
+    static let shared = PlayerDrag()
+    var atTop = true, inList = false
+    var allowed: Bool { atTop && !inList }
+}
+
 struct PullDownToClose: ViewModifier {
     @Environment(\.dismiss) private var dismiss
     @LabState private var y: CGFloat = 0
@@ -152,7 +159,7 @@ struct PullDownToClose: ViewModifier {
             .simultaneousGesture(
                 DragGesture(minimumDistance: 14, coordinateSpace: .global)
                     .onChanged { v in
-                        if !on { on = v.startLocation.y < h * 0.6 && v.translation.height > abs(v.translation.width) }
+                        if !on { on = PlayerDrag.shared.allowed && v.startLocation.y < h * 0.6 && v.translation.height > abs(v.translation.width) }
                         if on { y = max(0, v.translation.height) }
                     }
                     .onEnded { v in
