@@ -7,6 +7,11 @@ import ShirKosher
 // MARK: Moving artwork
 
 /// The slowly flowing colour artwork Apple uses for its mixes (New Music, Favourites…), in one hue per mix.
+extension Array {
+    /// The same items, rotated round by n places (used to move the colours of the mix artwork about).
+    func shifted(by n: Int) -> [Element] { guard !isEmpty else { return self }; let k = ((n % count) + count) % count; return Array(self[k...] + self[..<k]) }
+}
+
 struct AMMixArt: View {
     let hue: Double
     var title: String? = nil
@@ -19,10 +24,11 @@ struct AMMixArt: View {
                 c(0.01, 0.55, 0.98), c(0.04, 0.95, 0.86), c(-0.01, 0.4, 1)]
     }
     static func points(_ t: Double) -> [SIMD2<Float>] {
+        // Speeds of 0.5–0.9 radians a second: a slow, clearly visible flow, like the Music app's mix artwork.
         func w(_ a: Double, _ s: Double) -> Float { Float(sin(t * s + a)) }
-        return [SIMD2(0, 0), SIMD2(0.5 + 0.18 * w(0, 0.31), 0), SIMD2(1, 0),
-                SIMD2(0, 0.5 + 0.18 * w(1, 0.27)), SIMD2(0.5 + 0.22 * w(2, 0.23), 0.5 + 0.22 * w(3, 0.29)), SIMD2(1, 0.5 + 0.18 * w(4, 0.33)),
-                SIMD2(0, 1), SIMD2(0.5 + 0.18 * w(5, 0.21), 1), SIMD2(1, 1)]
+        return [SIMD2(0, 0), SIMD2(0.5 + 0.3 * w(0, 0.71), 0), SIMD2(1, 0),
+                SIMD2(0, 0.5 + 0.3 * w(1, 0.63)), SIMD2(0.5 + 0.32 * w(2, 0.53), 0.5 + 0.32 * w(3, 0.67)), SIMD2(1, 0.5 + 0.3 * w(4, 0.79)),
+                SIMD2(0, 1), SIMD2(0.5 + 0.3 * w(5, 0.59), 1), SIMD2(1, 1)]
     }
     var body: some View {
         GeometryReader { g in
@@ -30,7 +36,8 @@ struct AMMixArt: View {
                 TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !animate)) { tl in
                     let t = tl.date.timeIntervalSinceReferenceDate
                     if #available(iOS 18.0, *) {
-                        MeshGradient(width: 3, height: 3, points: Self.points(t), colors: Self.colors(hue))
+                        // The colours turn too, so the light and dark patches swap places as it flows.
+                        MeshGradient(width: 3, height: 3, points: Self.points(t), colors: Self.colors(hue + 0.025 * sin(t * 0.35)).shifted(by: Int(t / 6)))
                     } else {
                         let c = Self.colors(hue)
                         LinearGradient(colors: [c[1], c[4], c[7]], startPoint: UnitPoint(x: 0.5 + 0.5 * sin(t / 5), y: 0), endPoint: UnitPoint(x: 0.5 - 0.5 * sin(t / 6), y: 1))
@@ -106,7 +113,11 @@ struct AMListShell<Art: View>: View {
                 HStack(alignment: .top, spacing: 0) {
                     ScrollView {
                         VStack(spacing: 0) {
-                            if header == .fullBleed { top(w * 0.42).padding(.horizontal, -24).padding(.top, -24) }
+                            if header == .fullBleed {
+                                top(w * 0.42).padding(.horizontal, -24).padding(.top, -24)
+                                    // Fades into the page on the right too, so there's no hard edge where the songs start.
+                                    .mask(LinearGradient(stops: [.init(color: .black, location: 0.72), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+                            }
                             else { inset(min(w * 0.3, h - 300, 330)) }
                             titleBlock(.center).padding(.top, header == .fullBleed ? 0 : 18)
                             buttons.padding(.top, 18)
@@ -676,6 +687,45 @@ struct AMSongLink: View {
         .contextMenu {
             Button { Player.shared.play(list, at: list.firstIndex { $0.id == t.id } ?? 0) } label: { Label("Play", systemImage: "play.fill") }
             TrackMenu(t: t)
+        }
+    }
+}
+
+// MARK: Credits
+
+struct CreditSection: Codable, Identifiable { var title: String; var names: [String]; var id: String { title } }
+
+/// "View Credits": who performed, wrote and produced the song, as its label gave them to YouTube Music.
+struct AMCreditsSheet: View {
+    let t: Track
+    @LabState private var sections: [CreditSection]?
+    var body: some View {
+        NavigationStack {
+            List {
+                HStack(spacing: 12) {
+                    Artwork(url: t.art, size: 56).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(t.title).font(.headline).lineLimit(2)
+                        Text(t.artistLine).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }.listRowBackground(Color.clear)
+                if let sections {
+                    if sections.isEmpty {
+                        Text("The label hasn't shared credits for this song.").foregroundStyle(.secondary)
+                    }
+                    ForEach(sections) { s in
+                        Section(s.title) { ForEach(s.names, id: \.self) { Text($0) } }
+                    }
+                } else {
+                    HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear)
+                }
+            }
+            .navigationTitle("Credits").navigationBarTitleDisplayMode(.inline)
+        }
+        .preferredColorScheme(.dark)
+        .task {
+            let got = (try? await Backend.shared.call("credits", [t.id], as: [CreditSection].self)) ?? []
+            withAnimation { sections = got }
         }
     }
 }

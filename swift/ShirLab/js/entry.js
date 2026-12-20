@@ -488,6 +488,17 @@ async function songVersion(videoId, title, artist, artistId) {
     return mine.find(s => normT(s.title) === want) || mine.find(s => near(normT(s.title))) || null;
   } catch { return null; }
 }
+// A song's credits (performed / written / produced by), from YouTube Music's "View song credits" dialog.
+async function credits(videoId) {
+  try {
+    const r = await yt.actions.execute('/browse', { browseId: 'MPTC' + videoId, client: 'YTMUSIC', parse: false });
+    const secs = r.data?.onResponseReceivedActions?.[0]?.openPopupAction?.popup?.dismissableDialogRenderer?.sections || [];
+    const txt = (x) => (x?.runs || []).map(r => r.text).join('');
+    return secs.map(s => s.dismissableDialogContentSectionRenderer).filter(Boolean)
+      .map(s => ({ title: txt(s.title), names: txt(s.subtitle).split('\n').map(x => x.trim()).filter(Boolean) }))
+      .filter(s => s.title && s.names.length);
+  } catch (e) { log('credits failed: ' + errText(e)); return []; }
+}
 // The music video of a song (the other way round from songVersion): YouTube's own song/video pairing, else a search.
 async function videoVersion(songId, title, artist, artistId, dur) {
   // A music video runs about as long as its song (a little longer for an intro or outro): anything else is another
@@ -628,7 +639,7 @@ const errText2 = errText;
 window.shir = {
   init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
   ready: () => !!yt,
-  search, suggest, artist, album, upNext, prepare, lyrics, songVersion, videoVersion, fullAlbum, lyricsOptions, lyricsOption, videoLink, trueLength, songAlbum, artistMore,
+  search, suggest, artist, album, upNext, prepare, lyrics, songVersion, videoVersion, credits, fullAlbum, lyricsOptions, lyricsOption, videoLink, trueLength, songAlbum, artistMore,
   fetchAudio: (job, id, sabrOnly) => fetchAudio(job, id, sabrOnly).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
   cancel
 };

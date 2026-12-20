@@ -305,7 +305,7 @@ struct LyricsSourceMenu: View {
                 ForEach(s.optionOnlySources, id: \.self) { src in
                     Menu { options(s.options.filter { $0.source == src }) } label: { Label("\(src) (other versions)", systemImage: "ellipsis.circle") }
                 }
-                if cur != nil {
+                if cur != nil && Kosher.shared.isAdminDevice {
                 Divider()
                 Button(role: .destructive) { withAnimation { s.markWrong() } } label: {
                     Label("Wrong lyrics (hide for this song)", systemImage: "exclamationmark.bubble")

@@ -484,6 +484,7 @@ struct AMPlayer: View {
     @ObservedObject var pane = AMPane.shared
     @Environment(\.dismiss) private var dismiss
     @LabState private var sheetFor: Track?
+    @LabState private var creditsFor: Track?
     var body: some View {
         GeometryReader { g in
             let w = g.size.width, h = g.size.height
@@ -521,6 +522,7 @@ struct AMPlayer: View {
             .onChange(of: roomy ? w / 2 : 0, initial: true) { _, x in PlayerDrag.shared.listFromX = x }
         }
         .onAppear { PlayerDrag.shared.atTop = true }
+        .sheet(item: $creditsFor) { AMCreditsSheet(t: $0).presentationDetents([.medium, .large]) }
         .background(AMBackdrop(art: p.current?.art ?? ""))
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
@@ -624,8 +626,11 @@ struct AMPlayer: View {
                     Nav.shared.open(.songAlbum(t))
                 } label: { Label("Album", systemImage: "square.stack") }
             } label: { Label("Go to", systemImage: "arrow.up.right") }
-            Divider()
-            Button(role: .destructive) { Kosher.shared.hideNoSinging(t) } label: { Label("No Singing – Hide This Song", systemImage: "mic.slash") }
+            Button { creditsFor = t } label: { Label("View Credits", systemImage: "info.circle") }
+            if Kosher.shared.isAdminDevice {
+                Divider()
+                Button(role: .destructive) { Kosher.shared.hideNoSinging(t) } label: { Label("No Singing – Hide This Song", systemImage: "mic.slash") }
+            }
         } label: {
             Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold)).frame(width: 40, height: 40).contentShape(Rectangle())
         }

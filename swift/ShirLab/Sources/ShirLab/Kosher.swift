@@ -117,6 +117,13 @@ final class Kosher: ObservableObject {
     private var names: KosherSearch.ArtistIndex?
     private var namesKey = ""
 
-    func unlock(_ pw: String) -> Bool { let ok = whitelist.rules.tryUnlock(pw); adminUnlocked = ok; return ok }
-    func lock() { whitelist.rules.lockAdmin(); adminUnlocked = false; filterEnabled = true }
+    func unlock(_ pw: String) -> Bool {
+        let ok = whitelist.rules.tryUnlock(pw); adminUnlocked = ok
+        if ok { UserDefaults.standard.set(true, forKey: "adminDevice") }
+        return ok
+    }
+    func lock() { whitelist.rules.lockAdmin(); adminUnlocked = false; filterEnabled = true; UserDefaults.standard.removeObject(forKey: "adminDevice") }
+    /// The admin's own phone: unlocked with the admin password once (Settings), until locked again. Only it gets the
+    /// "No singing" and "Wrong lyrics" tools; friends never see them.
+    var isAdminDevice: Bool { adminUnlocked || UserDefaults.standard.bool(forKey: "adminDevice") }
 }
