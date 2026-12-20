@@ -554,5 +554,4 @@ struct AMBrowseTiles: View {
             }
         }.pageEdge()
     }
-    }
 }
