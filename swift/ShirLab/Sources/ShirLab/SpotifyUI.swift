@@ -917,15 +917,26 @@ struct SpotifyLibrary: View {
     @LabState private var grid = true
     @LabState private var searching = false
     @LabState private var q = ""
-    enum Entry: Identifiable { case liked, downloads, playlist(Playlist), artist(ArtistItem)
-        var id: String { switch self { case .liked: return "liked"; case .downloads: return "dl"; case let .playlist(p): return p.id; case let .artist(a): return a.id } }
-        var title: String { switch self { case .liked: return "Liked Songs"; case .downloads: return "Downloaded"; case let .playlist(p): return p.name; case let .artist(a): return a.name } }
+    enum Entry: Identifiable { case liked, downloads, playlist(Playlist), artist(ArtistItem), album(AlbumItem)
+        var id: String { switch self { case .liked: return "liked"; case .downloads: return "dl"; case let .playlist(p): return p.id; case let .artist(a): return a.id; case let .album(a): return "al-" + a.id } }
+        var title: String { switch self { case .liked: return "Liked Songs"; case .downloads: return "Downloaded"; case let .playlist(p): return p.name; case let .artist(a): return a.name; case let .album(a): return a.title } }
+    }
+    /// Downloaded in full (the green arrow under its name, like Spotify).
+    func downloaded(_ e: Entry) -> Bool {
+        switch e {
+        case .downloads, .album: return true
+        case .liked: return !lib.liked.isEmpty && lib.liked.allSatisfy(lib.isDownloaded)
+        case let .playlist(p): return !p.tracks.isEmpty && p.tracks.allSatisfy(lib.isDownloaded)
+        case .artist: return false
+        }
     }
     var entries: [Entry] {
         var e: [Entry] = []
         if filter == nil || filter == 0 { e.append(.liked) }
         if filter == nil || filter == 2 { e.append(.downloads) }
+        if filter == 2 { if downloaded(.liked) { e.append(.liked) }; e += lib.playlists.filter { downloaded(.playlist($0)) }.map { .playlist($0) } }
         if filter == nil || filter == 0 { e += lib.playlists.map { .playlist($0) } }
+        if filter == nil || filter == 2 { e += lib.albums.map { .album($0) } }
         if filter == nil || filter == 1 { e += lib.followed.map { .artist($0) } }
         return q.isEmpty ? e : e.filter { $0.title.localizedCaseInsensitiveContains(q) }
     }
@@ -979,7 +990,7 @@ struct SpotifyLibrary: View {
         .toolbar(.hidden, for: .navigationBar)
     }
     func route(_ e: Entry) -> Route {
-        switch e { case .liked: return .liked; case .downloads: return .downloads; case let .playlist(p): return .playlist(p.id); case let .artist(a): Hints.note(a); return .artist(a.id, a.name) }
+        switch e { case .liked: return .liked; case .downloads: return .downloads; case let .playlist(p): return .playlist(p.id); case let .artist(a): Hints.note(a); return .artist(a.id, a.name); case let .album(a): Hints.note(a); return .album(a.id) }
     }
     func subtitle(_ e: Entry) -> String {
         switch e {
@@ -987,6 +998,7 @@ struct SpotifyLibrary: View {
         case .downloads: return "\(lib.downloads.count) songs"
         case let .playlist(p): return "Playlist • \(p.tracks.count) songs"
         case .artist: return "Artist"
+        case let .album(a): return (["Album"] + [a.artists.map(\.name).joined(separator: ", ")].filter { !$0.isEmpty }).joined(separator: " • ")
         }
     }
     @ViewBuilder func art(_ e: Entry, _ size: CGFloat) -> some View {
@@ -1007,15 +1019,17 @@ struct SpotifyLibrary: View {
             } else if let a = arts.first { Artwork(url: a, size: size).clipShape(RoundedRectangle(cornerRadius: 4)) }
             else { spCard.overlay(Image(systemName: "music.note").font(.system(size: size * 0.3)).foregroundStyle(spGray)).frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: 4)) }
         case let .artist(a): Artwork(url: a.thumb, size: size, round: true)
+        case let .album(a): Artwork(url: a.thumb, size: size).clipShape(RoundedRectangle(cornerRadius: 4))
         }
     }
+    var dlMark: some View { Image(systemName: "arrow.down.circle.fill").font(.system(size: 11)).foregroundStyle(spGreen) }
     @ViewBuilder func cell(_ e: Entry, big: Bool) -> some View {
         if big {
             GeometryReader { g in
                 VStack(alignment: .leading, spacing: 6) {
                     art(e, g.size.width)
                     Text(e.title).font(.subheadline).foregroundStyle(.white).lineLimit(1)
-                    Text(subtitle(e)).font(.caption).foregroundStyle(spGray).lineLimit(1)
+                    HStack(spacing: 4) { if downloaded(e) { dlMark }; Text(subtitle(e)).font(.caption).foregroundStyle(spGray).lineLimit(1) }
                 }
             }.aspectRatio(0.72, contentMode: .fit)
         } else {
@@ -1023,7 +1037,7 @@ struct SpotifyLibrary: View {
                 art(e, 64)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(e.title).font(.body).foregroundStyle(.white).lineLimit(1)
-                    Text(subtitle(e)).font(.caption).foregroundStyle(spGray).lineLimit(1)
+                    HStack(spacing: 4) { if downloaded(e) { dlMark }; Text(subtitle(e)).font(.caption).foregroundStyle(spGray).lineLimit(1) }
                 }
                 Spacer()
             }.contentShape(Rectangle())
@@ -1122,9 +1136,9 @@ struct SpotifyAlbum: View {
                     let all = !songs.isEmpty && songs.allSatisfy(lib.isLiked)
                     Image(systemName: all ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 26)).foregroundStyle(all ? spGreen : spGray)
                 }
-                Button { songs.forEach(lib.download) } label: {
-                    let all = !songs.isEmpty && songs.allSatisfy(lib.isDownloaded)
-                    Image(systemName: all ? "arrow.down.circle.fill" : "arrow.down.circle").font(.system(size: 26)).foregroundStyle(all ? spGreen : spGray)
+                Button { lib.toggleDownload(album: item, songs: songs) } label: {
+                    let on = lib.isDownloaded(album: id)
+                    Image(systemName: on ? "arrow.down.circle.fill" : "arrow.down.circle").font(.system(size: 26)).foregroundStyle(on ? spGreen : spGray)
                 }
                 ShareLink(item: URL(string: "https://music.youtube.com/browse/\(id)")!) { Image(systemName: "square.and.arrow.up").font(.system(size: 22)).foregroundStyle(spGray) }
                 Spacer()

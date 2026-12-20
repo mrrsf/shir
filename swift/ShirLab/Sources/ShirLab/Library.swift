@@ -22,8 +22,9 @@ final class Library: ObservableObject {
     @Published var downloads: [Track] = [] { didSet { save() } }   // kept offline
     @Published var recent: [Track] = [] { didSet { save() } }
     @Published var followed: [ArtistItem] = [] { didSet { save() } }
+    @Published var albums: [AlbumItem] = [] { didSet { save() } }   // albums downloaded whole: they show in Your Library, like Spotify
 
-    private struct Store: Codable { var liked: [Track]; var playlists: [Playlist]; var downloads: [Track]; var recent: [Track]; var followed: [ArtistItem]? }
+    private struct Store: Codable { var liked: [Track]; var playlists: [Playlist]; var downloads: [Track]; var recent: [Track]; var followed: [ArtistItem]?; var albums: [AlbumItem]? }
     private let storeURL: URL
     let audioDir: URL
     private var loading = true
@@ -35,7 +36,7 @@ final class Library: ObservableObject {
         audioDir = base.appendingPathComponent("Audio", isDirectory: true)
         try? FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
         if let d = try? Data(contentsOf: storeURL), let s = try? JSONDecoder().decode(Store.self, from: d) {
-            liked = s.liked; playlists = s.playlists; downloads = s.downloads; recent = s.recent; followed = s.followed ?? []
+            liked = s.liked; playlists = s.playlists; downloads = s.downloads; recent = s.recent; followed = s.followed ?? []; albums = s.albums ?? []
         }
         loading = false
         trimCache()
@@ -43,7 +44,7 @@ final class Library: ObservableObject {
 
     private func save() {
         guard !loading else { return }
-        let s = Store(liked: liked, playlists: playlists, downloads: downloads, recent: recent, followed: followed)
+        let s = Store(liked: liked, playlists: playlists, downloads: downloads, recent: recent, followed: followed, albums: albums)
         if let d = try? JSONEncoder().encode(s) { try? d.write(to: storeURL, options: .atomic) }
         Account.shared.localChanged()
     }
@@ -111,6 +112,17 @@ final class Library: ObservableObject {
         if !downloads.contains(where: { $0.id == t.id }) { downloads.insert(t, at: 0) }
         guard !hasAudio(t.id) else { return }
         _ = job(for: t.id)
+    }
+    /// Downloads a whole album and puts it in Your Library; again removes it (and its songs' downloads).
+    func isDownloaded(album id: String) -> Bool { albums.contains { $0.id == id } }
+    func toggleDownload(album a: AlbumItem, songs: [Track]) {
+        if isDownloaded(album: a.id) {
+            albums.removeAll { $0.id == a.id }
+            songs.forEach(removeDownload)
+        } else {
+            albums.insert(a, at: 0)
+            songs.forEach(download)
+        }
     }
     func removeDownload(_ t: Track) { downloads.removeAll { $0.id == t.id }; try? FileManager.default.removeItem(at: fileURL(t.id)) }
 
