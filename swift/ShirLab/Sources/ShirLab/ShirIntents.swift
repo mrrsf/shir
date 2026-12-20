@@ -769,18 +769,18 @@ struct ShirShortcuts: AppShortcutsProvider {
 
     /// A small copy of the cover for the widget (it can't load pictures from the internet itself).
     private func saveArt(_ t: Track) {
-        guard let file = ShirShared.artURL, let u = artURL(t.art, 300) else { return }
+        guard let u = artURL(t.art, 300) else { return }
         Task {
             guard let img = await ImageStore.shared.load(u) else { return }
-            let side: CGFloat = 300, w = img.size.width, h = img.size.height
+            let side: CGFloat = 240, w = img.size.width, h = img.size.height
             guard w > 0, h > 0 else { return }
             let scale = max(side / w, side / h)
             let f = UIGraphicsImageRendererFormat(); f.scale = 1
             let square = UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: f).image { _ in
                 img.draw(in: CGRect(x: (side - w * scale) / 2, y: (side - h * scale) / 2, width: w * scale, height: h * scale))
             }
-            guard Player.shared.current?.id == t.id, let d = square.jpegData(compressionQuality: 0.8) else { return }
-            try? d.write(to: file, options: .atomic)
+            guard Player.shared.current?.id == t.id, let d = square.jpegData(compressionQuality: 0.75) else { return }
+            ShirShared.saveArt(d)
             guard var s = last, s.songId == t.id else { return }
             s.artId = t.id; last = s
             ShirShared.write(s)

@@ -1,8 +1,10 @@
 import Foundation
 import AppIntents
+import Security
 
 // Shared by the app and the widget extension (ShirWidgets): what's playing, and the widget buttons.
-// The widget only reads; the app writes, through the app group both are in.
+// The widget only reads; the app writes, into a keychain group both are in (an app group would need setting up on
+// Apple's developer site; the keychain group is already covered by the team's provisioning profiles).
 
 struct ShirNowState: Codable, Equatable {
     var songId = ""
@@ -15,18 +17,42 @@ struct ShirNowState: Codable, Equatable {
 }
 
 enum ShirShared {
-    static let group = "group.com.shirmusic.app"
     static let nowKind = "ShirNowPlaying"
     static let quickKind = "ShirQuickPlay"
-    static var defaults: UserDefaults { UserDefaults(suiteName: group) ?? .standard }
-    static var artURL: URL? { FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group)?.appendingPathComponent("now.jpg") }
+    /// "<team>.com.shirmusic.shared", filled in by Xcode in both Info.plists.
+    private static var group: String? {
+        guard let g = Bundle.main.object(forInfoDictionaryKey: "ShirKeychainGroup") as? String, !g.hasPrefix("$"), !g.hasPrefix(".") else { return nil }
+        return g
+    }
+    private static func query(_ key: String) -> [String: Any] {
+        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "com.shirmusic.widget", kSecAttrAccount as String: key]
+        if let g = group { q[kSecAttrAccessGroup as String] = g }
+        return q
+    }
+    private static func load(_ key: String) -> Data? {
+        var q = query(key)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return nil }
+        return out as? Data
+    }
+    private static func store(_ key: String, _ d: Data) {
+        let q = query(key)
+        // Readable while the phone is locked, so the Lock Screen widget works.
+        let attrs: [String: Any] = [kSecValueData as String: d, kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
+        if SecItemUpdate(q as CFDictionary, attrs as CFDictionary) == errSecItemNotFound {
+            SecItemAdd(q.merging(attrs) { $1 } as CFDictionary, nil)
+        }
+    }
     static func read() -> ShirNowState {
-        guard let d = defaults.data(forKey: "now"), let s = try? JSONDecoder().decode(ShirNowState.self, from: d) else { return ShirNowState() }
+        guard let d = load("now"), let s = try? JSONDecoder().decode(ShirNowState.self, from: d) else { return ShirNowState() }
         return s
     }
-    static func write(_ s: ShirNowState) {
-        if let d = try? JSONEncoder().encode(s) { defaults.set(d, forKey: "now") }
-    }
+    static func write(_ s: ShirNowState) { if let d = try? JSONEncoder().encode(s) { store("now", d) } }
+    /// The cover of the song playing, a small JPEG.
+    static func art() -> Data? { load("art") }
+    static func saveArt(_ d: Data) { store("art", d) }
 }
 
 enum ShirWidgetAction: String {

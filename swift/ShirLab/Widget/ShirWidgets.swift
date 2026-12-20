@@ -3,7 +3,7 @@ import SwiftUI
 import AppIntents
 
 // Shir's widgets: what's playing (Home Screen and Lock Screen), quick play buttons, and Control Center buttons.
-// The app writes what's playing into the shared app group (WidgetShared.swift); the buttons run in the app.
+// The app shares what's playing through a keychain group (WidgetShared.swift); the buttons run in the app.
 
 @main
 struct ShirWidgetBundle: WidgetBundle {
@@ -39,7 +39,7 @@ struct NowProvider: TimelineProvider {
     private func load() -> NowEntry {
         let s = ShirShared.read()
         var img: UIImage?
-        if !s.songId.isEmpty, s.artId == s.songId, let u = ShirShared.artURL { img = UIImage(contentsOfFile: u.path) }
+        if !s.songId.isEmpty, s.artId == s.songId, let d = ShirShared.art() { img = UIImage(data: d) }
         return NowEntry(state: s, art: img)
     }
 }
