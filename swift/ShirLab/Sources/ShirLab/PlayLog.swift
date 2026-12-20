@@ -25,6 +25,7 @@ import Foundation
             "album": t.album?.name ?? "", "albumId": t.album?.id ?? "", "art": t.art,
             "length": Int(length.rounded()), "video": video, "at": iso,
             "user": Account.shared.name ?? "", "email": Account.shared.email ?? "",
+            "device": UserDefaults.standard.string(forKey: "shirInstallId") ?? "",   // so the admin page can name each phone after its owner
         ]
         pending.append(e)
         if pending.count > 2000 { pending.removeFirst(pending.count - 2000) }
