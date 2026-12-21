@@ -55,6 +55,17 @@ enum LRC {
     private var picks: [String: String] = UserDefaults.standard.dictionary(forKey: "lyricsPicks") as? [String: String] ?? [:]
     private static let mine = " · your pick"
     private func savePicks() { UserDefaults.standard.set(picks, forKey: "lyricsPicks") }
+    /// Seconds the synced lyrics are moved for a song, kept per song: + shows each line sooner, − later. For a
+    /// recording a little longer or shorter than the one the lyrics were timed to (e.g. a video with an intro).
+    @Published private(set) var shifts: [String: Double] = UserDefaults.standard.dictionary(forKey: "lyricsShifts") as? [String: Double] ?? [:]
+    var shift: Double { forId.flatMap { shifts[$0] } ?? 0 }
+    func nudge(_ by: Double) {
+        guard let id = forId else { return }
+        let v = ((shifts[id] ?? 0) + by) * 10
+        shifts[id] = abs(v.rounded() / 10) < 0.05 ? nil : v.rounded() / 10
+        UserDefaults.standard.set(shifts, forKey: "lyricsShifts")
+    }
+    func resetShift() { guard let id = forId else { return }; shifts[id] = nil; UserDefaults.standard.set(shifts, forKey: "lyricsShifts") }
     /// Versions offered under one source in the menu.
     func alternatives(for r: LyricsResult) -> [LyricsOption] {
         let base = r.source.replacingOccurrences(of: Self.mine, with: "")
@@ -260,7 +271,7 @@ struct SyncedLyrics: View {
                             .scaleEffect(i == cur ? 1.03 : 1, anchor: rtl ? .trailing : .leading)
                             .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
                             .contentShape(Rectangle())
-                            .onTapGesture { Player.shared.seek(l.t) }
+                            .onTapGesture { Player.shared.seek(max(0, l.t - LyricsStore.shared.shift)) }
                             .id(i)
                     }
                     if let footer { footer.padding(.top, 20) }
@@ -268,11 +279,11 @@ struct SyncedLyrics: View {
             }
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
             .onReceive(Player.shared.clock.$time) { t in
-                let c = Self.line(lines, t)
+                let c = Self.line(lines, t + LyricsStore.shared.shift)
                 guard c != cur else { return }
                 withAnimation(.spring(response: 0.5, dampingFraction: 0.9)) { cur = c; proxy.scrollTo(max(c, 0), anchor: .center) }
             }
-            .onAppear { cur = Self.line(lines, Player.shared.time); proxy.scrollTo(max(cur, 0), anchor: .center) }
+            .onAppear { cur = Self.line(lines, Player.shared.time + LyricsStore.shared.shift); proxy.scrollTo(max(cur, 0), anchor: .center) }
         }
     }
 }
@@ -304,6 +315,14 @@ struct LyricsSourceItems: View {
                 }
                 ForEach(s.optionOnlySources, id: \.self) { src in
                     Menu { options(s.options.filter { $0.source == src }) } label: { Label("\(src) (other versions)", systemImage: "ellipsis.circle") }
+                }
+                if cur?.synced != nil {
+                    Divider()
+                    Section(s.shift == 0 ? "Timing" : String(format: "Timing: %@%.1f s", s.shift > 0 ? "+" : "", s.shift)) {
+                        Button { s.nudge(0.5) } label: { Label("Lyrics Sooner (½ s)", systemImage: "backward") }
+                        Button { s.nudge(-0.5) } label: { Label("Lyrics Later (½ s)", systemImage: "forward") }
+                        if s.shift != 0 { Button { s.resetShift() } label: { Label("Reset Timing", systemImage: "arrow.counterclockwise") } }
+                    }
                 }
                 if cur != nil && Kosher.shared.isAdminDevice {
                 Divider()
