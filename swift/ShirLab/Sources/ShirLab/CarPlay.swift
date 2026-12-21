@@ -523,20 +523,26 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
     private var searchSig = ""
     private var searchDraw: Task<Void, Never>?
 
-    /// As many keys in a row as the car screen shows without cutting any off (wide screens up to CarPlay's maximum).
+    /// How many keys fit in one row on this car's screen. CarPlay quietly drops pictures that don't fit at the end of
+    /// a row, so this errs on the side of fewer keys (with room for CarPlay's side bar, the list's margins and the
+    /// gaps between pictures), never more than CarPlay allows in a row.
     private var keysPerRow: Int {
         let most = max(4, Int(CPMaximumNumberOfGridImages)), key = rowSize.width
-        guard key > 1, screen.width > 1 else { return most }
-        let room = screen.width - 110          // CarPlay's own side bar and the list's margins
-        return min(most, max(5, Int((room + 10) / (key + 10))))
+        guard key > 1, screen.width > 1 else { return min(most, 6) }
+        let room = screen.width - 170          // CarPlay's side bar + the list's margins, with some to spare
+        return min(most, max(4, Int((room + 16) / (key + 16))))
     }
     private func keyLayout() -> [[String]] {
         let n = keysPerRow, letters = Self.letters[keyMode] ?? []
         let special = ["_space", "_del", "_clear", "_mode"]
-        var rows = stride(from: 0, to: letters.count, by: n).map { Array(letters[$0 ..< min(letters.count, $0 + n)]) }
+        // Spread the letters evenly over as few rows as fit, so every row is about the same length (no stub row).
+        let rowCount = max(1, Int((Double(letters.count) / Double(n)).rounded(.up)))
+        let per = Int((Double(letters.count) / Double(rowCount)).rounded(.up))
+        var rows = stride(from: 0, to: letters.count, by: per).map { Array(letters[$0 ..< min(letters.count, $0 + per)]) }
         if let last = rows.popLast() {
             if last.count + special.count <= n { rows.append(last + special) } else { rows += [last, special] }
         }
+        Backend.shared.addLog("carplay keys: screen \(Int(screen.width))x\(Int(screen.height)), key \(Int(rowSize.width)), \(n) a row, rows \(rows.map(\.count))")
         return rows
     }
     private var modeLabel: String { switch keyMode { case .abc: "אבג"; case .hebrew: "123"; case .numbers: "ABC" } }
