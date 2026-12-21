@@ -529,8 +529,10 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
     private var keysPerRow: Int {
         let most = max(4, Int(CPMaximumNumberOfGridImages)), key = rowSize.width
         guard key > 1, screen.width > 1 else { return min(most, 6) }
-        let room = screen.width - 170          // CarPlay's side bar + the list's margins, with some to spare
-        return min(most, max(4, Int((room + 16) / (key + 16))))
+        // Measured on Raphael's Kia (an 800-pt-wide screen): CarPlay showed only 4 keys a row and dropped the rest.
+        // Each key takes its picture plus ~40 pt of padding, and the list's scroll arrows take ~90 pt on the right.
+        let room = screen.width - 200
+        return min(most, max(3, Int(room / (key + 40))))
     }
     private func keyLayout() -> [[String]] {
         let n = keysPerRow, letters = Self.letters[keyMode] ?? []
