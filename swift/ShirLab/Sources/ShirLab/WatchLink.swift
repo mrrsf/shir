@@ -86,9 +86,9 @@ import WatchConnectivity
         guard allowed else { return state() }
         let p = Player.shared, key = m["list"] as? String ?? "", id = m["id"] as? String
         switch m["cmd"] as? String ?? "" {
-        case "play": p.resume()
+        case "play": p.outsideResume()
         case "pause": p.pause()
-        case "toggle": p.toggle()
+        case "toggle": p.outsideToggle()
         case "next": p.next()
         case "prev": p.previous()
         case "seek": if let t = m["time"] as? Double { p.seek(t) }

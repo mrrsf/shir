@@ -138,9 +138,9 @@ final class Connect: ObservableObject {
         let p = Player.shared
         switch c.cmd {
         case "take":
-            if let s = c.state { p.play(s.queue, at: s.index, from: s.liveTime, playing: s.isPlaying) }
+            if let s = c.state, p.outsidePlayAllowed { p.play(s.queue, at: s.index, from: s.liveTime, playing: s.isPlaying) }
         case "pause": p.pause()
-        case "resume": p.resume()
+        case "resume": p.outsideResume()
         case "next": p.next()
         case "previous": p.previous()
         case "seek": if let t = c.time { p.seek(t) }

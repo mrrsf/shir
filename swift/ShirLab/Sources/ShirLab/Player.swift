@@ -78,6 +78,15 @@ final class Player: ObservableObject {
     private var radioFor: String?
     private var resumeAt: (id: String, t: Double)?
     private var saveTick = 0
+    /// Opening Shir never starts a song by itself: for a few seconds after launch, "play" signals from outside the
+    /// app (headphones, Lock Screen, car, Watch, other phones, admin) are ignored. Taps inside the app still play.
+    private let launchedAt = Date()
+    var outsidePlayAllowed: Bool {
+        if Date().timeIntervalSince(launchedAt) < 6 { Backend.shared.addLog("ignored an outside play just after opening"); return false }
+        return true
+    }
+    func outsideResume() { if outsidePlayAllowed { resume() } }
+    func outsideToggle() { if isPlaying { pause() } else { outsideResume() } }
     private var loadingSince = Date.distantPast
     private struct Saved: Codable { var queue: [Track]; var index: Int; var time: Double; var duration: Double }
     func saveSession() {
@@ -107,9 +116,9 @@ final class Player: ObservableObject {
             }
         }
         let c = MPRemoteCommandCenter.shared()
-        c.playCommand.addTarget { [weak self] _ in self?.resume(); return .success }
+        c.playCommand.addTarget { [weak self] _ in self?.outsideResume(); return .success }
         c.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
-        c.togglePlayPauseCommand.addTarget { [weak self] _ in self?.toggle(); return .success }
+        c.togglePlayPauseCommand.addTarget { [weak self] _ in self?.outsideToggle(); return .success }
         c.nextTrackCommand.addTarget { [weak self] _ in self?.next(); return .success }
         c.previousTrackCommand.addTarget { [weak self] _ in self?.previous(); return .success }
         c.changePlaybackPositionCommand.addTarget { [weak self] e in
@@ -481,13 +490,14 @@ final class Player: ObservableObject {
     func remote(action: String, trackId: String, query: String, title: String, artist: String, posSec: Double?) {
         switch action {
         case "pause": pause()
-        case "resume": resume()
-        case "toggle": toggle()
+        case "resume": outsideResume()
+        case "toggle": outsideToggle()
         case "next": next()
         case "prev", "previous": previous()
         case "seek": if let s = posSec { seek(s) }
         case "play", "playTrack":
             let q = (query.isEmpty ? trackId : query).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard outsidePlayAllowed else { return }
             if q.isEmpty { resume() } else { Task { await remotePlay(q) } }
         default: break
         }
