@@ -277,6 +277,7 @@ struct AMGuidePage: View {
     let id: String; let name: String
     @ObservedObject var k = Kosher.shared
     @ObservedObject var now = NowID.shared
+    @ObservedObject var store = GuideStore.shared
     @LabState private var page: ArtistPage?
     @LabState private var failed = false
     @LabState private var tint = Color(white: 0.25)
@@ -295,6 +296,7 @@ struct AMGuidePage: View {
         .navigationTitle("").navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .task {
+            GuideStore.shared.load()
             do {
                 var p = try await Backend.shared.artist(id)
                 withAnimation(.easeOut(duration: 0.25)) { page = p }
@@ -337,12 +339,27 @@ struct AMGuidePage: View {
         return out
     }
 
+    /// A written guide's chapters: its text, the songs it names (matched to the artist's songs by title) and the
+    /// releases from its years.
+    static func chapters(_ g: WrittenGuide, _ albums: [AlbumItem], _ songs: [Track]) -> [Chapter] {
+        g.chapters.map { c in
+            let want = c.songs.map(GuideStore.key).filter { !$0.isEmpty }
+            let picked = songs.filter { t in let k = GuideStore.key(t.title); return want.contains { k == $0 || k.hasPrefix($0) || $0.hasPrefix(k) && k.count > 3 } }
+            var inYears: [AlbumItem] = []
+            if let y = c.years { let r = y.split(separator: "-").compactMap { Int($0) }
+                if r.count == 2 { inYears = albums.filter { Int($0.year ?? "").map { (r[0]...r[1]).contains($0) } ?? false }.sorted { ($0.year ?? "") > ($1.year ?? "") } } }
+            let albumSongs = songs.filter { t in inYears.contains { $0.id == t.album?.id } && !picked.contains(t) }
+            return Chapter(years: c.title, text: c.text, songs: Array((picked + albumSongs).prefix(6)), albums: inYears)
+        }
+    }
+
     @ViewBuilder func content(_ p: ArtistPage, width: CGFloat, card: CGFloat) -> some View {
         let artist = p.name.isEmpty ? name : p.name
         let songs = p.songs.filter(k.ok)
         let albums = p.albums.map { a -> AlbumItem in var a = a; if a.artists.isEmpty { a.artists = [ArtistRef(name: artist, id: id)] }; return a }.filter(k.ok)
-        let paras = Self.paragraphs(p.about ?? "")
-        let chapters = Self.chapters(albums, songs, paras)
+        let written = GuideStore.shared.guide(for: artist) ?? GuideStore.shared.guide(for: name)
+        let paras = written.map { [$0.intro] + $0.chapters.map(\.text) } ?? Self.paragraphs(p.about ?? "")
+        let chapters = written.map { Self.chapters($0, albums, songs) } ?? Self.chapters(albums, songs, paras)
         let similar = p.artists.filter { $0.id != id && k.ok($0) }
 
         VStack(alignment: .leading, spacing: 28) {
@@ -394,7 +411,9 @@ struct AMGuidePage: View {
                 HStack { Text("Go to \(artist)'s page"); Spacer(); Image(systemName: "chevron.right") }
                     .font(.headline).foregroundStyle(.white).padding(16).background(amCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }.buttonStyle(Press()).pageEdge()
-            if !(p.about ?? "").isEmpty {
+            if written != nil {
+                Text("Written for Shir from Wikipedia and interviews.").font(.footnote).foregroundStyle(.secondary).pageEdge()
+            } else if !(p.about ?? "").isEmpty {
                 Text("Written parts are \(artist)'s bio on YouTube Music.").font(.footnote).foregroundStyle(.secondary).pageEdge()
             }
         }.padding(.bottom, amBottom + 40)
@@ -435,4 +454,32 @@ struct AMGuidePage: View {
             }
         }
     }
+}
+
+// MARK: Written guides
+
+/// "A Guide to …" write-ups, researched and written for Shir (from Wikipedia and interviews), kept in guides.json on
+/// shirmusic.web.app so new guides arrive without an app update. The app only shows a guide card for an artist who
+/// has one. Each chapter lists song titles to show and the years whose releases belong to it.
+struct WrittenGuide: Codable { var names: [String]; var intro: String; var chapters: [Chapter]
+    struct Chapter: Codable { var title: String; var years: String?; var text: String; var songs: [String] } }
+
+@MainActor final class GuideStore: ObservableObject {
+    static let shared = GuideStore()
+    @Published private(set) var guides: [WrittenGuide] = []
+    private var loaded = false
+    private let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("guides.json")
+    init() { if let d = try? Data(contentsOf: cache), let g = try? JSONDecoder().decode(Box.self, from: d) { guides = g.guides } }
+    struct Box: Codable { var guides: [WrittenGuide] }
+    func load() {
+        guard !loaded else { return }; loaded = true
+        Task {
+            guard let u = URL(string: "https://shirmusic.web.app/guides.json"),
+                  let (d, r) = try? await URLSession.shared.data(from: u), (r as? HTTPURLResponse)?.statusCode == 200,
+                  let g = try? JSONDecoder().decode(Box.self, from: d) else { return }
+            try? d.write(to: cache); guides = g.guides
+        }
+    }
+    static func key(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+    func guide(for name: String) -> WrittenGuide? { let k = Self.key(name); return guides.first { $0.names.contains { Self.key($0) == k } } }
 }

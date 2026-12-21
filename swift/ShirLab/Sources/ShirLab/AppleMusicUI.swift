@@ -52,6 +52,7 @@ struct AMHome: View {
     @ObservedObject var k = Kosher.shared
     @ObservedObject var lib = Library.shared
     @ObservedObject var mixes = Mixes.shared
+    @ObservedObject var guides = GuideStore.shared
     var body: some View {
         GeometryReader { g in
             let sz = AMSize(width: g.size.width), card = sz.card(height: g.size.height)
@@ -123,7 +124,7 @@ struct AMHome: View {
         }
         .background(amInk)
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { if k.home == nil { k.loadHome() }; if k.pendingHome != nil { k.applyPending() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) }; mixes.refreshIfNeeded() }
+        .onAppear { GuideStore.shared.load(); if k.home == nil { k.loadHome() }; if k.pendingHome != nil { k.applyPending() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) }; mixes.refreshIfNeeded() }
     }
     enum Pick: Identifiable {
         case mix(PersonalMix), station((artist: String, photo: String?, songs: [Track])), mood((title: String, query: String)), guide(ArtistItem)
@@ -142,7 +143,7 @@ struct AMHome: View {
     static func guide(_ h: KosherHomeFeed.Content, _ followed: [ArtistItem]) -> ArtistItem? {
         let home = h.speedDial.compactMap { if case let .artist(a) = $0 { return ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? "") } else { return nil } }
         var seen = Set<String>()
-        let all = (followed + home).filter { !$0.id.isEmpty && !$0.thumb.isEmpty && Kosher.shared.ok($0) && seen.insert($0.id).inserted }
+        let all = (followed + home).filter { !$0.id.isEmpty && !$0.thumb.isEmpty && Kosher.shared.ok($0) && GuideStore.shared.guide(for: $0.name) != nil && seen.insert($0.id).inserted }
         return all.isEmpty ? nil : all[today % all.count]
     }
     /// Two of Shir's kosher categories as "Mood for You" cards, a different pair each day.

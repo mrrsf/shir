@@ -4,8 +4,8 @@
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 	<key>CFBundleDisplayName</key><string>Shir (Swift)</string>
-	<key>CFBundleShortVersionString</key><string>10.19</string>
-	<key>CFBundleVersion</key><string>138</string>
+	<key>CFBundleShortVersionString</key><string>10.20</string>
+	<key>CFBundleVersion</key><string>139</string>
 	<key>UIApplicationSceneManifest</key><dict>
 		<key>UIApplicationSupportsMultipleScenes</key><false/>
 		<key>UISceneConfigurations</key><dict>
