@@ -483,7 +483,10 @@ async function songVersion(videoId, title, artist, artistId) {
     // Never a piano / karaoke / relaxation copy credited to the same singer (e.g. the "Key Notes" piano albums).
     const noVoc = /\b(instrumentals?|karaoke|piano|minus one|playback|backing tracks?|music box|lullab\w*|relax\w*|sleep music|meditation|no vocals|without vocals|key notes)\b|ללא מילים|בלי מילים|כלי נגינה|פסנתר|קריוקי/i;
     const sung = (s) => !noVoc.test((s.title || '') + ' ' + ((s.album && (s.album.name || s.album)) || '')) || noVoc.test(title || '');
-    const mine = o.songs.filter(s => s.id !== videoId && s.videoType === 'song' && isLive(s.title) === live && sung(s) && (s.artists || []).some(x => (x.name || '').toLowerCase() === a || (artistId && x.id === artistId)));
+    // The same artist under another spelling counts too: "Ishay Ribo" is also "ישי ריבו - Ishay Ribo".
+    const nameParts = (n) => (n || '').toLowerCase().split(/\s+[-–|\/]\s+/).map(x => x.trim()).filter(Boolean);
+    const sameArtist = (x) => (artistId && x.id === artistId) || nameParts(x.name).includes(a) || nameParts(artist).some(p => nameParts(x.name).includes(p));
+    const mine = o.songs.filter(s => s.id !== videoId && s.videoType === 'song' && isLive(s.title) === live && sung(s) && (s.artists || []).some(sameArtist));
     const near = (t) => want.length >= 4 && t.length >= 4 && ((' ' + t + ' ').includes(' ' + want + ' ') || (' ' + want + ' ').includes(' ' + t + ' '));
     return mine.find(s => normT(s.title) === want) || mine.find(s => near(normT(s.title))) || null;
   } catch { return null; }
