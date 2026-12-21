@@ -117,7 +117,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
     /// The car screen's size. At connect time CarPlay often reports 0×0, so it's read again each time it's needed.
     private var screen: CGSize {
         if fixedScreen.width > 1 { return fixedScreen }
-        let a = scene?.carWindow.bounds.size ?? .zero, b = scene?.screen.bounds.size ?? .zero
+        let a = scene?.carWindow.bounds.size ?? .zero, b = scene?.carWindow.screen.bounds.size ?? .zero
         let s = a.width > 1 ? a : b
         if s.width > 1 { fixedScreen = s }
         return s
