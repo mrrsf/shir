@@ -15,10 +15,12 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didConnect controller: CPInterfaceController) {
         car?.stop()
         car = CarApp(controller, scene: scene)
+        Player.shared.carConnected = true
         car?.start()
     }
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnectInterfaceController controller: CPInterfaceController) {
         car?.stop(); car = nil
+        Player.shared.carConnected = false
     }
     func sceneWillEnterForeground(_ scene: UIScene) { car?.wake() }
 }

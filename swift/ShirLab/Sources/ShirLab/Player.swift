@@ -81,7 +81,10 @@ final class Player: ObservableObject {
     /// Opening Shir never starts a song by itself: for a few seconds after launch, "play" signals from outside the
     /// app (headphones, Lock Screen, car, Watch, other phones, admin) are ignored. Taps inside the app still play.
     private let launchedAt = Date()
+    var carConnected = false
     var outsidePlayAllowed: Bool {
+        // The car counts as the user: when CarPlay starts Shir, its play (or a tap on the car's screen) plays at once.
+        if carConnected { return true }
         if Date().timeIntervalSince(launchedAt) < 6 { Backend.shared.addLog("ignored an outside play just after opening"); return false }
         return true
     }
