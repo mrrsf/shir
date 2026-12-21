@@ -4,7 +4,7 @@ import ShirKosher
 
 let gold = Color(red: 0.88, green: 0.75, blue: 0.53)
 
-enum Route: Hashable { case artist(String, String), album(String), songAlbum(Track), playlist(String), liked, downloads, recent, theme(String, String), discography(String, [AlbumItem]), allSongs(String, [Track]), mix(String), seeAll(String) }
+enum Route: Hashable { case artist(String, String), guide(String, String), album(String), songAlbum(Track), playlist(String), liked, downloads, recent, theme(String, String), discography(String, [AlbumItem]), allSongs(String, [Track]), mix(String), seeAll(String) }
 
 /// One navigation path per tab, so anything (player, mini player) can open an artist page.
 @MainActor final class Nav: ObservableObject {
@@ -366,6 +366,7 @@ struct SongCard: View {
     Group {
         switch r {
         case let .artist(id, name): if Theme.shared.style == .appleMusic { AMArtistPage(id: id, name: name) } else { ArtistView(id: id, name: name) }
+        case let .guide(id, name): AMGuidePage(id: id, name: name)
         case let .album(id): AlbumView(id: id)
         case let .songAlbum(t): AlbumView(id: "", song: t)
         case let .discography(name, albums): DiscographyView(name: name, albums: albums)

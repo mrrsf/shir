@@ -241,7 +241,7 @@ struct AMGuideCard: View {
     let a: ArtistItem; let width: CGFloat
     @LabState private var tint = Color(white: 0.3)
     var body: some View {
-        NavigationLink(value: Route.artist(a.id, a.name)) {
+        NavigationLink(value: Route.guide(a.id, a.name)) {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text("A Guide to").font(.title3.bold()).foregroundStyle(.white)
@@ -254,7 +254,7 @@ struct AMGuideCard: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("We Recommend").font(.subheadline).foregroundStyle(.white.opacity(0.7))
                     Text("A Guide to \(a.name)").font(.headline).foregroundStyle(.white).lineLimit(2)
-                    Text("Top songs, albums and more.").font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineLimit(2)
+                    Text("The story so far, in songs and albums.").font(.subheadline).foregroundStyle(.white.opacity(0.7)).lineLimit(2)
                 }.padding(14).frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(width: width, height: width * 4 / 3)
@@ -263,5 +263,176 @@ struct AMGuideCard: View {
         }
         .buttonStyle(Press())
         .task { if let c = await Theme.shared.deepColor(a.thumb) { withAnimation(.easeOut(duration: 0.3)) { tint = c } } }
+    }
+}
+
+// MARK: "A Guide to …" page
+//
+// Apple Music's guides are written by its editors. Shir doesn't make facts up, so its guide is built from what's
+// real: the artist's own bio on YouTube Music (usually from Wikipedia), split into chapters, and the artist's
+// releases in order of year, each chapter with the songs and albums from those years. The chapter headings only
+// name the years; nothing is claimed that the bio and the release dates don't say.
+
+struct AMGuidePage: View {
+    let id: String; let name: String
+    @ObservedObject var k = Kosher.shared
+    @ObservedObject var now = NowID.shared
+    @LabState private var page: ArtistPage?
+    @LabState private var failed = false
+    @LabState private var tint = Color(white: 0.25)
+    @LabState private var open: Set<Int> = []
+
+    var body: some View {
+        GeometryReader { g in
+            let card = AMSize(width: g.size.width).card(height: g.size.height)
+            ScrollView {
+                if let p = page { content(p, width: g.size.width, card: card) }
+                else if failed { Text("Couldn't load this guide.").foregroundStyle(.secondary).padding(.top, 120).frame(maxWidth: .infinity) }
+                else { ProgressView().padding(.top, 160).frame(maxWidth: .infinity) }
+            }
+        }
+        .background(amInk)
+        .navigationTitle("").navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(.hidden, for: .navigationBar)
+        .task {
+            do {
+                var p = try await Backend.shared.artist(id)
+                withAnimation(.easeOut(duration: 0.25)) { page = p }
+                if let c = await Theme.shared.deepColor(p.thumb) { withAnimation(.easeOut(duration: 0.4)) { tint = c } }
+                if p.pendingVideos != nil { p = await Backend.shared.artistMore(id, p); withAnimation { page = p } }
+            } catch { if !Task.isCancelled { failed = true } }
+        }
+    }
+
+    struct Chapter { var years: String; var text: String?; var songs: [Track]; var albums: [AlbumItem] }
+
+    /// The bio in paragraphs (or, for one long paragraph, groups of about three sentences), without its source line.
+    static func paragraphs(_ about: String) -> [String] {
+        let body = about.replacingOccurrences(of: #"\s*(From Wikipedia.*|Wikipedia)$"#, with: "", options: .regularExpression)
+        var paras = body.components(separatedBy: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { $0.count > 40 }
+        if paras.count <= 1, let one = paras.first {
+            var sentences: [String] = []
+            one.enumerateSubstrings(in: one.startIndex..., options: .bySentences) { s, _, _, _ in if let s { sentences.append(s.trimmingCharacters(in: .whitespaces)) } }
+            paras = stride(from: 0, to: sentences.count, by: 3).map { sentences[$0 ..< min(sentences.count, $0 + 3)].joined(separator: " ") }
+        }
+        return paras
+    }
+
+    /// Releases in up to four chapters by year, oldest first, each with its songs (from the top songs) and albums.
+    static func chapters(_ albums: [AlbumItem], _ songs: [Track], _ paras: [String]) -> [Chapter] {
+        let dated = albums.filter { Int($0.year ?? "") != nil }.sorted { ($0.year ?? "") < ($1.year ?? "") }
+        guard !dated.isEmpty else { return [] }
+        let n = min(4, max(1, dated.count / 2))
+        let per = Int((Double(dated.count) / Double(n)).rounded(.up))
+        var out: [Chapter] = []
+        for (ci, start) in stride(from: 0, to: dated.count, by: per).enumerated() {
+            let part = Array(dated[start ..< min(dated.count, start + per)])
+            let ids = Set(part.map(\.id))
+            let first = part.first?.year ?? "", last = part.last?.year ?? ""
+            out.append(Chapter(years: first == last ? first : "\(first)–\(last)",
+                               text: ci + 1 < paras.count ? paras[ci + 1] : nil,
+                               songs: songs.filter { ids.contains($0.album?.id ?? "") },
+                               albums: part.reversed()))
+        }
+        return out
+    }
+
+    @ViewBuilder func content(_ p: ArtistPage, width: CGFloat, card: CGFloat) -> some View {
+        let artist = p.name.isEmpty ? name : p.name
+        let songs = p.songs.filter(k.ok)
+        let albums = p.albums.map { a -> AlbumItem in var a = a; if a.artists.isEmpty { a.artists = [ArtistRef(name: artist, id: id)] }; return a }.filter(k.ok)
+        let paras = Self.paragraphs(p.about ?? "")
+        let chapters = Self.chapters(albums, songs, paras)
+        let similar = p.artists.filter { $0.id != id && k.ok($0) }
+
+        VStack(alignment: .leading, spacing: 28) {
+            // Cover: the photo on its own colour, then the title.
+            VStack(spacing: 0) {
+                RemoteImage(url: artURL(p.thumb, 1080)) { $0.resizable().scaledToFill() } placeholder: { amCard }
+                    .frame(width: min(width - 48, 560), height: min(width - 48, 560) * 0.56, alignment: .top)
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .padding(.vertical, 28)
+            }.frame(maxWidth: .infinity).background(LinearGradient(colors: [tint, tint.opacity(0.6)], startPoint: .top, endPoint: .bottom))
+
+            VStack(alignment: .leading, spacing: 14) {
+                Text("A Guide to \(artist)").font(.system(size: 34, weight: .bold)).foregroundStyle(.white)
+                if let intro = paras.first { Text(intro).font(.title3).foregroundStyle(.white.opacity(0.9)) }
+                Button { Player.shared.shuffle = false; Player.shared.play(songs) } label: {
+                    Label("Play the Essentials", systemImage: "play.fill").font(.headline).foregroundStyle(.black)
+                        .padding(.horizontal, 20).padding(.vertical, 12).background(.white, in: Capsule())
+                }.buttonStyle(Press()).disabled(songs.isEmpty)
+            }.pageEdge()
+
+            if !songs.isEmpty {
+                section("The Essentials", text: nil, songs: Array(songs.prefix(10)), all: songs, albums: [], card: card, width: width)
+            }
+            ForEach(Array(chapters.enumerated()), id: \.offset) { i, c in
+                section(c.years, text: c.text, songs: c.songs, all: songs, albums: c.albums, card: card, width: width, index: i)
+            }
+            // Any bio left over after the chapters.
+            if paras.count > chapters.count + 1 {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("More About \(artist)").font(.title2.bold()).foregroundStyle(.white)
+                    ForEach(Array(paras.dropFirst(chapters.count + 1).enumerated()), id: \.offset) { _, t in Text(t).font(.body).foregroundStyle(.white.opacity(0.85)) }
+                }.pageEdge()
+            }
+            if !(p.videos ?? []).isEmpty, Prefs.shared.musicVideos {
+                let v = (p.videos ?? []).filter(k.ok)
+                if !v.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Music Videos").font(.title2.bold()).foregroundStyle(.white).pageEdge()
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(spacing: 12) { ForEach(v, id: \.id) { t in AMArtistPage(id: id, name: name).videoCard(t, width: min(320, width * 0.7)) } }.pageEdge()
+                        }
+                    }
+                }
+            }
+            if !similar.isEmpty {
+                AMShelf(title: "Go Deeper: Similar Artists") { ForEach(similar.prefix(12)) { AMArtistCard(a: $0, width: card) } }
+            }
+            NavigationLink(value: Route.artist(id, artist)) {
+                HStack { Text("Go to \(artist)'s page"); Spacer(); Image(systemName: "chevron.right") }
+                    .font(.headline).foregroundStyle(.white).padding(16).background(amCard, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }.buttonStyle(Press()).pageEdge()
+            if !(p.about ?? "").isEmpty {
+                Text("Written parts are \(artist)'s bio on YouTube Music.").font(.footnote).foregroundStyle(.secondary).pageEdge()
+            }
+        }.padding(.bottom, amBottom + 40)
+    }
+
+    @ViewBuilder func section(_ title: String, text: String?, songs: [Track], all: [Track], albums: [AlbumItem], card: CGFloat, width: CGFloat, index: Int = -1) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(title).font(.title2.bold()).foregroundStyle(.white).pageEdge()
+            if let text {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(text).font(.body).foregroundStyle(.white.opacity(0.85)).lineLimit(open.contains(index) ? nil : 6)
+                    if text.count > 320 && !open.contains(index) {
+                        Button("MORE") { withAnimation { _ = open.insert(index) } }.font(.footnote.weight(.bold)).foregroundStyle(.white)
+                    }
+                }.pageEdge()
+            }
+            if !songs.isEmpty {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 20, alignment: .top), count: width >= 700 ? 2 : 1), alignment: .leading, spacing: 0) {
+                    ForEach(Array(songs.enumerated()), id: \.offset) { _, t in
+                        AMArtistPage(id: id, name: name).songRow(t, songs, songs.firstIndex(of: t) ?? 0)
+                    }
+                }.pageEdge()
+            }
+            if !albums.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    LazyHStack(alignment: .top, spacing: 12) {
+                        ForEach(albums) { a in
+                            NavigationLink(value: Route.album(a.id)) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    AMCover(url: a.thumb, size: card).padding(.bottom, 6)
+                                    Text(a.title).font(.subheadline.weight(.medium)).foregroundStyle(.white).lineLimit(1)
+                                    Text([a.kind ?? "Album", a.year ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                                }.frame(width: card, alignment: .leading)
+                            }.buttonStyle(Press())
+                        }
+                    }.pageEdge()
+                }
+            }
+        }
     }
 }
