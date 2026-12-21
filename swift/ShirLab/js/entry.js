@@ -469,6 +469,32 @@ async function visionLink(videoId) {
 const normT = (t) => cleanT(t).toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
 // A live recording is a different song: its studio version must never play in its place (and the other way round).
 const isLive = (t) => /\blive\b|לייב|בהופעה|הופעה חיה/i.test(t || '');
+// One singer's names in English and Hebrew (and common other spellings), so a music video credited one way finds its
+// studio song credited another. Only used to pair a video with its song: the kosher filter still judges every song.
+const ARTIST_NAMES = [
+  ['Ishay Ribo', 'Ishai Ribo', 'ישי ריבו'], ['Avraham Fried', 'אברהם פריד'], ['Mordechai Ben David', 'MBD', 'מרדכי בן דוד'],
+  ['Yaakov Shwekey', 'Yaakov Shweky', 'יעקב שוואקי'], ['Hanan Ben Ari', 'Chanan Ben Ari', 'חנן בן ארי'], ['Akiva', 'עקיבא'],
+  ['Motty Steinmetz', 'Motti Steinmetz', 'מוטי שטיינמץ'], ['Benny Friedman', 'בני פרידמן'], ['Eitan Katz', 'איתן כץ'],
+  ['Shlomo Carlebach', 'שלמה קרליבך'], ['Yonatan Razel', 'יונתן רזאל'], ['Shulem Lemmer', 'שלום למר'], ['Gad Elbaz', 'גד אלבז'],
+  ['Lipa Schmeltzer', 'ליפא שמעלצער', 'ליפא שמלצר'], ['Itzik Dadya', 'איציק דדיה'], ['Yishai Lapidot', 'ישי לפידות'],
+  ['Uri Davidi', 'אורי דוידי'], ['Mordechai Shapiro', 'מרדכי שפירא'], ['Yehuda Green', 'יהודה גרין'], ['Yossi Green', 'יוסי גרין'],
+  ['Shloime Gertner', 'Shlomie Gertner', 'שלומי גרטנר'], ['Nissim Black', 'ניסים בלאק'], ['Simcha Leiner', 'שמחה ליינר'],
+  ['Baruch Levine', 'ברוך לוין'], ['Dudi Kalish', 'דודי קאליש'], ['Eli Herzlich', 'אלי הרצליך'], ['Beri Weber', 'בערי וובר'],
+  ['Avremi Roth', 'אברימי רוט'], ['Ari Hill', 'ארי היל'], ['Haim Israel', 'Chaim Israel', 'חיים ישראל'], ['Yoni Z', 'יוני זי'],
+  ['Moshe Klein', 'משה קליין'], ['Shmueli Ungar', 'שמילי אונגר'], ['Avraham Rosenblum', 'אברהם רוזנבלום'], ['Abie Rotenberg', 'אבי רוטנברג'],
+  ['Yaakov Young', 'יעקב יאנג'], ['Joey Newcomb', "ג'ואי ניוקומב"], ['Yehuda Glantz', 'יהודה גלנץ'], ['Aharon Razel', 'אהרן רזאל'],
+  ['Shlomo Katz', 'שלמה כ"ץ', 'שלמה כץ'], ['Pini Einhorn', 'פיני איינהורן'], ['Meir Banai', 'מאיר בנאי'], ['Itzik Eshel', 'איציק אשל'],
+];
+const nameKey = (n) => (n || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+const NAME_GROUP = new Map(); ARTIST_NAMES.forEach((g, i) => g.forEach(n => NAME_GROUP.set(nameKey(n), i)));
+// The parts of a credit: "ישי ריבו - Ishay Ribo" → both names.
+const nameParts = (n) => (n || '').split(/\s+[-–|\/]\s+/).map(x => x.trim()).filter(Boolean);
+const sameName = (x, y) => {
+  const xs = nameParts(x).map(nameKey), ys = nameParts(y).map(nameKey);
+  if (xs.some(k => k && ys.includes(k))) return true;
+  const gx = new Set(xs.map(k => NAME_GROUP.get(k)).filter(g => g !== undefined));
+  return ys.some(k => gx.has(NAME_GROUP.get(k)));
+};
 async function songVersion(videoId, title, artist, artistId) {
   const live = isLive(title);
   // YouTube's own pairing first: exact.
@@ -483,9 +509,9 @@ async function songVersion(videoId, title, artist, artistId) {
     // Never a piano / karaoke / relaxation copy credited to the same singer (e.g. the "Key Notes" piano albums).
     const noVoc = /\b(instrumentals?|karaoke|piano|minus one|playback|backing tracks?|music box|lullab\w*|relax\w*|sleep music|meditation|no vocals|without vocals|key notes)\b|ללא מילים|בלי מילים|כלי נגינה|פסנתר|קריוקי/i;
     const sung = (s) => !noVoc.test((s.title || '') + ' ' + ((s.album && (s.album.name || s.album)) || '')) || noVoc.test(title || '');
-    // The same artist under another spelling counts too: "Ishay Ribo" is also "ישי ריבו - Ishay Ribo".
-    const nameParts = (n) => (n || '').toLowerCase().split(/\s+[-–|\/]\s+/).map(x => x.trim()).filter(Boolean);
-    const sameArtist = (x) => (artistId && x.id === artistId) || nameParts(x.name).includes(a) || nameParts(artist).some(p => nameParts(x.name).includes(p));
+    // The same artist under another spelling counts too: "Ishay Ribo" is also "ישי ריבו - Ishay Ribo", and
+    // "Yaakov Shwekey" is also "יעקב שוואקי" (ARTIST_NAMES).
+    const sameArtist = (x) => (artistId && x.id === artistId) || sameName(x.name, artist);
     const mine = o.songs.filter(s => s.id !== videoId && s.videoType === 'song' && isLive(s.title) === live && sung(s) && (s.artists || []).some(sameArtist));
     const near = (t) => want.length >= 4 && t.length >= 4 && ((' ' + t + ' ').includes(' ' + want + ' ') || (' ' + want + ' ').includes(' ' + t + ' '));
     return mine.find(s => normT(s.title) === want) || mine.find(s => near(normT(s.title))) || null;
