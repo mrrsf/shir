@@ -161,7 +161,7 @@ async function artist(id) {
   const vid = new Set(videos.map(v => v.id));
   const pop = dedupe([...popular, ...c.songs.filter(x => x.videoType === 'song')]).filter(x => !vid.has(x.id));
   return { name: h?.title?.toString?.() || '', thumb: thumbOf(h), songs: pop, albums: c.albums, artists: c.artists, videos: [],
-           pendingVideos: dedupe(videos),
+           pendingVideos: dedupe(videos), about: h?.description?.toString?.() || '',
            monthly: h?.monthly_listener_count?.toString?.() || h?.subscription_button?.subscriber_count?.toString?.() || '' };
 }
 const artistCache = new Map();

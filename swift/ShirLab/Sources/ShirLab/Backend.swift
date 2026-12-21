@@ -62,7 +62,7 @@ struct ArtistItem: Codable, Hashable, Identifiable {
 }
 
 struct SearchResults: Codable { var songs: [Track] = []; var albums: [AlbumItem] = []; var artists: [ArtistItem] = [] }
-struct ArtistPage: Codable { var name: String; var thumb: String; var songs: [Track]; var albums: [AlbumItem]; var artists: [ArtistItem]; var videos: [Track]? = nil; var pendingVideos: [Track]? = nil }
+struct ArtistPage: Codable { var name: String; var thumb: String; var songs: [Track]; var albums: [AlbumItem]; var artists: [ArtistItem]; var videos: [Track]? = nil; var pendingVideos: [Track]? = nil; var about: String? = nil }
 struct AlbumPage: Codable { var title: String; var artists: [ArtistRef]; var year: String; var thumb: String; var songs: [Track] }
 
 /// Artists whose official YouTube picture is only a letter: the picture to show instead, found by the old picture's

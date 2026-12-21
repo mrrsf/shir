@@ -70,9 +70,14 @@ struct AMHome: View {
                         // Top Picks: your mixes with their moving artwork, then "<artist> & Similar Artists" stations.
                         if !made.isEmpty || !stations.isEmpty {
                             AMShelf(title: "Top Picks for You", all: made.isEmpty ? nil : made.map { .mix($0) }) {
-                                ForEach(made) { AMMixPickCard(m: $0, width: tall) }
-                                ForEach(stations, id: \.artist) { s in AMStationCard(artist: s.artist, photo: s.photo, songs: s.songs, width: tall) }
-                                ForEach(Self.moods(), id: \.title) { t in AMMoodCard(title: t.title, query: t.query, width: tall) }
+                                ForEach(Self.picks(made: made, stations: stations, guide: Self.guide(h, lib.followed))) { p in
+                                    switch p {
+                                    case let .mix(m): AMMixPickCard(m: m, width: tall)
+                                    case let .station(s): AMStationCard(artist: s.artist, photo: s.photo, songs: s.songs, width: tall)
+                                    case let .mood(t): AMMoodCard(title: t.title, query: t.query, width: tall)
+                                    case let .guide(a): AMGuideCard(a: a, width: tall)
+                                    }
+                                }
                             }
                         }
                         if !lib.recent.isEmpty {
@@ -119,6 +124,26 @@ struct AMHome: View {
         .background(amInk)
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { if k.home == nil { k.loadHome() }; if k.pendingHome != nil { k.applyPending() }; if let h = k.home { Backend.shared.prepare(h.quickPicks.filter(k.okSong).map(Kosher.track)) }; mixes.refreshIfNeeded() }
+    }
+    enum Pick: Identifiable {
+        case mix(PersonalMix), station((artist: String, photo: String?, songs: [Track])), mood((title: String, query: String)), guide(ArtistItem)
+        var id: String { switch self { case let .mix(m): "m" + m.id; case let .station(s): "s" + s.artist; case let .mood(t): "o" + t.title; case let .guide(a): "g" + a.id } }
+    }
+    static var today: Int { Calendar.current.ordinality(of: .day, in: .era, for: Date()) ?? 0 }
+    /// Top Picks in a different order each day (your first mix always leads), so Home doesn't look the same daily.
+    static func picks(made: [PersonalMix], stations: [(artist: String, photo: String?, songs: [Track])], guide: ArtistItem?) -> [Pick] {
+        var rest: [Pick] = made.dropFirst().map { .mix($0) } + stations.map { .station($0) } + moods().map { .mood($0) }
+        if let guide { rest.append(.guide(guide)) }
+        var rng = DaySeed(seed: UInt64(today))
+        rest.shuffle(using: &rng)
+        return (made.first.map { [Pick.mix($0)] } ?? []) + rest
+    }
+    /// One kosher artist for "A Guide to …", a different one each day: from the artists you follow and the home page's.
+    static func guide(_ h: KosherHomeFeed.Content, _ followed: [ArtistItem]) -> ArtistItem? {
+        let home = h.speedDial.compactMap { if case let .artist(a) = $0 { return ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? "") } else { return nil } }
+        var seen = Set<String>()
+        let all = (followed + home).filter { !$0.id.isEmpty && !$0.thumb.isEmpty && Kosher.shared.ok($0) && seen.insert($0.id).inserted }
+        return all.isEmpty ? nil : all[today % all.count]
     }
     /// Two of Shir's kosher categories as "Mood for You" cards, a different pair each day.
     static func moods() -> [(title: String, query: String)] {
@@ -637,13 +662,34 @@ struct AMPlayer: View {
         }
         .accessibilityLabel("More")
     }
+    /// Tapping the artist line, as in the Music app: Go to Album (with its name) and Go to Artist (with every
+    /// artist on the song; with several, pick one).
+    @ViewBuilder func goToMenu(_ t: Track) -> some View {
+        let artists = t.artists.filter { !$0.id.isEmpty }
+        Button {
+            NotificationCenter.default.post(name: .init("shirClosePlayer"), object: nil)
+            Nav.shared.open(.songAlbum(t))
+        } label: {
+            Label { Text("Go to Album"); Text(t.album?.name.isEmpty == false ? t.album!.name : t.title) } icon: { Image(systemName: "square.stack") }
+        }
+        if artists.count > 1 {
+            Menu {
+                ForEach(artists, id: \.id) { a in
+                    Button(a.name) { NotificationCenter.default.post(name: .init("shirClosePlayer"), object: nil); Nav.shared.open(.artist(a.id, a.name)) }
+                }
+            } label: { Label { Text("Go to Artist"); Text(t.artistLine) } icon: { Image(systemName: "music.microphone") } }
+        } else if !artists.isEmpty {
+            Button { Nav.shared.openArtist(of: t) } label: { Label { Text("Go to Artist"); Text(t.artistLine) } icon: { Image(systemName: "music.microphone") } }
+        }
+    }
     @ViewBuilder func controls(_ t: Track, large: Bool, inColumns: Bool = false) -> some View {
         VStack(spacing: large ? 22 : 18) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(t.title).font(large ? .title2.bold() : .title3.bold()).lineLimit(1)
-                    Text(t.artistLine).font(large ? .title3 : .body).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
-                        .onTapGesture { Nav.shared.openArtist(of: t) }
+                    Menu { goToMenu(t) } label: {
+                        Text(t.artistLine).font(large ? .title3 : .body).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                    }.buttonStyle(.plain)
                 }
                 Spacer()
                 likeButton(t); moreButton(t)
@@ -998,4 +1044,10 @@ struct AMZoom: ViewModifier {
         if #available(iOS 18.0, *) { content.navigationTransition(.zoom(sourceID: "nowPlaying", in: ns)) }
         else { content.modifier(PullDownToClose()) }
     }
+}
+
+/// A repeatable shuffle for the day (SplitMix64), so Top Picks keep one order all day and change the next.
+struct DaySeed: RandomNumberGenerator {
+    var seed: UInt64
+    mutating func next() -> UInt64 { seed &+= 0x9E3779B97F4A7C15; var z = seed; z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9; z = (z ^ (z >> 27)) &* 0x94D049BB133111EB; return z ^ (z >> 31) }
 }

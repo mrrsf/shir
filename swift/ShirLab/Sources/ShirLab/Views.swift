@@ -365,7 +365,7 @@ struct SongCard: View {
 @MainActor func destination(_ r: Route) -> some View {
     Group {
         switch r {
-        case let .artist(id, name): ArtistView(id: id, name: name)
+        case let .artist(id, name): if Theme.shared.style == .appleMusic { AMArtistPage(id: id, name: name) } else { ArtistView(id: id, name: name) }
         case let .album(id): AlbumView(id: id)
         case let .songAlbum(t): AlbumView(id: "", song: t)
         case let .discography(name, albums): DiscographyView(name: name, albums: albums)
