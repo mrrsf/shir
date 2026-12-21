@@ -41,13 +41,16 @@ final class ShirActivity: ObservableObject {
     private var recent: [[String: Any]] = []   // last plays: {id,title,artist,at}
 
     private init() {
-        if let v = UserDefaults.standard.string(forKey: "shirInstallId") {
+        // Kept in the Keychain, which survives deleting and reinstalling the app, so one phone stays one entry on
+        // the admin page. An id from before (in UserDefaults) is moved over so existing phones keep theirs.
+        if let v = Keychain.get("shirInstallId") {
             installId = v
         } else {
-            let v = UUID().uuidString
-            UserDefaults.standard.set(v, forKey: "shirInstallId")
+            let v = UserDefaults.standard.string(forKey: "shirInstallId") ?? UUID().uuidString
+            Keychain.set(v, "shirInstallId")
             installId = v
         }
+        UserDefaults.standard.set(installId, forKey: "shirInstallId")   // PlayLog reads it from here
         var info = utsname(); uname(&info)
         let machine = Mirror(reflecting: info.machine).children.reduce(into: "") { acc, el in
             if let c = el.value as? Int8, c != 0 { acc.append(Character(UnicodeScalar(UInt8(c)))) }
@@ -65,6 +68,9 @@ final class ShirActivity: ObservableObject {
     // MARK: Is it on? (asked on launch and on foreground)
 
     func refreshFlag() async {
+        #if targetEnvironment(simulator)
+        return   // the automatic tests on GitHub run in simulators: they must never show up as phones
+        #endif
         guard let data = try? await get(rulesURL),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let fields = obj["fields"] as? [String: Any] else { return }
