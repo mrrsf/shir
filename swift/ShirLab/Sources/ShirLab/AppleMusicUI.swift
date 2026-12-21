@@ -499,7 +499,16 @@ struct AMMini: View {
     static let shared = AMPane()
     enum Pane { case none, lyrics, queue }
     @Published var pane: Pane = .none
-    func toggle(_ x: Pane) { withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { pane = pane == x ? .none : x } }
+    /// On a screen roomy enough for two columns (the Duo open) lyrics show beside the controls by default; this is
+    /// the lyrics button having closed them, so the cover and controls get the whole screen.
+    @Published var columnsClosed = false
+    func toggle(_ x: Pane) { withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { pane = pane == x ? .none : x; if pane != .none { columnsClosed = false } } }
+    /// The lyrics button (and the lyrics' own close) while lyrics fill the right-hand column.
+    func toggleColumnLyrics() {
+        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+            switch pane { case .queue: pane = .lyrics; columnsClosed = false; case .lyrics: pane = .none; columnsClosed = true; case .none: columnsClosed.toggle() }
+        }
+    }
 }
 
 struct AMPlayer: View {
@@ -521,7 +530,7 @@ struct AMPlayer: View {
             VStack(spacing: 0) {
                 grabber
                 if let t = p.current {
-                    if roomy || (side && pane.pane != .none) {
+                    if (roomy && !(pane.pane == .none && pane.columnsClosed)) || (side && pane.pane != .none) {
                         twoColumns(t, w: w, h: h, pad: pad, large: large)
                     } else if side {
                         HStack(spacing: 28) {
@@ -578,7 +587,7 @@ struct AMPlayer: View {
             Spacer(minLength: 0)
             controls(t, large: large, inColumns: true)
         }.padding(.horizontal, pad)
-        let right = Group { if pane.pane == .queue { queue } else { LyricsView(bare: true) { pane.toggle(.lyrics) } } }
+        let right = Group { if pane.pane == .queue { queue } else { LyricsView(bare: true) { pane.toggleColumnLyrics() } } }
             .padding(.horizontal, pad).padding(.bottom, 8)
         if w > h, #available(iOS 27.1, *) {
             ArrangementView { left } secondary: { right }
@@ -748,7 +757,7 @@ struct AMPlayer: View {
             DevicesButton()
             Spacer()
             // Tap: lyrics. Hold: choose where the lyrics come from.
-            Menu { LyricsSourceItems() } label: { roundToggle("quote.bubble.fill", on: pane.pane == .lyrics || (inColumns && pane.pane == .none)) } primaryAction: { pane.toggle(.lyrics) }
+            Menu { LyricsSourceItems() } label: { roundToggle("quote.bubble.fill", on: pane.pane == .lyrics || (inColumns && pane.pane == .none && !pane.columnsClosed)) } primaryAction: { if inColumns { pane.toggleColumnLyrics() } else { pane.toggle(.lyrics) } }
                 .accessibilityLabel("Lyrics").accessibilityHint("Hold to choose the lyrics source")
             Button { pane.toggle(.queue) } label: { roundToggle("list.bullet", on: pane.pane == .queue) }.accessibilityLabel("Up Next")
         }.buttonStyle(Press()).padding(.top, 4)
