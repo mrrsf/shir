@@ -14,7 +14,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
     private var car: CarApp?
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didConnect controller: CPInterfaceController) {
         car?.stop()
-        car = CarApp(controller, screen: scene.carWindow.bounds.size)
+        car = CarApp(controller, scene: scene)
         car?.start()
     }
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnectInterfaceController controller: CPInterfaceController) {
@@ -112,7 +112,16 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
     private static let maxSongs = 200
 
     private let ic: CPInterfaceController
-    private let screen: CGSize
+    private weak var scene: CPTemplateApplicationScene?
+    private var fixedScreen = CGSize.zero
+    /// The car screen's size. At connect time CarPlay often reports 0×0, so it's read again each time it's needed.
+    private var screen: CGSize {
+        if fixedScreen.width > 1 { return fixedScreen }
+        let a = scene?.carWindow.bounds.size ?? .zero, b = scene?.screen.bounds.size ?? .zero
+        let s = a.width > 1 ? a : b
+        if s.width > 1 { fixedScreen = s }
+        return s
+    }
     private let k = Kosher.shared, lib = Library.shared, p = Player.shared, acct = Account.shared
     private var bar: CPTabBarTemplate?
     private var tabs: [(tab: Tab, page: CPListTemplate)] = []
@@ -126,7 +135,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
     private var lastWake = Date.distantPast
     private var running = false
 
-    init(_ controller: CPInterfaceController, screen: CGSize) { ic = controller; self.screen = screen; super.init() }
+    init(_ controller: CPInterfaceController, scene: CPTemplateApplicationScene) { ic = controller; self.scene = scene; super.init() }
 
     // MARK: Start / stop
 
@@ -528,7 +537,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
     /// gaps between pictures), never more than CarPlay allows in a row.
     private var keysPerRow: Int {
         let most = max(4, Int(CPMaximumNumberOfGridImages)), key = rowSize.width
-        guard key > 1, screen.width > 1 else { return min(most, 6) }
+        guard key > 1, screen.width > 1 else { return min(most, 4) }   // size unknown: 4 fits every car
         // Measured on Raphael's Kia (an 800-pt-wide screen): CarPlay showed only 4 keys a row and dropped the rest.
         // Each key takes its picture plus ~40 pt of padding, and the list's scroll arrows take ~90 pt on the right.
         let room = screen.width - 200
