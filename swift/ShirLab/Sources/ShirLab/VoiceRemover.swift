@@ -103,13 +103,12 @@ final class VoiceRemover: @unchecked Sendable {
             l.withUnsafeMutableBufferPointer { p in vDSP_vflt16(song + a * 2, 2, p.baseAddress! + at, 1, vDSP_Length(b - a)); vDSP_vsmul(p.baseAddress!, 1, &scale, p.baseAddress!, 1, vDSP_Length(w)) }
             r.withUnsafeMutableBufferPointer { p in vDSP_vflt16(song + a * 2 + 1, 2, p.baseAddress! + at, 1, vDSP_Length(b - a)); vDSP_vsmul(p.baseAddress!, 1, &scale, p.baseAddress!, 1, vDSP_Length(w)) }
         }
-        let voice = try net.voice(l, r)
+        let clean = try net.withoutVoice(l, r, strength: Self.strength)
         // The piece itself, then a little of the next one to blend into it.
         let n = min(Self.piece + Self.fade, frames - from)
         var out = [Float](repeating: 0, count: (Self.piece + Self.fade) * 2)
         for i in 0..<n {
-            out[i * 2] = l[lead + i] - Self.strength * voice.0[lead + i]
-            out[i * 2 + 1] = r[lead + i] - Self.strength * voice.1[lead + i]
+            out[i * 2] = clean.0[lead + i]; out[i * 2 + 1] = clean.1[lead + i]
         }
         if let before = tails.removeValue(forKey: k - 1) {
             for i in 0..<Self.fade { let x = Float(i) / Float(Self.fade); for c in 0..<2 { out[i * 2 + c] = before[i * 2 + c] * (1 - x) + out[i * 2 + c] * x } }
@@ -157,12 +156,18 @@ final class VoiceNet: @unchecked Sendable {
     }
     deinit { vDSP_DFT_DestroySetup(forward); vDSP_DFT_DestroySetup(back) }
 
-    /// One window of the song (left, right) to its voice.
-    func voice(_ l: [Float], _ r: [Float]) throws -> ([Float], [Float]) {
+    /// What's left of the voice after taking it away sits where it was much louder than the music, so those spots are turned
+    /// down: by how much of the voice's power may be left there, also just after it (its echo), and above what the model hears.
+    static let leftover: Float = 0.4, echo: Float = 0.3
+
+    /// One window of the song (left, right) without its voice.
+    func withoutVoice(_ l: [Float], _ r: [Float], strength: Float) throws -> ([Float], [Float]) {
         lock.lock(); defer { lock.unlock() }
         let N = VoiceRemover.size, H = N / 2, hop = VoiceRemover.hop, T = VoiceRemover.slices, F = VoiceRemover.bins, w = VoiceRemover.window
         let x = input.dataPointer.assumingMemoryBound(to: Float.self)
         var frame = [Float](repeating: 0, count: N), re = [Float](repeating: 0, count: H), im = re, or = re, oi = re
+        // The song's whole spectrum (the model only gets the part below 17.6 kHz).
+        var zr = [Float](repeating: 0, count: 2 * T * H), zi = zr
         for (c, s) in [l, r].enumerated() {
             // Mirrored at both ends, as the model was trained.
             var p = [Float](repeating: 0, count: w + N)
@@ -172,6 +177,8 @@ final class VoiceNet: @unchecked Sendable {
                 p.withUnsafeBufferPointer { vDSP_vmul($0.baseAddress! + t * hop, 1, hann, 1, &frame, 1, vDSP_Length(N)) }
                 for i in 0..<H { re[i] = frame[2 * i]; im[i] = frame[2 * i + 1] }
                 vDSP_DFT_Execute(forward, re, im, &or, &oi)          // twice the true values
+                let z = (c * T + t) * H
+                for f in 0..<H { zr[z + f] = or[f] * 0.5; zi[z + f] = oi[f] * 0.5 }
                 let a = x + 2 * c * F * T + t, b = a + F * T
                 for f in 0..<F { let z: Float = f < 3 ? 0 : 0.5; a[f * T] = or[f] * z; b[f * T] = oi[f] * z }
             }
@@ -181,12 +188,32 @@ final class VoiceNet: @unchecked Sendable {
         var res: [[Float]] = []
         let full = MLShapedArray<Float>(converting: y)       // whatever its number type and layout
         full.withUnsafeShapedBufferPointer { buf, _, k in
+            // Voice off, then the spots where it was (both sides judged together).
+            var voicePower = [Float](repeating: 0, count: F)
+            for t in 0..<T {
+                var top: Float = 0
+                for f in 0..<F {
+                    var pv: Float = 0, pm: Float = 0
+                    for c in 0..<2 {
+                        let a = 2 * c * k[1] + t * k[3] + f * k[2], z = (c * T + t) * H + f
+                        let vr = buf[a], vi = f == 0 ? 0 : buf[a + k[1]]
+                        pv += vr * vr + vi * vi
+                        zr[z] -= strength * vr
+                        if f > 0 { zi[z] -= strength * vi }        // at 0 this place holds the very highest frequency
+                        pm += zr[z] * zr[z] + (f == 0 ? 0 : zi[z] * zi[z])
+                    }
+                    voicePower[f] = max(pv, Self.echo * voicePower[f])
+                    let g = pm / (pm + Self.leftover * voicePower[f] + 1e-12)
+                    if f >= F - 300 { top += g / 300 }
+                    for c in 0..<2 { let z = (c * T + t) * H + f; zr[z] *= g; if f > 0 { zi[z] *= g } }
+                }
+                for c in 0..<2 { let z = (c * T + t) * H; for f in F..<H { zr[z + f] *= top; zi[z + f] *= top } }
+            }
             for c in 0..<2 {
                 var sum = [Float](repeating: 0, count: w + N), norm = sum
                 for t in 0..<T {
-                    let a = 2 * c * k[1] + t * k[3], b = a + k[1]
-                    re[0] = buf[a]; im[0] = 0
-                    for f in 1..<H { if f < F { re[f] = buf[a + f * k[2]]; im[f] = buf[b + f * k[2]] } else { re[f] = 0; im[f] = 0 } }
+                    let z = (c * T + t) * H
+                    for f in 0..<H { re[f] = zr[z + f]; im[f] = zi[z + f] }
                     vDSP_DFT_Execute(back, re, im, &or, &oi)
                     let g = 1 / Float(N)
                     for i in 0..<H {
