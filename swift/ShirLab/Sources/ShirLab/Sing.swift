@@ -54,22 +54,46 @@ import SwiftUI
     private func setUp(_ s: Setup, _ item: AVPlayerItem, at time: Double) async throws {
         guard let model = Backend.resourceBundle.url(forResource: "Voice", withExtension: "mlmodelc") else { throw VoiceRemover.Problem.message("the voice model is missing") }
         guard let url = (item.asset as? AVURLAsset)?.url else { throw VoiceRemover.Problem.message("no file") }
+        // Playing while it downloads (how most songs start when they aren't on the phone yet): iOS gives no access to that
+        // sound. So: finish the download, get the singer out, then carry on from the file at the same spot.
+        if url.scheme == "shirlong" {
+            let file: URL
+            do { file = try await Player.shared.fileOnceDownloaded() } catch is CancellationError { return }
+            guard on, Player.shared.player.currentItem === item else { return }
+            let r = try await remover(file, at: Player.shared.time, model)
+            let next = Player.shared.item(from: file)
+            guard let track = try await next.asset.loadTracks(withMediaType: .audio).first else { throw VoiceRemover.Problem.message("no sound in the file") }
+            let tap = SingTap(r)
+            guard let mix = tap.mix(track) else { throw VoiceRemover.Problem.message("iOS didn't allow working on the sound") }
+            next.audioMix = mix
+            // Switch when the coming seconds are ready, so the singer is gone from the first moment.
+            for _ in 0..<150 where on && r.failed == nil {
+                r.playhead = Int(Player.shared.time * r.rate)
+                if r.has(r.playhead, Int(r.rate * 2)) { break }
+                try await Task.sleep(nanoseconds: 100_000_000)
+            }
+            guard on, r.failed == nil else { s.problem = r.failed; return }
+            let n = Setup(); n.tap = tap; setups.setObject(n, forKey: next)
+            if await Player.shared.carryOn(with: next, insteadOf: item) { Backend.shared.addLog("sing: carried on from the finished download") }
+            return
+        }
         // The song's own file, or the one its download is writing (then as soon as that's finished).
         let file: URL
         if url.isFileURL { file = url }
         else if url.scheme == "shirstream", let id = url.host(percentEncoded: false) { file = try await Library.shared.job(for: id).finished() }
-        else { throw VoiceRemover.Problem.message(Player.shared.videoOn ? "a music video" : "still downloading (long song)") }
-        let r: VoiceRemover
-        if let k = recent, k.path == file.path { r = k.remover }
-        else {
-            r = try await VoiceRemover(file: file, playingAt: time)
-            VoiceRemover.start(r, model: model)
-            recent = (file.path, r)
-        }
+        else { throw VoiceRemover.Problem.message(Player.shared.videoOn ? "a music video" : "unknown source \(url.scheme ?? "")") }
+        let r = try await remover(file, at: time, model)
         guard on, let track = try await item.asset.loadTracks(withMediaType: .audio).first else { return }
         let tap = SingTap(r)
         guard let mix = tap.mix(track) else { throw VoiceRemover.Problem.message("iOS didn't allow working on the sound") }
         s.tap = tap; item.audioMix = mix
+    }
+    private func remover(_ file: URL, at time: Double, _ model: URL) async throws -> VoiceRemover {
+        if let k = recent, k.path == file.path { return k.remover }
+        let r = try await VoiceRemover(file: file, playingAt: time)
+        VoiceRemover.start(r, model: model)
+        recent = (file.path, r)
+        return r
     }
     private func check() {
         guard let item = Player.shared.player.currentItem, let s = setups.object(forKey: item) else { return }

@@ -386,7 +386,8 @@ struct SyncedLyrics: View {
                     }
                 }
             })
-            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: big ? 0.75 : 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            .scrollClipDisabled()      // the soft edges of blurred words may go past the side; top and bottom fade out
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: big ? 0.75 : 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom).padding(.horizontal, -24))
             .onReceive(Player.shared.clock.$time) { t in
                 let c = Self.line(lines, t + LyricsStore.shared.shift)
                 guard c != cur else { return }

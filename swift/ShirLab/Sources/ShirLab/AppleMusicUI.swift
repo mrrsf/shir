@@ -656,7 +656,7 @@ struct AMPlayer: View {
     var volume: some View {
         HStack(spacing: 10) {
             Image(systemName: "speaker.fill").font(.system(size: 13))
-            AMVolume().frame(height: 34)
+            AMVolume().frame(height: 34).offset(y: 8)      // iOS draws the slider at the top of its space
             Image(systemName: "speaker.wave.3.fill").font(.system(size: 13))
         }.foregroundStyle(.white.opacity(0.6))
     }

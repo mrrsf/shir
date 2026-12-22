@@ -712,6 +712,26 @@ final class Player: ObservableObject {
     private var streamLoader: StreamLoader?
     private var longSong: LongSong?
     private var longId: String?                  // the song playing that way now
+    /// For Sing: the file of the song that's playing while it downloads, once it's all there (at full speed from now on).
+    func fileOnceDownloaded() async throws -> URL {
+        guard let t = current, longId == t.id else { throw CancellationError() }
+        let j = streamJob ?? Library.shared.job(for: t.id)
+        j.gentle = false
+        return try await j.finished()
+    }
+    func item(from file: URL) -> AVPlayerItem { fileItem(file, ids: current.map { [$0.id] } ?? []) }
+    /// Goes on with `item` (the song's own file) from the same spot. False if another song is playing by now.
+    func carryOn(with item: AVPlayerItem, insteadOf old: AVPlayerItem) async -> Bool {
+        guard player.currentItem === old, let t = current, longId == t.id else { return false }
+        dropPrepared()
+        longId = nil; longSong = nil; streamJob = nil
+        player.automaticallyWaitsToMinimizeStalling = false
+        let at = player.currentTime()
+        player.replaceCurrentItem(with: item)
+        await player.seek(to: at, toleranceBefore: .zero, toleranceAfter: .zero)
+        if isPlaying { player.play() }
+        return player.currentItem === item
+    }
     private var noLong = Set<String>()           // songs it didn't work for: the normal way
 
     /// Safety net: if streaming fails, play the finished download from where it stopped.
