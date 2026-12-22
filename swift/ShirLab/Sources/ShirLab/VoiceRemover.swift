@@ -103,7 +103,11 @@ final class VoiceRemover: @unchecked Sendable {
             l.withUnsafeMutableBufferPointer { p in vDSP_vflt16(song + a * 2, 2, p.baseAddress! + at, 1, vDSP_Length(b - a)); vDSP_vsmul(p.baseAddress!, 1, &scale, p.baseAddress!, 1, vDSP_Length(w)) }
             r.withUnsafeMutableBufferPointer { p in vDSP_vflt16(song + a * 2 + 1, 2, p.baseAddress! + at, 1, vDSP_Length(b - a)); vDSP_vsmul(p.baseAddress!, 1, &scale, p.baseAddress!, 1, vDSP_Length(w)) }
         }
-        let clean = try net.withoutVoice(l, r, strength: Self.strength)
+        let began = Date()
+        var clean = try net.withoutVoice(l, r, strength: Self.strength, leftover: VoiceNet.leftover)
+        // Once more on the result: over quiet music (a piano, say) a trace of the singer can still be heard, and the model
+        // finds it. Not on a phone so slow that the song would catch up.
+        if Date().timeIntervalSince(began) < 1.5 { clean = try net.withoutVoice(clean.0, clean.1, strength: 1, leftover: 0) }
         // The piece itself, then a little of the next one to blend into it.
         let n = min(Self.piece + Self.fade, frames - from)
         var out = [Float](repeating: 0, count: (Self.piece + Self.fade) * 2)
@@ -161,7 +165,7 @@ final class VoiceNet: @unchecked Sendable {
     static let leftover: Float = 0.4, echo: Float = 0.3
 
     /// One window of the song (left, right) without its voice.
-    func withoutVoice(_ l: [Float], _ r: [Float], strength: Float) throws -> ([Float], [Float]) {
+    func withoutVoice(_ l: [Float], _ r: [Float], strength: Float, leftover: Float) throws -> ([Float], [Float]) {
         lock.lock(); defer { lock.unlock() }
         let N = VoiceRemover.size, H = N / 2, hop = VoiceRemover.hop, T = VoiceRemover.slices, F = VoiceRemover.bins, w = VoiceRemover.window
         let x = input.dataPointer.assumingMemoryBound(to: Float.self)
@@ -203,7 +207,7 @@ final class VoiceNet: @unchecked Sendable {
                         pm += zr[z] * zr[z] + (f == 0 ? 0 : zi[z] * zi[z])
                     }
                     voicePower[f] = max(pv, Self.echo * voicePower[f])
-                    let g = pm / (pm + Self.leftover * voicePower[f] + 1e-12)
+                    let g = pm / (pm + leftover * voicePower[f] + 1e-12)
                     if f >= F - 300 { top += g / 300 }
                     for c in 0..<2 { let z = (c * T + t) * H + f; zr[z] *= g; if f > 0 { zi[z] *= g } }
                 }

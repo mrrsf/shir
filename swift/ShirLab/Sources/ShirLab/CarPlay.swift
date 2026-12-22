@@ -177,6 +177,14 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         lib.$liked.map { _ in }.receive(on: DispatchQueue.main).sink { [weak self] in self?.updateButtons() }.store(in: &subs)
         p.$shuffle.map { _ in }.merge(with: p.$repeatOne.map { _ in }, p.$repeatAll.map { _ in }).receive(on: DispatchQueue.main)
             .sink { [weak self] in self?.syncModes() }.store(in: &subs)
+        let sing = Sing.shared
+        sing.$on.map { _ in }.merge(with: sing.$level.map { _ in }, sing.$note.map { _ in }).receive(on: DispatchQueue.main).sink { [weak self] in
+            guard let self else { return }
+            self.updateButtons()
+            // Said only to someone who has just asked for it in the car, not again for every song.
+            if self.askedToSing, sing.on, sing.note == "Sing" { self.askedToSing = false }
+            if self.askedToSing, sing.on, !sing.busy, !sing.note.isEmpty { self.askedToSing = false; self.alert("Karaoke isn't available for this song") }
+        }.store(in: &subs)
         p.$error.compactMap { $0 }.receive(on: DispatchQueue.main).sink { [weak self] in self?.alert($0) }.store(in: &subs)
         finder.$hits.map { _ in }.merge(with: finder.$suggestions.map { _ in }, finder.$waiting.map { _ in }, finder.$versions.map { _ in })
             .receive(on: DispatchQueue.main).sink { [weak self] in self?.drawSearchSoon() }.store(in: &subs)
@@ -942,10 +950,23 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         np.upNextTitle = "Queue"
         syncModes(); updateButtons()
     }
+    private var askedToSing = false
+    /// How much of the singer is left, as a pill that fills up. (Car screens have no sliders for music apps.)
+    private static func pill(_ level: Double) -> UIImage {
+        let size = CGSize(width: 26, height: 26)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            let r = CGRect(x: 7, y: 2, width: 12, height: 22), shape = UIBezierPath(roundedRect: r, cornerRadius: 6)
+            UIColor.white.setStroke(); shape.lineWidth = 1.8; shape.stroke()
+            shape.addClip(); UIColor.white.setFill()
+            let h = r.height * (0.14 + 0.86 * level)
+            UIRectFill(CGRect(x: r.minX, y: r.maxY - h, width: r.width, height: h))
+        }.withRenderingMode(.alwaysTemplate)
+    }
     private var buttonsFor: String?
     private func updateButtons() {
         let t = p.current, liked = t.map(lib.isLiked) ?? false
-        let key = "\(t?.id ?? "")|\(liked)"
+        let sing = Sing.shared, singer = (sing.level * 4).rounded() / 4
+        let key = "\(t?.id ?? "")|\(liked)|\(sing.on)|\(sing.busy)|\(singer)"
         guard buttonsFor != key else { return }
         buttonsFor = key
         let np = CPNowPlayingTemplate.shared
@@ -957,11 +978,26 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
             self.lib.toggleLike(t)
         }
         like.isSelected = liked; like.isEnabled = t != nil
-        np.updateNowPlayingButtons([
+        // Karaoke: one tap takes the singer out, another brings him back. While it's on, the pill next to it lets a quarter
+        // more of him in with each tap, and after three quarters goes back to none.
+        let mic = UIImage(systemName: sing.busy ? "hourglass" : "music.microphone", withConfiguration: conf) ?? UIImage()
+        let karaoke = CPNowPlayingImageButton(image: mic) { [weak self] _ in
+            self?.askedToSing = !Sing.shared.on
+            Sing.shared.toggle()
+        }
+        karaoke.isSelected = sing.on; karaoke.isEnabled = t != nil
+        var buttons: [CPNowPlayingButton] = [
             CPNowPlayingShuffleButton { [weak self] _ in self?.p.shuffle.toggle() },
-            like,
-            CPNowPlayingRepeatButton { [weak self] _ in self?.p.cycleRepeat() },
-        ])
+            like, karaoke,
+        ]
+        if sing.on {
+            buttons.append(CPNowPlayingImageButton(image: Self.pill(singer)) { _ in
+                let now = (Sing.shared.level * 4).rounded() / 4
+                Sing.shared.level = now >= 0.75 ? 0 : now + 0.25
+            })
+        }
+        buttons.append(CPNowPlayingRepeatButton { [weak self] _ in self?.p.cycleRepeat() })
+        np.updateNowPlayingButtons(buttons)          // five at most
     }
     /// Tells CarPlay whether shuffle and repeat are on (it draws those two buttons itself).
     private func syncModes() {
