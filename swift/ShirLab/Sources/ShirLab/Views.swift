@@ -4,7 +4,7 @@ import ShirKosher
 
 let gold = Color(red: 0.88, green: 0.75, blue: 0.53)
 
-enum Route: Hashable { case artist(String, String), guide(String, String), album(String), songAlbum(Track), playlist(String), liked, downloads, recent, theme(String, String), discography(String, [AlbumItem]), allSongs(String, [Track]), mix(String), seeAll(String) }
+enum Route: Hashable { case artist(String, String), guide(String, String), album(String), songAlbum(Track), playlist(String), liked, downloads, recent, theme(String, String), discography(String, [AlbumItem]), allSongs(String, [Track]), mix(String), station(String, [Track]), seeAll(String) }
 
 /// One navigation path per tab, so anything (player, mini player) can open an artist page.
 @MainActor final class Nav: ObservableObject {
@@ -372,6 +372,7 @@ struct SongCard: View {
         case let .discography(name, albums): DiscographyView(name: name, albums: albums)
         case let .allSongs(name, songs): if Theme.shared.style == .appleMusic { AMSongsPage(title: name, songs: songs) } else { AllSongsView(name: name, songs: songs) }
         case let .seeAll(title): AMSeeAllPage(title: title)
+        case let .station(artist, songs): AMStationPage(artist: artist, seeds: songs)
         case let .mix(id): if Theme.shared.style == .appleMusic { AMMixPage(id: id) } else { MixPage(id: id) }
         case let .playlist(id): if Theme.shared.style == .appleMusic { AMPlaylistPage(id: id) } else if Theme.shared.style == .spotify { SpotifyPlaylistPage(id: id) } else { PlaylistView(id: id) }
         case .liked: if Theme.shared.style == .appleMusic { AMListPage(kind: .liked) } else if Theme.shared.style == .spotify { SpotifyListPage(kind: .liked) } else { TrackListView(title: "Liked songs") { Library.shared.liked } }

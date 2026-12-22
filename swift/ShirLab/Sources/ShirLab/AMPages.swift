@@ -476,6 +476,37 @@ struct AMThemePage: View {
     }
 }
 
+/// "<artist> & Similar Artists": the artist's songs from Home at once, then kosher songs by similar artists as they load.
+struct AMStationPage: View {
+    let artist: String; let seeds: [Track]
+    @LabState private var similar: [Track] = []
+    @LabState private var loaded = false
+    @LabState private var tint = Color(white: 0.2)
+    var body: some View {
+        AMListShell(title: "\(artist) & Similar Artists", subtitle: "Featuring \(artist)", tint: tint, songs: seeds + similar, loading: !loaded) { w in
+            if let a = seeds.first?.art { Artwork(url: a, size: w) } else { AMSymbolArt(symbol: "music.note") }
+        }
+        .modifier(AMTint(thumb: seeds.first?.thumb, tint: $tint))
+        .task {
+            guard !loaded else { return }
+            Backend.shared.prepare(seeds)
+            var have = Set(seeds.map(\.id)), per: [String: Int] = [:]
+            for seed in seeds.prefix(3) {
+                guard let more = try? await withTimeout(20, { try await Backend.shared.upNext(seed.id) }) else { continue }
+                if Task.isCancelled { return }
+                var add: [Track] = []
+                for t in more where t.videoType != "video" && !have.contains(t.id) && Kosher.shared.ok(t) {
+                    let a = t.artists.first?.name ?? ""
+                    guard per[a, default: 0] < 6, similar.count + add.count < 60 else { continue }
+                    per[a, default: 0] += 1; have.insert(t.id); add.append(t)
+                }
+                withAnimation(.easeOut(duration: 0.25)) { similar += add }
+            }
+            if !Task.isCancelled { loaded = true }
+        }
+    }
+}
+
 struct AMSongsPage: View {
     let title: String; let songs: [Track]
     @LabState private var tint = Color(white: 0.2)
@@ -573,7 +604,7 @@ struct AMMixPickCard: View {
     }
 }
 
-/// A tall "Featuring <artist>" card: plays the artist's songs and keeps going with similar ones (Shir's radio).
+/// A tall "Featuring <artist>" card: opens the station's page (hold it to play straight away).
 /// Like Apple's station cards the circles drift slowly and their covers change every few seconds.
 struct AMStationCard: View {
     let artist: String; let photo: String?; let songs: [Track]; let width: CGFloat
@@ -583,7 +614,7 @@ struct AMStationCard: View {
         return songs.map(\.art).filter { seen.insert(String($0.prefix { $0 != "=" })).inserted }
     }
     var body: some View {
-        Button { Player.shared.radio = true; Player.shared.shuffle = false; Player.shared.play(songs) } label: {
+        NavigationLink(value: Route.station(artist, songs)) {
             ZStack(alignment: .bottomLeading) {
                 tint
                 TimelineView(.animation(minimumInterval: 1.0 / 20)) { tl in
@@ -620,6 +651,9 @@ struct AMStationCard: View {
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(Press())
+        .contextMenu {
+            Button { Player.shared.radio = true; Player.shared.shuffle = false; Player.shared.play(songs) } label: { Label("Play", systemImage: "play.fill") }
+        }
         .modifier(AMTint(thumb: songs.first?.thumb, tint: $tint))
     }
 }
