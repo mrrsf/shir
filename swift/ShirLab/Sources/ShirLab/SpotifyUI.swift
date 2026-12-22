@@ -359,7 +359,9 @@ struct SpotifyPlayer: View {
             let g = (size: CGSize(width: w, height: g0.size.height), _x: 0)
             // Short and wide (the Duo's outer screen or an iPhone on its side): artwork on the left, controls on the right.
             let side = g.size.height < 520 && w > g.size.height * 1.15 && !showLyrics && !showQueue && p.current != nil
-            let art = max(80, min(w - 48, g.size.height * 0.45, g.size.height - 360))
+            // In the card beside the page (the Duo open) nothing may touch the card's round edge or the lyrics card below.
+            let panel = onClose != nil
+            let art = max(80, min(w - 48, g.size.height * 0.45, g.size.height - (panel ? 398 : 360)))
             HStack(spacing: 0) {
             ScrollView(showLyrics || showQueue ? [] : .vertical, showsIndicators: false) {
             VStack(spacing: 0) {
@@ -382,10 +384,10 @@ struct SpotifyPlayer: View {
                     // Centred under the cover with room around it (it used to sit against the cover's corner).
                     SwitchToVideo(inset: false).padding(.top, 16)
                     controls(t)
-                    Spacer(minLength: 0)
+                    Spacer(minLength: panel ? 24 : 0)
                 }
             }
-            .frame(height: g.size.height - 20)
+            .frame(height: g.size.height - (panel ? 14 : 20))
             // Scroll down for lyrics, like Spotify
             if !showLyrics && !showQueue && p.current != nil {
                 VStack(spacing: 14) {
@@ -436,7 +438,7 @@ struct SpotifyPlayer: View {
                     .trackSheet($sheetFor, beside: onClose != nil ? .leading : nil, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } })
             }
         }
-        .foregroundStyle(.white).padding(.top, rail ? 14 : 8).padding(.bottom, 4)
+        .foregroundStyle(.white).padding(.top, rail ? 14 : onClose != nil ? 20 : 8).padding(.bottom, 4)
         // On the Duo's outer screen the card is close to the edge: a little more room around the buttons.
         .padding(.horizontal, rail ? 8 : 0)
     }
@@ -907,7 +909,7 @@ struct SpLyricsCard: View {
                             .multilineTextAlignment(.leading)
                     }
                 }.animation(.easeInOut(duration: 0.3), value: cur)
-                .onReceive(p.clock.$time) { t in let c = SyncedLyrics.line(lines, t); if c != line { line = c } }
+                .onReceive(p.clock.$time) { t in let c = SyncedLyrics.line(lines, t + LyricsStore.shared.shift); if c != line { line = c } }
             } else {
                 Text((r.plain ?? "").split(separator: "\n").prefix(8).joined(separator: "\n")).font(.title3.bold()).lineSpacing(6)
             }

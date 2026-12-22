@@ -263,7 +263,10 @@ struct SyncedLyrics: View {
     var big = false
     var footer: AnyView? = nil
     @LabState private var cur = -1
-    static func line(_ lines: [LyricLine], _ t: Double) -> Int { lines.lastIndex { $0.t <= t + 0.3 } ?? -1 }
+    /// The position is read four times a second and a line takes a moment to light up, so it starts early enough to be
+    /// lit when it's sung (0.3 s left it visibly late, a whole line behind in quick songs).
+    static let lead = 0.65
+    static func line(_ lines: [LyricLine], _ t: Double) -> Int { lines.lastIndex { $0.t <= t + lead } ?? -1 }
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
@@ -287,7 +290,7 @@ struct SyncedLyrics: View {
             .onReceive(Player.shared.clock.$time) { t in
                 let c = Self.line(lines, t + LyricsStore.shared.shift)
                 guard c != cur else { return }
-                withAnimation(.spring(response: 0.5, dampingFraction: 0.9)) { cur = c; proxy.scrollTo(max(c, 0), anchor: .center) }
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.95)) { cur = c; proxy.scrollTo(max(c, 0), anchor: .center) }
             }
             .onAppear { cur = Self.line(lines, Player.shared.time + LyricsStore.shared.shift); proxy.scrollTo(max(cur, 0), anchor: .center) }
         }
