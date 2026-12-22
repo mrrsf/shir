@@ -145,8 +145,24 @@ async function suggest(q) {
 }
 // Artist page in two steps so it opens fast: the page itself straight away (one request), then the full song list and
 // the credit check of the music videos in the background (artistMore).
+// Every album, EP and single of an artist, newest first. The artist page itself only holds the first 10 of each.
+async function discography(id) {
+  let r = await yt.actions.execute('/browse', { browseId: 'MPAD' + id, client: 'YTMUSIC', parse: true });
+  const out = [];
+  for (let n = 0; r && n < 10; n++) {
+    const memo = r.contents_memo || r.on_response_received_actions_memo || r.continuation_contents_memo;
+    out.push(...(memo?.get('MusicTwoRowItem') || []).map(albumOf).filter(Boolean));
+    const next = memo?.get('ContinuationItem')?.[0];
+    r = next?.endpoint ? await next.endpoint.call(yt.actions, { client: 'YTMUSIC', parse: true }).catch(() => null) : null;
+  }
+  return dedupe(out);
+}
+const within = (p, ms) => Promise.race([p.catch(() => null), new Promise(r => setTimeout(() => r(null), ms))]);
+// The full list first (it is in order of date), then anything only the page has (joint releases kept under the other singer), slotted in by year.
+const allAlbums = (full, page) => dedupe([...(full || []), ...page]).sort((x, y) => (+y.year || 0) - (+x.year || 0));
 async function artist(id) {
-  const a = await yt.music.getArtist(id);
+  // Asked for together, so the page doesn't open later; if the full list is slow, artistMore brings it.
+  const [a, full] = await Promise.all([yt.music.getArtist(id), within(discography(id), 2500)]);
   artistCache.set(id, a);
   const o = bag(); collect(a.sections, o);
   const h = a.header;
@@ -160,18 +176,28 @@ async function artist(id) {
   const c = clean(o);
   const vid = new Set(videos.map(v => v.id));
   const pop = dedupe([...popular, ...c.songs.filter(x => x.videoType === 'song')]).filter(x => !vid.has(x.id));
-  return { name: h?.title?.toString?.() || '', thumb: thumbOf(h), songs: pop, albums: c.albums, artists: c.artists, videos: [],
+  return { name: h?.title?.toString?.() || '', thumb: thumbOf(h), songs: pop, albums: allAlbums(full, c.albums), fullAlbums: !!full, artists: c.artists, videos: [],
            pendingVideos: dedupe(videos), about: h?.description?.toString?.() || '',
            monthly: h?.monthly_listener_count?.toString?.() || h?.subscription_button?.subscriber_count?.toString?.() || '' };
 }
 const artistCache = new Map();
-async function artistMore(id, name, pendingVideos) {
+async function artistMore(id, name, pendingVideos, needAlbums) {
   const a = artistCache.get(id) || await yt.music.getArtist(id);
-  const [all, videos] = await Promise.all([
-    (async () => { try { const x = await a.getAllSongs?.(); if (!x) return []; const o = bag(); collect(x.contents || x, o); return clean(o).songs.filter(s => s.videoType === 'song'); } catch { return []; } })(),
+  const [all, videos, albums] = await Promise.all([
+    (async () => { try { const x = await a.getAllSongs?.(); if (!x) return []; const o = bag(); collect(x.contents || x, o);
+      // YouTube gives 100 at a time.
+      let next = (x.contents || []).find(i => i.type === 'ContinuationItem');
+      for (let n = 0; next?.endpoint && n < 9; n++) {
+        const r = await next.endpoint.call(yt.actions, { client: 'YTMUSIC', parse: true }).catch(() => null);
+        const memo = r?.on_response_received_actions_memo || r?.contents_memo;
+        collect([...(memo?.get('MusicResponsiveListItem') || [])], o);
+        next = memo?.get('ContinuationItem')?.[0];
+      }
+      return clean(o).songs.filter(s => s.videoType === 'song'); } catch { return []; } })(),
     fullCredits(pendingVideos || [], name),
+    needAlbums ? discography(id).catch(() => []) : [],
   ]);
-  return { songs: all, videos };
+  return { songs: all, videos, albums };
 }
 // Artist-page video shelves only show the main artist. Look each video up so duets (e.g. with a female singer)
 // carry every credited artist and the kosher filter can judge them properly. Unverifiable videos are dropped.
@@ -205,7 +231,39 @@ async function album(id) {
   const plain = (st?.toString?.() || '').split(/\s*(?:,| • )\s*/).filter(n => n && !/^various artists$/i.test(n)).map(name => ({ name }));
   const art = artistsOf(st ? { artists: linked.length ? linked : plain } : h);
   const songs = (a.contents || []).map(songOf).filter(Boolean).map(s => ({ ...s, artists: s.artists.length ? s.artists : art, thumb: s.thumb || thumbOf(h), album: { id, name: h?.title?.toString?.() || '' } }));
-  return { title: h?.title?.toString?.() || '', artists: art, year: h?.subtitle?.toString?.().match(/\d{4}/)?.[0] || '', thumb: thumbOf(h), songs };
+  const kind = (h?.subtitle?.toString?.() || '').match(/^(Single|EP|Album)\b/i)?.[1];
+  return { title: h?.title?.toString?.() || '', kind: kind ? (/^ep$/i.test(kind) ? 'EP' : /^s/i.test(kind) ? 'Single' : 'Album') : null, artists: art, year: h?.subtitle?.toString?.().match(/\d{4}/)?.[0] || '', thumb: thumbOf(h), songs };
+}
+// The exact day an album came out ("2026-08-09"), or null. YouTube Music only gives the year; the label's own date is
+// written under some of the songs ("Released on: …"), and Apple's catalogue has the rest. Only a date in the same year
+// as YouTube's is used, and an Apple album only when it is clearly the same one.
+async function releaseDate(title, artists, year, ids) {
+  if (!year) return null;
+  const good = (d) => /^\d{4}-\d\d-\d\d$/.test(d || '') && d.startsWith(year) && d.slice(5) !== '01-01';
+  const apple = (async () => {
+    const heb = (x) => /[\u05d0-\u05ea]/.test(x), bare = (x) => lnorm((x || '').replace(/\s*-\s*(single|ep)$/i, ''));
+    const want = bare(title), who = artists.map(lnorm).filter(Boolean);
+    for (const country of ['US', 'IL', 'GB']) {
+      const u = new URL('https://itunes.apple.com/search');
+      for (const [k, v] of Object.entries({ term: `${title} ${artists[0] || ''}`.trim(), entity: 'album', limit: '25', country })) u.searchParams.set(k, v);
+      const list = (await getJson(u.toString()))?.results || [];
+      const hit = list.filter(x => good((x.releaseDate || '').slice(0, 10))).filter(x => {
+        const t = bare(x.collectionName), a = lnorm(x.artistName), n = x.trackCount === ids.length;
+        const sameT = t === want, sameA = !!a && who.some(w => (' ' + a + ' ').includes(' ' + w + ' ') || (' ' + w + ' ').includes(' ' + a + ' '));
+        if (sameT && sameA) return true;
+        // One of the two written in the other alphabet: the other one, the year and the number of songs must all agree.
+        if (sameT) return n && ids.length >= 4 && who.length > 0 && who.every(w => heb(w) !== heb(a));
+        return sameA && n && ids.length >= 4 && heb(t) !== heb(want);
+      });
+      const days = [...new Set((hit.filter(x => x.trackCount === ids.length).length ? hit.filter(x => x.trackCount === ids.length) : hit).map(x => x.releaseDate.slice(0, 10)))];
+      if (days.length) return days.length === 1 ? days[0] : null;
+    }
+    return null;
+  })().catch(() => null);
+  const label = Promise.all([...new Set([ids[0], ids[ids.length >> 1], ids[ids.length - 1]])].filter(Boolean).map(async (id) => {
+    try { const i = await yt.getBasicInfo(id, { client: 'ANDROID_VR' }); return (i.basic_info?.short_description || '').match(/Released on: (\d{4}-\d\d-\d\d)/)?.[1] || null; } catch { return null; }
+  })).then(l => l.filter(good).sort().pop() || null);
+  return (await label) || (await apple);
 }
 // One entry of YouTube Music's queue. `kind`: studio recordings are "ATV"; everything else is somebody's video.
 const queueKind = (x) => { const c = x?.endpoint?.payload?.watchEndpointMusicSupportedConfigs?.watchEndpointMusicConfig?.musicVideoType || ''; return c ? (c.endsWith('ATV') ? 'song' : 'video') : /ytimg\.com\/vi/.test(thumbOf(x)) ? 'video' : 'song'; };
@@ -236,7 +294,7 @@ function sameSong(gotTitle, gotArtist, gotDur, title, artist, dur) {
   if (!t1 || !t2 || !(t1 === t2 || t1.includes(t2) || t2.includes(t1))) return false;
   const names = (artist || '').split(/\s*(?:,|&| x | and )\s*/i).map(lnorm).filter(Boolean);
   const ga = lnorm(gotArtist);
-  if (names.length && !names.some(n => ga.includes(n) || n.includes(ga))) return false;
+  if (names.length && !(ga && names.some(n => ga.includes(n) || n.includes(ga)))) return false;
   if (dur && gotDur && Math.abs(gotDur - dur) > 6) return false;
   return true;
 }
@@ -664,7 +722,7 @@ const errText2 = errText;
 window.shir = {
   init: (...a) => init(...a).catch(e => post('error', { text: errText2(e) })),
   ready: () => !!yt,
-  search, suggest, artist, album, upNext, prepare, lyrics, songVersion, videoVersion, credits, fullAlbum, lyricsOptions, lyricsOption, videoLink, trueLength, songAlbum, artistMore,
+  search, suggest, artist, album, releaseDate, upNext, prepare, lyrics, songVersion, videoVersion, credits, fullAlbum, lyricsOptions, lyricsOption, videoLink, trueLength, songAlbum, artistMore,
   fetchAudio: (job, id, sabrOnly) => fetchAudio(job, id, sabrOnly).catch(e => { jobs.delete(job); post('failed', { job, text: errText2(e) }); }),
   cancel
 };

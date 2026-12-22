@@ -101,6 +101,8 @@ struct AMListShell<Art: View>: View {
     var emptyText = "Nothing here yet."
     var numbered = false
     var loading = false
+    /// An album's release day, on its own line above the number of songs (as the Music app does).
+    var released: String? = nil
     var playlist: Playlist? = nil
     var sortKey: String? = nil
     var removal: (label: String, run: @MainActor ([Track]) -> Void)? = nil
@@ -320,7 +322,7 @@ struct AMListShell<Art: View>: View {
         if !shown.isEmpty {
             let secs = shown.reduce(0) { $0 + $1.duration }, mins = Int((Double(secs) / 60).rounded())
             let time = mins >= 60 ? "\(mins / 60) hour\(mins / 60 == 1 ? "" : "s"), \(mins % 60) minute\(mins % 60 == 1 ? "" : "s")" : "\(mins) minute\(mins == 1 ? "" : "s")"
-            Text("\(shown.count) song\(shown.count == 1 ? "" : "s"), \(time)").font(.subheadline).foregroundStyle(.white.opacity(0.55))
+            Text((released.map { $0 + "\n" } ?? "") + "\(shown.count) song\(shown.count == 1 ? "" : "s"), \(time)").font(.subheadline).foregroundStyle(.white.opacity(0.55))
                 .frame(maxWidth: .infinity, alignment: .leading).pageEdge().padding(.top, 18)
         } else if !loading {
             Text(emptyText).multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.55)).padding(.top, 24)

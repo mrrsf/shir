@@ -811,7 +811,13 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
             if list.count > 10 { items.append(tileRow("See all songs", nil, "music.note.list", [UIColor(white: 0.2, alpha: 1)]) { [weak self] in self.map { $0.push(me, $0.songs(list, shuffle: true)) } }) }
             f.sections.append(CPListSection(items: items, header: "Popular", sectionIndexTitle: nil))
         }
-        if !albums.isEmpty { f.sections.append(CPListSection(items: albums.map { cardItem(.album($0), into: &f) }, header: "Albums and singles", sectionIndexTitle: nil)) }
+        if !albums.isEmpty {
+            var items = albums.prefix(20).map { cardItem(.album($0), into: &f) }
+            if albums.count > 20 { items.append(tileRow("See all albums and singles", nil, "square.stack", [UIColor(white: 0.2, alpha: 1)]) { [weak self] in
+                self.map { $0.push(me, $0.cardList(albums.map { .album($0) })) }
+            }) }
+            f.sections.append(CPListSection(items: items, header: "Albums and singles", sectionIndexTitle: nil))
+        }
         if !alike.isEmpty { f.sections.append(CPListSection(items: alike.map { cardItem(.artist($0), into: &f) }, header: "Fans also like", sectionIndexTitle: nil)) }
         return f
     }

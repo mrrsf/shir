@@ -142,9 +142,9 @@ enum LRC {
             }
             // Musixmatch runs in Swift alongside the other sources (it needs the user's login).
             let mxm: Task<Musixmatch.Answer, Never>? = MusixmatchAuth.shared.login.map { login in
-                let (title, dur) = (s.title, Double(s.duration))
+                let (title, dur, artists) = (s.title, Double(s.duration), s.artists.map(\.name))
                 return Task {
-                    do { return try await withTimeout(25) { await Musixmatch.lyrics(title: title, artist: artist, duration: dur, login: login) } }
+                    do { return try await withTimeout(25) { await Musixmatch.lyrics(title: title, artist: artist, artists: artists, duration: dur, login: login) } }
                     catch { Backend.shared.addLog("musixmatch: no answer in 25 s"); return Musixmatch.Answer(why: "Musixmatch didn't answer", failed: true) }
                 }
             }

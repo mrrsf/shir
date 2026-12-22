@@ -43,13 +43,15 @@ struct Chip: View {
     }
 }
 
-enum ReleaseFilter: String, CaseIterable { case all = "All", albums = "Albums", singles = "Singles" }
+enum ReleaseFilter: String, CaseIterable { case all = "All", albums = "Albums", singles = "Singles & EPs" }
 
 func releases(_ list: [AlbumItem], _ f: ReleaseFilter) -> [AlbumItem] {
+    // Newest first, whatever kind it is; within a year the order YouTube gives (by date).
+    let list = list.enumerated().sorted { ($1.element.year ?? "", $0.offset) < ($0.element.year ?? "", $1.offset) }.map(\.element)
     switch f {
     case .all: return list
-    case .albums: return list.filter { ($0.kind ?? "Album") != "Single" }
-    case .singles: return list.filter { $0.kind == "Single" }
+    case .albums: return list.filter { ($0.kind ?? "Album") == "Album" }
+    case .singles: return list.filter { ($0.kind ?? "Album") != "Album" }
     }
 }
 
@@ -92,7 +94,7 @@ struct DiscographyView: View {
     @LabState private var f = ReleaseFilter.all
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            LazyVStack(alignment: .leading, spacing: 16) {
                 HStack { ForEach(ReleaseFilter.allCases, id: \.self) { x in Chip(title: x.rawValue, on: f == x) { f = x } } }
                 ForEach(releases(albums, f)) { ReleaseRow(a: $0) }
             }.padding(20).padding(.bottom, 90)

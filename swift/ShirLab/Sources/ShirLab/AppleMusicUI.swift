@@ -367,6 +367,7 @@ struct AMAlbum: View {
     var song: Track? = nil
     @ObservedObject var k = Kosher.shared
     @ObservedObject var lib = Library.shared
+    @ObservedObject var dates = ReleaseDates.shared
     @LabState private var page: AlbumPage?
     @LabState private var pageId = ""
     @LabState private var failed = false
@@ -374,7 +375,7 @@ struct AMAlbum: View {
     var ready: AlbumPage? { page ?? (song.map { Backend.shared.knownAlbum($0) } ?? id).flatMap { Backend.shared.cachedAlbum($0) } }
     var known: AlbumPage? {
         if let t = song { return AlbumPage(title: t.album?.name ?? "", artists: t.artists, year: "", thumb: t.art, songs: []) }
-        return Hints.albums[id].map { AlbumPage(title: $0.title, artists: $0.artists, year: $0.year ?? "", thumb: $0.thumb, songs: []) }
+        return Hints.albums[id].map { AlbumPage(title: $0.title, artists: $0.artists, year: $0.year ?? "", thumb: $0.thumb, songs: [], kind: $0.kind) }
     }
     var body: some View {
         Group {
@@ -399,18 +400,20 @@ struct AMAlbum: View {
             pageId = real
             withAnimation(.easeOut(duration: 0.2)) { page = p }
             Backend.shared.prepare(p.songs.filter(k.ok))
+            await dates.find(real, p)
         } catch { if !Task.isCancelled { failed = true } }
     }
     @ViewBuilder func content(_ p: AlbumPage, loading: Bool) -> some View {
         let id = self.id.isEmpty ? pageId : self.id
-        let item = AlbumItem(id: id, title: p.title, artists: p.artists, year: p.year, thumb: p.thumb)
+        let item = AlbumItem(id: id, title: p.title, artists: p.artists, year: p.year, thumb: p.thumb, kind: p.kind)
         let songs = k.ok(item) ? p.songs.filter(k.ok) : []
         let saved = lib.isDownloaded(album: id)
         AMListShell(title: p.title.isEmpty ? " " : p.title,
                     subtitle: p.artists.map(\.name).joined(separator: ", "),
                     subtitleTap: { if let a = p.artists.first, !a.id.isEmpty { Nav.shared.open(.artist(a.id, a.name)) } },
-                    meta: ["Album", p.year].filter { !$0.isEmpty }.joined(separator: " · "),
+                    meta: [p.label, p.year].filter { !$0.isEmpty }.joined(separator: " · "),
                     header: .inset, tint: tint, songs: songs, emptyText: p.songs.isEmpty ? "YouTube has no songs listed for this album." : "This album isn't available with the kosher filter.", numbered: true, loading: loading && !failed,
+                    released: dates.exact(id) ? dates.text(id, p) : nil,
                     share: id.isEmpty ? nil : "https://music.youtube.com/browse/\(id)",
                     menu: AnyView(Group {
                         Button { songs.forEach { if !lib.isLiked($0) { lib.toggleLike($0) } } } label: { Label("Favourite All Songs", systemImage: "star") }

@@ -1097,6 +1097,7 @@ struct SpotifyAlbum: View {
     @ObservedObject var k = Kosher.shared
     @ObservedObject var lib = Library.shared
     @ObservedObject var now = NowID.shared
+    @ObservedObject var dates = ReleaseDates.shared
     @LabState private var page: AlbumPage?
     @LabState private var pageId = ""
     @LabState private var failed = false
@@ -1107,7 +1108,7 @@ struct SpotifyAlbum: View {
     /// Cover, name and artist from the tile you tapped, shown while the songs load (like Spotify).
     var known: AlbumPage? {
         if let t = song { return AlbumPage(title: t.album?.name ?? "", artists: t.artists, year: "", thumb: t.art, songs: []) }
-        return Hints.albums[id].map { AlbumPage(title: $0.title, artists: $0.artists, year: $0.year ?? "", thumb: $0.thumb, songs: []) }
+        return Hints.albums[id].map { AlbumPage(title: $0.title, artists: $0.artists, year: $0.year ?? "", thumb: $0.thumb, songs: [], kind: $0.kind) }
     }
     var body: some View {
         ScrollView {
@@ -1141,12 +1142,13 @@ struct SpotifyAlbum: View {
             let hadCover = known != nil
             withAnimation(.easeOut(duration: 0.2)) { page = p }
             Backend.shared.prepare(p.songs.filter(k.ok))
+            Task { await dates.find(real, p) }
             if !hadCover { await colour(p.thumb) }
         } catch { if !Task.isCancelled { failed = true } }
     }
     @ViewBuilder func content(_ p: AlbumPage, loading: Bool = false) -> some View {
         let id = self.id.isEmpty ? pageId : self.id
-        let item = AlbumItem(id: id, title: p.title, artists: p.artists, year: p.year, thumb: p.thumb)
+        let item = AlbumItem(id: id, title: p.title, artists: p.artists, year: p.year, thumb: p.thumb, kind: p.kind)
         let songs = k.ok(item) ? p.songs.filter(k.ok) : []
         let artSize: CGFloat = hsc == .regular ? 300 : 250
         VStack(alignment: .leading, spacing: 14) {
@@ -1163,7 +1165,7 @@ struct SpotifyAlbum: View {
                     }
                 }.buttonStyle(Press())
             }
-            Text(["Album", p.year].filter { !$0.isEmpty }.joined(separator: " • ")).font(.system(size: 13)).foregroundStyle(spGray)
+            Text([p.label, dates.text(id, p)].filter { !$0.isEmpty }.joined(separator: " • ")).font(.system(size: 13)).foregroundStyle(spGray)
             HStack(spacing: 22) {
                 Button { songs.forEach { if !lib.isLiked($0) { lib.toggleLike($0) } } } label: {
                     let all = !songs.isEmpty && songs.allSatisfy(lib.isLiked)

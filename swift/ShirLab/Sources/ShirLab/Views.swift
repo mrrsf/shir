@@ -390,7 +390,9 @@ struct AlbumView: View {
     var song: Track? = nil      // opened from a song: its album is looked up
     @ObservedObject var k = Kosher.shared
     @ObservedObject var th = Theme.shared
+    @ObservedObject var dates = ReleaseDates.shared
     @LabState private var page: AlbumPage?
+    @LabState private var realId = ""
     @LabState private var failed = false
     var body: some View {
         if th.style == .appleMusic { AMAlbum(id: id, song: song) } else if th.style == .spotify { SpotifyAlbum(id: id, song: song) } else { classic }
@@ -398,7 +400,7 @@ struct AlbumView: View {
     var classic: some View {
         ScrollView {
             if let p = page {
-                let item = AlbumItem(id: id, title: p.title, artists: p.artists, year: p.year, thumb: p.thumb)
+                let item = AlbumItem(id: id, title: p.title, artists: p.artists, year: p.year, thumb: p.thumb, kind: p.kind)
                 let songs = k.ok(item) ? p.songs.filter(k.ok) : []
                 VStack(spacing: 14) {
                     Artwork(url: p.thumb, size: 220)
@@ -406,7 +408,7 @@ struct AlbumView: View {
                     if let a = p.artists.first, !a.id.isEmpty {
                         NavigationLink(value: Route.artist(a.id, a.name)) { Text(p.artists.map(\.name).joined(separator: ", ")).foregroundStyle(gold) }
                     } else { Text(p.artists.map(\.name).joined(separator: ", ")).foregroundStyle(.secondary) }
-                    if !p.year.isEmpty { Text(p.year).font(.caption).foregroundStyle(.secondary) }
+                    if !p.year.isEmpty { Text(p.label + " · " + dates.text(realId, p)).font(.caption).foregroundStyle(.secondary) }
                     HStack {
                         Button { Player.shared.play(songs) } label: { Label("Play", systemImage: "play.fill").labelStyle(.titleAndIcon).padding(.horizontal, 6) }.buttonStyle(.borderedProminent)
                         Button { Player.shared.play(songs.shuffled()) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
@@ -423,7 +425,7 @@ struct AlbumView: View {
         }
         .background(Theme.shared.surface)
         .navigationBarTitleDisplayMode(.inline)
-        .task { if page == nil { do { page = try await Backend.shared.album(id, song: song).page; Backend.shared.prepare(page?.songs ?? []) } catch { failed = true } } }
+        .task { if page == nil { do { let (real, p) = try await Backend.shared.album(id, song: song); realId = real; page = p; Backend.shared.prepare(p.songs); await dates.find(real, p) } catch { failed = true } } }
     }
 }
 

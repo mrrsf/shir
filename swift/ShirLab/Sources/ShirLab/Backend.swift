@@ -62,8 +62,34 @@ struct ArtistItem: Codable, Hashable, Identifiable {
 }
 
 struct SearchResults: Codable { var songs: [Track] = []; var albums: [AlbumItem] = []; var artists: [ArtistItem] = [] }
-struct ArtistPage: Codable { var name: String; var thumb: String; var songs: [Track]; var albums: [AlbumItem]; var artists: [ArtistItem]; var videos: [Track]? = nil; var pendingVideos: [Track]? = nil; var about: String? = nil }
-struct AlbumPage: Codable { var title: String; var artists: [ArtistRef]; var year: String; var thumb: String; var songs: [Track] }
+struct ArtistPage: Codable { var name: String; var thumb: String; var songs: [Track]; var albums: [AlbumItem]; var artists: [ArtistItem]; var videos: [Track]? = nil; var pendingVideos: [Track]? = nil; var about: String? = nil; var fullAlbums: Bool? = nil }
+struct AlbumPage: Codable { var title: String; var artists: [ArtistRef]; var year: String; var thumb: String; var songs: [Track]; var kind: String? = nil
+    /// "Single", "EP" or "Album".
+    var label: String { kind ?? "Album" }
+}
+
+/// The exact day an album came out, remembered between launches (it never changes).
+@MainActor final class ReleaseDates: ObservableObject {
+    static let shared = ReleaseDates()
+    @Published private var days: [String: String] = UserDefaults.standard.dictionary(forKey: "releaseDates") as? [String: String] ?? [:]
+    private var asked: Set<String> = []
+    /// "9 August 2026" (in the phone's own style); just the year until the day is known, or if it can't be found.
+    func text(_ id: String, _ p: AlbumPage) -> String {
+        guard let d = days[id], let date = Self.parse.date(from: d) else { return p.year }
+        return Self.show.string(from: date)
+    }
+    func exact(_ id: String) -> Bool { days[id] != nil }
+    func find(_ id: String, _ p: AlbumPage) async {
+        guard id.hasPrefix("MPRE"), days[id] == nil, !p.year.isEmpty, !p.songs.isEmpty, asked.insert(id).inserted else { return }
+        do {
+            guard let d = try await Backend.shared.call("releaseDate", [p.title, p.artists.map(\.name), p.year, p.songs.map(\.id)], as: String?.self), Self.parse.date(from: d) != nil else { return }
+            if days.count > 3000 { days = [:] }
+            days[id] = d; UserDefaults.standard.set(days, forKey: "releaseDates")
+        } catch { asked.remove(id) }
+    }
+    private static let parse: DateFormatter = { let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.calendar = Calendar(identifier: .gregorian); f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "yyyy-MM-dd"; return f }()
+    private static let show: DateFormatter = { let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.timeZone = TimeZone(identifier: "UTC"); f.dateStyle = .long; f.timeStyle = .none; return f }()
+}
 
 /// Artists whose official YouTube picture is only a letter: the picture to show instead, found by the old picture's
 /// address so it works everywhere (search, artist page, recent searches, library).
@@ -261,12 +287,13 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     }
     /// Full song list + credit-checked music videos, fetched after the page is already showing.
     func artistMore(_ id: String, _ page: ArtistPage) async -> ArtistPage {
-        struct More: Codable { var songs: [Track]; var videos: [Track] }
+        struct More: Codable { var songs: [Track]; var videos: [Track]; var albums: [AlbumItem]? = nil }
         guard let pending = try? JSONEncoder().encode(page.pendingVideos ?? []), let pv = try? JSONSerialization.jsonObject(with: pending),
-              let m = try? await call("artistMore", [id, page.name, pv], as: More.self) else { return page }
+              let m = try? await call("artistMore", [id, page.name, pv, page.fullAlbums != true], as: More.self) else { return page }
         var p = page
         let have = Set(p.songs.map(\.id)); p.songs += m.songs.filter { !have.contains($0.id) }
         p.videos = m.videos; p.pendingVideos = nil
+        if let full = m.albums, !full.isEmpty { let ids = Set(full.map(\.id)); p.albums = releases(full + p.albums.filter { !ids.contains($0.id) }, .all); p.fullAlbums = true }
         artistPages[id] = (Date(), p)
         return p
     }
