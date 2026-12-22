@@ -638,7 +638,6 @@ struct AMPlayer: View {
                 .shadow(color: .black.opacity(small ? 0.25 : playing ? 0.4 : 0.2), radius: small ? 8 : playing ? 28 : 12, y: small ? 4 : playing ? 16 : 6)
                 .scaleEffect(playing || small ? 1 : 0.8)
                 .animation(.spring(response: 0.5, dampingFraction: 0.7), value: playing)
-                .overlay(alignment: .bottom) { if !small { SwitchToVideo().transition(.opacity) } }
                 .contentShape(Rectangle())
                 .onTapGesture { if small { withAnimation(AMPane.move) { pane.pane = .none } } }
         }
@@ -701,7 +700,6 @@ struct AMPlayer: View {
                 .shadow(color: .black.opacity(playing ? 0.45 : 0.2), radius: playing ? 30 : 12, y: playing ? 18 : 6)
                 .scaleEffect(playing ? 1 : 0.8)
                 .animation(.spring(response: 0.5, dampingFraction: 0.7), value: playing)
-                .overlay(alignment: .bottom) { SwitchToVideo() }
                 .frame(maxWidth: .infinity)
         }
     }
@@ -729,6 +727,7 @@ struct AMPlayer: View {
                 ForEach(lib.playlists) { pl in Button(pl.name) { lib.add(t, to: pl) } }
                 Button { lib.add(t, to: lib.newPlaylist("Playlist \(lib.playlists.count + 1)")) } label: { Label("New Playlist", systemImage: "plus") }
             } label: { Label("Add to Playlist", systemImage: "text.badge.plus") }
+            SwitchToVideoItem(t: t)
             Button { Player.shared.radio = true; Player.shared.play(t) } label: { Label("Create Station", systemImage: "dot.radiowaves.left.and.right") }
             Menu {
                 if t.artists.contains(where: { !$0.id.isEmpty }) {

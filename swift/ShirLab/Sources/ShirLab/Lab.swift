@@ -39,6 +39,22 @@ import SwiftUI
                 AMPane.shared.toggle(.queue); await shot("5-queue")
                 print("LAB DONE"); return
             }
+            if args.contains("-newTour") {     // the first screen, and Sing beside the lyrics, at the Duo's sizes on an iPad
+                Player.shared.play([song("B-t99D-2Lmo", "I Can Be", "Yaakov Shwekey", 272)]); try? await Task.sleep(nanoseconds: 12_000_000_000); Player.shared.seek(66)
+                func show(_ v: [(CGRect, AnyView)]) {
+                    windows.forEach { $0.isHidden = true }; windows = []
+                    guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+                    for (f, x) in v { let h = UIHostingController(rootView: x), w = UIWindow(windowScene: scene); w.frame = f; w.clipsToBounds = true; w.windowLevel = .normal + 1; w.rootViewController = h; w.isHidden = false; windows.append(w) }
+                }
+                func shot(_ n: String) async { try? await Task.sleep(nanoseconds: 3_000_000_000); print("SHOT", n); fflush(stdout); try? await Task.sleep(nanoseconds: 9_000_000_000) }
+                let big = CGRect(x: 20, y: 24, width: 949, height: 640), small = CGRect(x: 20, y: 680, width: 400, height: 680), other = CGRect(x: 440, y: 680, width: 400, height: 680)
+                show([(big, AnyView(ThemeGate())), (small, AnyView(ThemeGate())), (other, AnyView(AccountSheet(required: true, step: .password)))])
+                await shot("1-first")
+                let lyrics = AnyView(LyricsView { }.padding(16).foregroundStyle(.white).background(Theme.shared.artColor))
+                show([(big, AnyView(LyricsFull())), (small, lyrics), (other, AnyView(PlayerView()))])
+                await shot("2-off"); Sing.shared.toggle(); await shot("3-sing")
+                print("LAB DONE"); return
+            }
             Player.shared.play([song("ZiOdNZtu6gE", "Second Dance I", "Meilech Halpern", 632), song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)])
             for _ in 0..<12 { try? await Task.sleep(nanoseconds: 1_000_000_000); print("AT", Player.shared.time, Player.shared.isPlaying, Player.shared.duration) }
             Player.shared.seek(400); try? await Task.sleep(nanoseconds: 4_000_000_000); print("SEEK", Player.shared.time)

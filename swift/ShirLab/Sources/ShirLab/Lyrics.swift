@@ -204,12 +204,14 @@ struct LyricsView: View {
             if !bare { HStack {
                 Text("Lyrics").font(.title2.bold()).fixedSize()
                 Spacer(minLength: 6)
+                SingButton(across: true)
                 if !s.results.isEmpty || !s.options.isEmpty {
                     ViewThatFits(in: .horizontal) { LyricsSourceMenu().fixedSize(); LyricsSourceMenu(compact: true).fixedSize(); LyricsSourceMenu(compact: true) }
                 }
                 if s.current != nil { GlassCircle(icon: LyricsFull.open, label: "Full-screen lyrics") { FullStage.shared.open(.lyrics) } }
                 GlassCircle(icon: "chevron.down", label: "Close lyrics") { withAnimation { close() } }
             } }
+            if !bare { SingNote().frame(maxWidth: .infinity, alignment: .trailing) }
             HStack(alignment: .top, spacing: 10) {
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if bare, !rail {
@@ -291,7 +293,7 @@ struct LyricsFull: View {
                 words(size, height: g.size.height)
                     .frame(maxWidth: 900).padding(.horizontal, 24).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .overlay(alignment: .bottomTrailing) { if Theme.shared.style == .appleMusic { SingButton().padding(20) } }
+            .overlay(alignment: .bottomTrailing) { HStack(alignment: .bottom, spacing: 12) { SingNote().padding(.bottom, 14); SingButton() }.padding(20) }
         }
         .background(AMBackdrop(art: p.current?.art ?? ""))
         .foregroundStyle(.white)

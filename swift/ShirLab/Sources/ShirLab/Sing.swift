@@ -21,7 +21,9 @@ import SwiftUI
 
     func toggle() { on ? turnOff() : turnOn() }
     private func turnOn() {
-        on = true; note = "Getting ready…"
+        on = true; note = Self.wait
+        level = 0                              // always starts with the singer gone, wherever the slider was left
+        for i in (setups.keyEnumerator().allObjects as? [AVPlayerItem]) ?? [] where setups.object(forKey: i)?.tap == nil { setups.removeObject(forKey: i) }   // try those again
         SingTap.level.pointee = Float(level)
         keep(Player.shared.player.items())
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
@@ -29,14 +31,14 @@ import SwiftUI
     private func turnOff() {
         on = false; note = ""
         timer?.invalidate(); timer = nil
-        SingTap.level.pointee = 1             // the voice comes back smoothly, then the sound is left alone again
-        let items = (setups.keyEnumerator().allObjects as? [AVPlayerItem]) ?? []
-        Task {
-            try? await Task.sleep(nanoseconds: 300_000_000)
-            guard !on else { return }
-            items.forEach { $0.audioMix = nil }
-            setups.removeAllObjects()
-        }
+        SingTap.level.pointee = 1             // the voice comes back smoothly; songs already set up stay so, untouched, ready for the next tap
+    }
+    static let wait = "Getting ready…"
+    var busy: Bool { on && note == Self.wait }
+    /// Loads the model as soon as the button is on the screen, so the first tap doesn't have to wait for that.
+    func warmUp() {
+        guard let model = Backend.resourceBundle.url(forResource: "Voice", withExtension: "mlmodelc") else { return }
+        Task.detached(priority: .utility) { _ = try? await VoiceNet.shared(model) }
     }
     /// Every song in line gets it while Sing is on (called as the song plays, so the next ones have it too).
     func keep(_ items: [AVPlayerItem]) {
@@ -99,7 +101,7 @@ import SwiftUI
         guard let item = Player.shared.player.currentItem, let s = setups.object(forKey: item) else { return }
         let new: String
         if s.problem != nil || s.tap?.remover.failed != nil { new = Player.shared.videoOn ? "Switch to the song to sing" : "Sing isn't available for this one" }
-        else if let t = s.tap, t.working || !Player.shared.isPlaying { new = "Sing" } else { new = "Getting ready…" }
+        else if let t = s.tap, t.working || !Player.shared.isPlaying { new = "Sing" } else { new = Self.wait }
         if new != note { note = new }
         guard let t = s.tap else { return }
         if !s.logged, let f = t.remover.failed { s.logged = true; Backend.shared.addLog("sing: failed: \(f)") }
@@ -116,42 +118,58 @@ import SwiftUI
     }
 }
 
+/// What Sing is doing, where there's no seek bar to say it: getting ready, or not possible for this song.
+struct SingNote: View {
+    @ObservedObject var s = Sing.shared
+    var body: some View {
+        if s.on, s.note != "Sing", !s.note.isEmpty { Text(s.note).font(.footnote.weight(.semibold)).foregroundStyle(.white.opacity(0.75)).transition(.opacity) }
+    }
+}
+
 /// The Music app's Sing button: tap to turn it on or off; while it's on, slide up for more of the singer, down for less.
+/// `across`: lies down, for a row of buttons; then slide right for more, left for less.
 struct SingButton: View {
+    var across = false
     @ObservedObject var s = Sing.shared
     @LabState private var start: Double?
     @LabState private var moved = false
-    private let w: CGFloat = 43, tall: CGFloat = 78
+    private var w: CGFloat { across ? 40 : 43 }
+    private var tall: CGFloat { 78 }
     private var mic: some View {
         ZStack {
             Image(systemName: "music.microphone").font(.system(size: 19, weight: .medium))
             Image(systemName: "sparkle").font(.system(size: 6, weight: .bold)).offset(x: -10, y: -7)
             Image(systemName: "sparkle").font(.system(size: 6, weight: .bold)).offset(x: 10, y: 6)
-        }.frame(width: w, height: s.on ? tall * 0.44 : w)
+        }
+        .opacity(s.busy ? 0.45 : 1).animation(s.busy ? .easeInOut(duration: 0.6).repeatForever(autoreverses: true) : .default, value: s.busy)
+        .frame(width: across && s.on ? tall * 0.5 : w, height: !across && s.on ? tall * 0.44 : w)
     }
     var body: some View {
-        ZStack(alignment: .bottom) {
+        let side: Alignment = across ? .leading : .bottom
+        ZStack(alignment: side) {
             Color.clear
             // Like the Music app's: a sliver of white at the lowest, and the microphone turns dark where the white covers it.
             let fill = s.on ? tall * (0.13 + 0.87 * s.level) : 0
-            if s.on { Rectangle().fill(.white).frame(height: fill).transition(.opacity) }
+            if s.on { Rectangle().fill(.white).frame(width: across ? fill : nil, height: across ? nil : fill).transition(.opacity) }
             mic.foregroundStyle(.white)
-            if s.on { mic.foregroundStyle(Color.black.opacity(0.65)).background(.white).mask(alignment: .bottom) { Rectangle().frame(height: fill) } }
+            if s.on { mic.foregroundStyle(Color.black.opacity(0.65)).background(.white).mask(alignment: side) { Rectangle().frame(width: across ? fill : nil, height: across ? nil : fill) } }
         }
-        .frame(width: w, height: s.on ? tall : w)
+        .frame(width: across && s.on ? tall : w, height: !across && s.on ? tall : w)
         .clipShape(Capsule())
         .modifier(Glass(shape: Capsule()))
         .contentShape(Capsule())
         .highPriorityGesture(DragGesture(minimumDistance: 0)
             .onChanged { v in
                 if start == nil { start = s.level; moved = false }
-                if abs(v.translation.height) > 5 { moved = true }
-                if s.on, moved, let a = start { s.level = min(1, max(0, a - v.translation.height / 90)) }
+                let by = across ? v.translation.width : -v.translation.height
+                if s.on, abs(by) > 8 { moved = true }          // while it's off, a finger that slips a little is still a tap
+                if s.on, moved, let a = start { s.level = min(1, max(0, a + by / 90)) }
             }
             .onEnded { _ in
                 if !moved { Haptics.tab(); withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) { s.toggle() } }
                 start = nil
             })
+        .onAppear { s.warmUp() }
         .accessibilityElement()
         .accessibilityLabel("Sing").accessibilityAddTraits(.isButton)
         .accessibilityValue(s.on ? "Singer at \(Int(s.level * 100)) percent" : "Off")

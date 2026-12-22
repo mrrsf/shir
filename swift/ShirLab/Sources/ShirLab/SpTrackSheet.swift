@@ -66,6 +66,7 @@ struct SpTrackSheet: View {
                 Text("Share").font(.system(size: 17)); Spacer()
             }.padding(.horizontal, 22).frame(height: 58).contentShape(Rectangle())
         }.buttonStyle(Press())
+        if p.current?.id == t.id, p.videoFor == t.id, !p.videoOn { row("play.rectangle", "Switch to video") { close { p.switchToVideo() } } }
         if let onLyrics { row("quote.bubble", "Lyrics") { close(then: onLyrics) } }
         row(lib.isLiked(t) ? "heart.fill" : "heart", lib.isLiked(t) ? "Remove from Liked Songs" : "Add to Liked Songs", tint: lib.isLiked(t) ? spGreen : .white) { lib.toggleLike(t) }
         row("plus.circle", "Add to playlist", chevron: true) { page = .playlists }
