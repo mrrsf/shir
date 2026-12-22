@@ -176,6 +176,7 @@ final class Player: ObservableObject {
                 self.saveTick += 1; if self.saveTick % 20 == 0 { self.saveSession() }
                 if let c = self.current { if let real = self.realLength(c) { if abs(real - self.duration) > 0.5 { self.duration = real; self.updateNowPlaying() } } else if let d = self.player.currentItem?.duration.seconds, d.isFinite, d > 0, self.duration <= 0 { self.duration = d } }   // the real length always wins; the player's own estimate is only a stand-in until it arrives
                 self.checkTransition()
+                Sing.shared.keep(self.player.items())
                 if let c = self.current { PlayLog.shared.tick(c, time: self.time, length: self.duration, video: self.videoOn) }
             }
         }

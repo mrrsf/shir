@@ -195,6 +195,8 @@ struct LyricsView: View {
     @LabState private var showLogin = false
     /// Apple Music theme: just the lyrics (no heading or close button); where they come from sits at the end.
     var bare = false
+    /// The Sing and full-screen buttons are under the Duo's status column, not beside the words.
+    var rail = false
     var close: () -> Void
 
     var body: some View {
@@ -208,11 +210,12 @@ struct LyricsView: View {
                 if s.current != nil { GlassCircle(icon: LyricsFull.open, label: "Full-screen lyrics") { FullStage.shared.open(.lyrics) } }
                 GlassCircle(icon: "chevron.down", label: "Close lyrics") { withAnimation { close() } }
             } }
-            content
-        }
-        // The Apple Music theme has no heading: the button floats over the top corner, clear of the first line.
-        .overlay(alignment: .topTrailing) {
-            if bare, s.current != nil { GlassCircle(icon: LyricsFull.open, label: "Full-screen lyrics") { FullStage.shared.open(.lyrics) }.padding(.top, 4) }
+            HStack(alignment: .top, spacing: 10) {
+                content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                if bare, !rail {
+                    VStack(spacing: 12) { SingButton(); GlassCircle(icon: LyricsFull.open, label: "Full-screen lyrics", size: 43) { FullStage.shared.open(.lyrics) } }.padding(.top, 8)
+                }
+            }
         }
         .onAppear { if let t = p.current { s.load(t) } }
         .onChange(of: p.current?.id) { _ in if let t = p.current { s.load(t) } }
@@ -245,11 +248,11 @@ struct LyricsView: View {
                 ScrollView {
                     VStack(alignment: rtl ? .trailing : .leading, spacing: 16) {
                         Text(text)
-                            .font(bare ? .system(size: 28, weight: .bold) : .title3.weight(.semibold)).lineSpacing(6)
+                            .font(bare ? .system(size: 30, weight: .bold) : .title3.weight(.semibold)).lineSpacing(6)
                             .multilineTextAlignment(rtl ? .trailing : .leading)
                             .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
                         if bare { LyricsSourceMenu() }
-                    }.padding(.vertical).padding(.top, bare ? 44 : 0)
+                    }.padding(.vertical)
                 }
             }
         }
@@ -288,6 +291,7 @@ struct LyricsFull: View {
                 words(size, height: g.size.height)
                     .frame(maxWidth: 900).padding(.horizontal, 24).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .overlay(alignment: .bottomTrailing) { if Theme.shared.style == .appleMusic { SingButton().padding(20) } }
         }
         .background(AMBackdrop(art: p.current?.art ?? ""))
         .foregroundStyle(.white)
@@ -341,33 +345,64 @@ struct SyncedLyrics: View {
     /// the lyrics, so a line lights up just after its time. Lighting it before (0.3 s, then 0.65 s) ran a line ahead.
     static let lead = -0.1
     static func line(_ lines: [LyricLine], _ t: Double) -> Int { lines.lastIndex { $0.t <= t + lead } ?? -1 }
+    /// You're scrolling through the words yourself: they stay sharp and don't jump back until you've left them a moment.
+    @LabState private var free = false
+    @LabState private var back: Task<Void, Never>?
+    /// The line being sung sits near the top in the Apple Music theme, in the middle elsewhere.
+    private var spot: UnitPoint { big && centred == nil ? UnitPoint(x: 0.5, y: 0.16) : .center }
+    private func blur(_ i: Int) -> CGFloat {
+        guard big, !free, i != cur, cur >= 0 else { return 0 }
+        return min(6, 1.2 + CGFloat(abs(i - cur)) * 1.3)
+    }
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 let rtl = lyricsAreRTL(lines.map(\.text))
-                VStack(alignment: centred != nil ? .center : rtl ? .trailing : .leading, spacing: centred.map { $0 * 0.75 } ?? (big ? 22 : 18)) {
+                VStack(alignment: centred != nil ? .center : rtl ? .trailing : .leading, spacing: centred.map { $0 * 0.75 } ?? (big ? 28 : 18)) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
                         Text(l.text.isEmpty ? "♪" : l.text)
-                            .font(centred.map { .system(size: $0, weight: .bold) } ?? (big ? .system(size: 30, weight: .bold) : .title2.bold()))
+                            .font(centred.map { .system(size: $0, weight: .bold) } ?? (big ? .system(size: 33, weight: .bold) : .title2.bold()))
                             .multilineTextAlignment(centred != nil ? .center : rtl ? .trailing : .leading)
-                            .foregroundStyle(.white.opacity(i == cur ? 1 : i < cur ? 0.45 : 0.3))
+                            .foregroundStyle(.white.opacity(i == cur ? 1 : big ? 0.42 : i < cur ? 0.45 : 0.3))
+                            .blur(radius: blur(i))
                             .scaleEffect(i == cur ? 1.03 : 1, anchor: centred != nil ? .center : rtl ? .trailing : .leading)
                             .frame(maxWidth: .infinity, alignment: centred != nil ? .center : rtl ? .trailing : .leading)
                             .contentShape(Rectangle())
-                            .onTapGesture { Player.shared.seek(max(0, l.t - LyricsStore.shared.shift)) }
+                            .onTapGesture { free = false; Player.shared.seek(max(0, l.t - LyricsStore.shared.shift)) }
                             .id(i)
                     }
                     if let footer { footer.padding(.top, 20) }
-                }.padding(.vertical, edge)
+                }.padding(.top, big && centred == nil ? 40 : edge).padding(.bottom, big && centred == nil ? 320 : edge)
             }
-            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+            .modifier(ScrollingByHand { byHand in
+                back?.cancel()
+                if byHand { withAnimation(.easeOut(duration: 0.2)) { free = true } }
+                else if free {
+                    back = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                        guard !Task.isCancelled else { return }
+                        withAnimation(.spring(response: 0.5, dampingFraction: 0.95)) { free = false; proxy.scrollTo(max(cur, 0), anchor: spot) }
+                    }
+                }
+            })
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: big ? 0.75 : 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
             .onReceive(Player.shared.clock.$time) { t in
                 let c = Self.line(lines, t + LyricsStore.shared.shift)
                 guard c != cur else { return }
-                withAnimation(.spring(response: 0.35, dampingFraction: 0.95)) { cur = c; proxy.scrollTo(max(c, 0), anchor: .center) }
+                withAnimation(.spring(response: 0.45, dampingFraction: 0.95)) { cur = c; if !free { proxy.scrollTo(max(c, 0), anchor: spot) } }
             }
-            .onAppear { cur = Self.line(lines, Player.shared.time + LyricsStore.shared.shift); proxy.scrollTo(max(cur, 0), anchor: .center) }
+            .onAppear { cur = Self.line(lines, Player.shared.time + LyricsStore.shared.shift); proxy.scrollTo(max(cur, 0), anchor: spot) }
         }
+    }
+}
+
+/// Tells when a finger starts and stops scrolling (not when the app scrolls by itself). iOS 18.
+struct ScrollingByHand: ViewModifier {
+    let changed: (Bool) -> Void
+    func body(content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollPhaseChange { _, new in if new == .interacting { changed(true) } else if new == .idle { changed(false) } }
+        } else { content }
     }
 }
 

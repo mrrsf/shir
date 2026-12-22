@@ -506,10 +506,11 @@ struct AMMini: View {
     /// On a screen roomy enough for two columns (the Duo open) lyrics show beside the controls by default; this is
     /// the lyrics button having closed them, so the cover and controls get the whole screen.
     @Published var columnsClosed = false
-    func toggle(_ x: Pane) { withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { pane = pane == x ? .none : x; if pane != .none { columnsClosed = false } } }
+    static let move = Animation.spring(response: 0.5, dampingFraction: 0.86)
+    func toggle(_ x: Pane) { withAnimation(Self.move) { pane = pane == x ? .none : x; if pane != .none { columnsClosed = false } } }
     /// The lyrics button (and the lyrics' own close) while lyrics fill the right-hand column.
     func toggleColumnLyrics() {
-        withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) {
+        withAnimation(Self.move) {
             switch pane { case .queue: pane = .lyrics; columnsClosed = false; case .lyrics: pane = .none; columnsClosed = true; case .none: columnsClosed.toggle() }
         }
     }
@@ -525,39 +526,29 @@ struct AMPlayer: View {
     @LabState private var creditsFor: Track?
     var body: some View {
         GeometryReader { g in
-            let w = g.size.width, h = g.size.height
+            let w = g.size.width, h = g.size.height, inset = g.safeAreaInsets.trailing
             let large = AMSize(width: w).large
-            let pad: CGFloat = g.safeAreaInsets.leading >= 40 ? 8 : large ? 30 : 24
-            // Two columns: the Duo's inner screen either way up, or any screen wider than tall with lyrics/Up Next open.
-            let roomy = w >= 600 && h >= 500
+            // The Duo's status column at the side of the screen; the Sing button goes under it, as in the Music app.
+            let rail = inset >= 40 && g.safeAreaInsets.leading < 40
+            let roomy = w >= 600 && h >= 500          // the Duo open, either way up
             let side = w > h * 1.15
-            VStack(spacing: 0) {
-                grabber
+            let open = pane.pane != .none || (roomy && !pane.columnsClosed)
+            ZStack(alignment: .topLeading) {
                 if let t = p.current {
-                    if (roomy && !(pane.pane == .none && pane.columnsClosed)) || (side && pane.pane != .none) {
-                        twoColumns(t, w: w, h: h, pad: pad, large: large)
-                    } else if side {
-                        HStack(spacing: 28) {
-                            cover(t, min(h - 60, w * 0.42), large: large)
-                            VStack(spacing: 0) { Spacer(minLength: 0); controls(t, large: large); Spacer(minLength: 0) }
-                        }.padding(.horizontal, pad)
-                    } else if pane.pane != .none {
-                        // Like the Music app: the cover shrinks to a small row at the top, lyrics or Up Next fill the rest.
-                        header(t).padding(.horizontal, pad).padding(.bottom, 10)
-                        paneView.padding(.horizontal, pad)
-                        VStack(spacing: 14) { AMSeek(duration: p.duration); transport(large: large); bottomRow }.padding(.horizontal, pad).padding(.top, 8)
-                    } else {
-                        Spacer(minLength: 0)
-                        cover(t, max(120, min(w - pad * 2, h * (large ? 0.45 : 0.42), h - 420)), large: large)
-                        Spacer(minLength: 0)
-                        controls(t, large: large).padding(.horizontal, pad)
+                    if roomy { inner(t, w: w, h: h, inset: rail ? inset : 0, rail: rail, open: open) }
+                    else if side { sideways(t, w: w, h: h, pad: g.safeAreaInsets.leading >= 40 ? 8 : 24, large: large).padding(.top, 48) }
+                    else { outer(t, w: w, h: h, lead: rail ? 32 : g.safeAreaInsets.leading >= 40 ? 8 : 24, trail: rail ? 0 : 24, rail: rail, open: open) }
+                    if rail, open, pane.pane != .queue {
+                        VStack(spacing: 12) { SingButton(); GlassCircle(icon: LyricsFull.open, label: "Full-screen lyrics", size: 43) { FullStage.shared.open(.lyrics) } }
+                            .offset(x: w + inset * 0.43 - 21.5, y: max(60, (roomy ? 124 : 245) - g.safeAreaInsets.top))
+                            .transition(.opacity)
                     }
                 }
+                grabber.frame(width: w + (rail ? inset : 0))
             }
-            .padding(.bottom, 8)
-            .frame(maxWidth: roomy || side ? .infinity : 640).frame(maxWidth: .infinity)
-            .onChange(of: pane.pane != .none || roomy, initial: true) { _, v in PlayerDrag.shared.inList = v }
-            .onChange(of: roomy ? w / 2 : 0, initial: true) { _, x in PlayerDrag.shared.listFromX = x }
+            .frame(width: w, height: h, alignment: .topLeading)
+            .onChange(of: open, initial: true) { _, v in PlayerDrag.shared.inList = v }
+            .onChange(of: roomy && open ? w / 2 : 0, initial: true) { _, x in PlayerDrag.shared.listFromX = x }
         }
         .onAppear { PlayerDrag.shared.atTop = true; if let t = p.current { LyricsStore.shared.load(t) } }
         .onChange(of: p.current?.id) { _, _ in if let t = p.current { LyricsStore.shared.load(t) } }
@@ -581,6 +572,103 @@ struct AMPlayer: View {
         .contentShape(Rectangle())
         .onTapGesture { if let onClose { onClose() } else { dismiss() } }
     }
+    // Every piece (cover, title, controls) is one view that stays and moves, so opening lyrics slides it all into place
+    // like the Music app instead of fading one layout into another.
+
+    /// A phone, or the Duo's outer screen: the cover shrinks into the top corner with the title beside it, the controls
+    /// stay where they are, and lyrics or Up Next fill the middle.
+    func outer(_ t: Track, w: CGFloat, h: CGFloat, lead: CGFloat, trail: CGFloat, rail: Bool, open: Bool) -> some View {
+        let cw = w - lead - trail, top: CGFloat = 44, small: CGFloat = 72
+        let bh = min(300, max(208, h * 0.33)), bottom = h - bh - 8, titleY = bottom - 60
+        let size = max(110, min(cw, titleY - top - 28))
+        return ZStack(alignment: .topLeading) {
+            if open {
+                paneView(rail: rail).frame(width: cw, height: max(60, bottom - top - small - 14)).offset(y: top + small + 8).transition(.opacity)
+            }
+            coverView(t, open ? small : size, small: open, width: cw)
+                .offset(x: open ? 0 : (cw - size) / 2, y: open ? top : top + (titleY - top - size) / 2)
+            titleRow(t).frame(width: open ? cw - small - 14 : cw, height: 52).offset(x: open ? small + 14 : 0, y: open ? top + 10 : titleY)
+            VStack(spacing: 0) {
+                AMSeek(duration: p.duration); Spacer(minLength: 0); transport; Spacer(minLength: 0); volume; Spacer(minLength: 0); bottomRow
+            }.frame(width: cw, height: bh).offset(y: bottom)
+        }
+        .frame(width: cw, height: h, alignment: .topLeading).padding(.leading, lead)
+    }
+    /// The Duo open: cover and controls are one column, in the middle of the screen on its own and sliding left to make
+    /// room for lyrics or Up Next.
+    func inner(_ t: Track, w: CGFloat, h: CGFloat, inset: CGFloat, rail: Bool, open: Bool) -> some View {
+        let full = w + inset, colW = min(396, full / 2 - 78), left = max(24, full * 0.055)
+        let row = h - 50, seek = row - 152, titleY = seek - 58, top: CGFloat = 44
+        let size = max(140, min(colW, titleY - top - 20)), right = full / 2 + 20
+        return ZStack(alignment: .topLeading) {
+            if open {
+                paneView(rail: rail).frame(width: max(120, w - right - (rail ? 0 : 24)), height: row - top - 12).offset(x: right, y: top + 4)
+                    .transition(.opacity.combined(with: .offset(x: 70)))
+            }
+            ZStack(alignment: .topLeading) {
+                coverView(t, size, small: false, width: colW).offset(x: (colW - size) / 2, y: top + (titleY - top - size) / 2)
+                titleRow(t).frame(width: colW, height: 52).offset(y: titleY)
+                VStack(spacing: 0) { AMSeek(duration: p.duration); Spacer(minLength: 0); transport; Spacer(minLength: 0); volume }
+                    .frame(width: colW, height: 144).offset(y: seek)
+            }
+            .frame(width: colW, height: h, alignment: .topLeading)
+            .offset(x: open ? left : (full - colW) / 2)
+            wideRow(open: open).frame(width: w - left - (rail ? 0 : 16), height: 44).offset(x: left, y: row)
+        }
+        .frame(width: w, height: h, alignment: .topLeading)
+    }
+    /// An iPhone, or the Duo's outer screen, on its side.
+    @ViewBuilder func sideways(_ t: Track, w: CGFloat, h: CGFloat, pad: CGFloat, large: Bool) -> some View {
+        if pane.pane != .none { twoColumns(t, w: w, h: h, pad: pad, large: large) }
+        else {
+            HStack(spacing: 28) {
+                cover(t, min(h - 60, w * 0.42), large: large)
+                VStack(spacing: 0) { Spacer(minLength: 0); controls(t, large: large); Spacer(minLength: 0) }
+            }.padding(.horizontal, pad)
+        }
+    }
+    /// One picture that changes size (always the sharp one, so it doesn't reload on the way). Sinks back when paused.
+    @ViewBuilder func coverView(_ t: Track, _ size: CGFloat, small: Bool, width: CGFloat) -> some View {
+        let playing = p.isPlaying || p.loading
+        if p.videoOn && !small { VideoCover(t: t, width: width, maxHeight: max(100, size - 50)).frame(width: size, height: size) }
+        else {
+            RemoteImage(url: artURL(t.art, 544)) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
+                .frame(width: size, height: size)
+                .clipShape(RoundedRectangle(cornerRadius: small ? 9 : 12, style: .continuous))
+                .shadow(color: .black.opacity(small ? 0.25 : playing ? 0.4 : 0.2), radius: small ? 8 : playing ? 28 : 12, y: small ? 4 : playing ? 16 : 6)
+                .scaleEffect(playing || small ? 1 : 0.8)
+                .animation(.spring(response: 0.5, dampingFraction: 0.7), value: playing)
+                .overlay(alignment: .bottom) { if !small { SwitchToVideo().transition(.opacity) } }
+                .contentShape(Rectangle())
+                .onTapGesture { if small { withAnimation(AMPane.move) { pane.pane = .none } } }
+        }
+    }
+    func titleRow(_ t: Track) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(t.title).font(.system(size: 18, weight: .semibold)).lineLimit(1)
+                Menu { goToMenu(t) } label: { Text(t.artistLine).font(.system(size: 17)).foregroundStyle(.white.opacity(0.75)).lineLimit(1) }.buttonStyle(.plain)
+            }
+            Spacer(minLength: 0)
+            likeButton(t); moreButton(t)
+        }
+    }
+    var volume: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "speaker.fill").font(.system(size: 13))
+            AMVolume().frame(height: 34)
+            Image(systemName: "speaker.wave.3.fill").font(.system(size: 13))
+        }.foregroundStyle(.white.opacity(0.6))
+    }
+    /// The bottom of the open Duo: AirPlay on the left, lyrics and Up Next on the right, across the whole screen.
+    func wideRow(open: Bool) -> some View {
+        HStack(spacing: 14) {
+            AirPlayButton().frame(width: 30, height: 30); AMRouteName(); DevicesButton()
+            Spacer()
+            lyricsButton(on: open && pane.pane != .queue) { pane.toggleColumnLyrics() }
+            queueButton
+        }.buttonStyle(Press())
+    }
     /// Cover and controls | lyrics or Up Next. Wider than tall on iOS 27.1 it's an ArrangementView, which keeps both
     /// columns clear of the Duo's fold when it's half open.
     @ViewBuilder func twoColumns(_ t: Track, w: CGFloat, h: CGFloat, pad: CGFloat, large: Bool) -> some View {
@@ -589,7 +677,7 @@ struct AMPlayer: View {
             Spacer(minLength: 0)
             cover(t, max(140, min(col - pad * 2, h - 440)), large: large)
             Spacer(minLength: 0)
-            controls(t, large: large, inColumns: true)
+            controls(t, large: large)
         }.padding(.horizontal, pad)
         let right = Group { if pane.pane == .queue { queue } else { LyricsView(bare: true) { pane.toggleColumnLyrics() } } }
             .padding(.horizontal, pad).padding(.bottom, 8)
@@ -600,22 +688,8 @@ struct AMPlayer: View {
             HStack(spacing: 0) { left.frame(maxWidth: .infinity); right.frame(maxWidth: .infinity) }
         }
     }
-    @ViewBuilder var paneView: some View {
-        if pane.pane == .queue { queue } else { LyricsView(bare: true) { pane.toggle(.lyrics) } }
-    }
-    /// The small row at the top while lyrics or Up Next is open; tap the cover to go back.
-    func header(_ t: Track) -> some View {
-        HStack(spacing: 12) {
-            Artwork(url: t.art, size: 64).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
-                .onTapGesture { withAnimation(.spring(response: 0.42, dampingFraction: 0.86)) { pane.pane = .none } }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(t.title).font(.headline).lineLimit(1)
-                Text(t.artistLine).font(.subheadline).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
-            }
-            Spacer()
-            likeButton(t); moreButton(t)
-        }
+    @ViewBuilder func paneView(rail: Bool) -> some View {
+        if pane.pane == .queue { queue } else { LyricsView(bare: true, rail: rail) { pane.toggle(.lyrics) } }
     }
     /// The cover is full size while playing and sinks back a little when paused.
     @ViewBuilder func cover(_ t: Track, _ size: CGFloat, large: Bool) -> some View {
@@ -695,7 +769,7 @@ struct AMPlayer: View {
             Button { Nav.shared.openArtist(of: t) } label: { Label { Text("Go to Artist"); Text(t.artistLine) } icon: { Image(systemName: "music.microphone") } }
         }
     }
-    @ViewBuilder func controls(_ t: Track, large: Bool, inColumns: Bool = false) -> some View {
+    @ViewBuilder func controls(_ t: Track, large: Bool) -> some View {
         VStack(spacing: large ? 22 : 18) {
             HStack(spacing: 10) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -709,62 +783,49 @@ struct AMPlayer: View {
             }
             if let e = p.error { Text(e).font(.caption).foregroundStyle(amAccent).frame(maxWidth: .infinity, alignment: .leading) }
             AMSeek(duration: p.duration)
-            transport(large: large)
-            HStack(spacing: 10) {
-                Image(systemName: "speaker.fill").font(.system(size: 13))
-                AMVolume().frame(height: 34)
-                Image(systemName: "speaker.wave.3.fill").font(.system(size: 13))
-            }.foregroundStyle(.white.opacity(0.6))
-            bottomRow(inColumns: inColumns)
+            transport
+            volume
+            bottomRow
         }
     }
-    func transport(large: Bool) -> some View {
-        HStack {
-            Button { p.shuffle.toggle() } label: {
-                Image(systemName: "shuffle").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white.opacity(p.shuffle ? 1 : 0.5))
-            }.accessibilityLabel("Shuffle")
-            Spacer()
-            Button { p.previous() } label: { Image(systemName: "backward.fill").font(.system(size: large ? 36 : 32)) }.accessibilityLabel("Previous")
-            Spacer()
+    /// Back, play, forward. Shuffle and repeat are at the top of Up Next, as in the Music app.
+    var transport: some View {
+        HStack(spacing: 36) {
+            Button { p.previous() } label: { Image(systemName: "backward.fill").font(.system(size: 27)).frame(width: 62, height: 52) }.accessibilityLabel("Previous")
             Button { p.toggle() } label: {
                 ZStack {
                     if p.loading { ProgressView().tint(.white).controlSize(.large) }
-                    else { Image(systemName: p.isPlaying ? "pause.fill" : "play.fill").font(.system(size: large ? 50 : 44)).contentTransition(.symbolEffect(.replace)) }
-                }.frame(width: 70, height: 70)
+                    else { Image(systemName: p.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 38)).contentTransition(.symbolEffect(.replace)) }
+                }.frame(width: 62, height: 52)
             }.accessibilityLabel(p.isPlaying ? "Pause" : "Play")
-            Spacer()
-            Button { p.next() } label: { Image(systemName: "forward.fill").font(.system(size: large ? 36 : 32)) }.accessibilityLabel("Next")
-            Spacer()
-            Button { p.cycleRepeat() } label: {
-                Image(systemName: p.repeatOne ? "repeat.1" : "repeat").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white.opacity(p.repeatOne || p.repeatAll ? 1 : 0.5))
-            }.accessibilityLabel("Repeat")
-        }.buttonStyle(Press())
+            Button { p.next() } label: { Image(systemName: "forward.fill").font(.system(size: 27)).frame(width: 62, height: 52) }.accessibilityLabel("Next")
+        }.buttonStyle(Press()).frame(maxWidth: .infinity)
     }
     func toggleIcon(_ name: String, on: Bool) -> some View {
         Image(systemName: name).font(.system(size: 17, weight: .semibold))
             .foregroundStyle(on ? Color.black : Color.white.opacity(0.75))
             .frame(width: 36, height: 30).background(on ? Color.white.opacity(0.85) : Color.clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
-    var bottomRow: some View { bottomRow(inColumns: false) }
     /// Lyrics and Up Next: a pale round backing while they're open, like the Music app.
     func roundToggle(_ name: String, on: Bool) -> some View {
         Image(systemName: name).font(.system(size: 20, weight: .semibold))
-            .foregroundStyle(.white.opacity(on ? 1 : 0.7))
-            .frame(width: 40, height: 40).background(on ? Color.white.opacity(0.22) : Color.clear, in: Circle())
+            .foregroundStyle(on ? Color.black.opacity(0.6) : Color.white.opacity(0.7))
+            .frame(width: 38, height: 38).background(on ? Color.white.opacity(0.65) : Color.clear, in: Circle())
     }
-    /// Lyrics | AirPlay and your other devices | Up Next. In two columns lyrics are always beside the cover, so the
-    /// right-hand button switches that column between lyrics and Up Next.
-    func bottomRow(inColumns: Bool) -> some View {
-        HStack(spacing: 12) {
-            AirPlayButton().frame(width: 30, height: 30)
-            AMRouteName()
-            DevicesButton()
-            Spacer()
-            // Tap: lyrics. Hold: choose where the lyrics come from.
-            Menu { LyricsSourceItems() } label: { roundToggle("quote.bubble.fill", on: pane.pane == .lyrics || (inColumns && pane.pane == .none && !pane.columnsClosed)) } primaryAction: { if inColumns { pane.toggleColumnLyrics() } else { pane.toggle(.lyrics) } }
-                .accessibilityLabel("Lyrics").accessibilityHint("Hold to choose the lyrics source")
-            Button { pane.toggle(.queue) } label: { roundToggle("list.bullet", on: pane.pane == .queue) }.accessibilityLabel("Up Next")
-        }.buttonStyle(Press()).padding(.top, 4)
+    /// Lyrics on the left, AirPlay and your other devices in the middle, Up Next on the right.
+    var bottomRow: some View {
+        ZStack {
+            HStack(spacing: 14) { AirPlayButton().frame(width: 30, height: 30); AMRouteName().frame(maxWidth: 110).fixedSize(horizontal: true, vertical: false); DevicesButton() }
+            HStack { lyricsButton(on: pane.pane == .lyrics) { pane.toggle(.lyrics) }; Spacer(); queueButton }
+        }.buttonStyle(Press())
+    }
+    /// Tap: lyrics. Hold: choose where the lyrics come from.
+    func lyricsButton(on: Bool, _ tap: @escaping () -> Void) -> some View {
+        Menu { LyricsSourceItems() } label: { roundToggle(on ? "quote.bubble.fill" : "quote.bubble", on: on) } primaryAction: { tap() }
+            .accessibilityLabel("Lyrics").accessibilityHint("Hold to choose the lyrics source")
+    }
+    var queueButton: some View {
+        Button { pane.toggle(.queue) } label: { roundToggle("list.bullet", on: pane.pane == .queue) }.accessibilityLabel("Up Next")
     }
     /// Up Next, with shuffle, repeat and "keep playing" at the top of the list like the Music app.
     var queue: some View {
@@ -833,7 +894,7 @@ struct AMBackdrop: View {
                     .scaleEffect(1.6).blur(radius: 70).opacity(0.9)
                     .id(art).transition(.opacity)
             }
-            LinearGradient(colors: [.black.opacity(0.15), .black.opacity(0.55)], startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [.black.opacity(0.12), .black.opacity(0.4)], startPoint: .top, endPoint: .bottom)
         }
         .animation(.easeInOut(duration: 0.6), value: art)
         .clipped()              // clip first, then reach under the bars: clipping after cut it off at the bottom edge
@@ -844,12 +905,13 @@ struct AMBackdrop: View {
 /// A thin seek bar that grows thicker while you drag it, times below.
 struct AMSeek: View {
     @ObservedObject var clock = Player.shared.clock
+    @ObservedObject var sing = Sing.shared
     let duration: Double
     @LabState private var drag: Double?
     func fmt(_ s: Double) -> String { let s = Int(max(0, s)); return String(format: "%d:%02d", s / 60, s % 60) }
     var body: some View {
-        let total = max(1, duration), cur = drag ?? clock.time
-        VStack(spacing: 6) {
+        let total = max(1, duration), cur = drag ?? clock.time, note = Player.shared.error ?? sing.note
+        VStack(spacing: 4) {
             GeometryReader { g in
                 let x = g.size.width * CGFloat(min(1, max(0, cur / total)))
                 ZStack(alignment: .leading) {
@@ -866,6 +928,7 @@ struct AMSeek: View {
                     .onEnded { _ in if let d = drag { Player.shared.seek(d) }; drag = nil })
             }.frame(height: 20)
             HStack { Text(fmt(cur)); Spacer(); Text("-" + fmt(max(0, duration - cur))) }
+                .overlay { Text(note).lineLimit(1).padding(.horizontal, 40) }
                 .font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(Color.white.opacity(drag == nil ? 0.55 : 0.9))
         }
         .accessibilityElement()

@@ -1,10 +1,11 @@
-import Foundation
+import SwiftUI
 
 /// Only for the automatic tests on GitHub (debug builds started with -lab): skips the sign-in screen, plays a long song
 /// and prints the log. In the app people install, `on` is always false and nothing here runs.
 @MainActor enum Lab {
     #if DEBUG
     static let on = ProcessInfo.processInfo.arguments.contains("-lab")
+    static var windows: [UIWindow] = []
     static func start() {
         guard on else { return }
         Prefs.shared.onboarded = true
@@ -18,6 +19,26 @@ import Foundation
             try? await Task.sleep(nanoseconds: 3_000_000_000)
             func song(_ id: String, _ t: String, _ a: String, _ d: Int) -> Track { Track(id: id, title: t, artists: [ArtistRef(name: a, id: "")], album: nil, thumb: "", duration: d, videoType: "song") }
             Player.shared.radio = false
+            if args.contains("-amTour") {     // the player at both of the Duo's sizes, one above the other on an iPad
+                func shot(_ n: String, wait: UInt64 = 3) async { try? await Task.sleep(nanoseconds: wait * 1_000_000_000); print("SHOT", n); fflush(stdout); try? await Task.sleep(nanoseconds: 9_000_000_000) }
+                var a = song("B-t99D-2Lmo", "I Can Be", "Yaakov Shwekey", 272)
+                a.thumb = "https://yt3.googleusercontent.com/Nhdo3FCj7JtMzaflxjpnp_RqPtOjL8eyS8nYwTPC4iLYY5_Wqu2SGX44vR1mlXAx1GcIjzP1YTfSnWrgsA=w60-h60-l90-rj"
+                Player.shared.play([a]); try? await Task.sleep(nanoseconds: 12_000_000_000); Player.shared.seek(66)
+                AMPane.shared.pane = .none; AMPane.shared.columnsClosed = true
+                if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+                    for f in [CGRect(x: 20, y: 24, width: 949, height: 667), CGRect(x: 20, y: 696, width: 466, height: 678)] {
+                        let h = UIHostingController(rootView: AMPlayer()); h.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: 20, right: 84)
+                        let w = UIWindow(windowScene: scene); w.frame = f; w.clipsToBounds = true; w.windowLevel = .normal + 1; w.rootViewController = h; w.isHidden = false; windows.append(w)
+                    }
+                }
+                await shot("1-cover")
+                withAnimation(.linear(duration: 14)) { AMPane.shared.pane = .lyrics; AMPane.shared.columnsClosed = false }
+                await shot("2-moving", wait: 4)
+                await shot("3-lyrics", wait: 6)
+                Sing.shared.toggle(); await shot("4-sing")
+                AMPane.shared.toggle(.queue); await shot("5-queue")
+                print("LAB DONE"); return
+            }
             Player.shared.play([song("ZiOdNZtu6gE", "Second Dance I", "Meilech Halpern", 632), song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)])
             for _ in 0..<12 { try? await Task.sleep(nanoseconds: 1_000_000_000); print("AT", Player.shared.time, Player.shared.isPlaying, Player.shared.duration) }
             Player.shared.seek(400); try? await Task.sleep(nanoseconds: 4_000_000_000); print("SEEK", Player.shared.time)
