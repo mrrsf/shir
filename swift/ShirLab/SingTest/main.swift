@@ -23,10 +23,11 @@ for late in [0, 1105] {        // also with the player counting time differently
             let list = AudioBufferList.allocate(maximumBuffers: 2)
             let b = (0..<2).map { c in let p = UnsafeMutablePointer<Float>.allocate(capacity: 1024); for k in 0..<1024 { p[k] = Float(r.song[(i + k) * 2 + c]) / 32768 }; return p }
             for c in 0..<2 { list[c] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 4096, mData: b[c]) }
-            tap.process(list, 1024, at: i - late)
+            tap.process(list, 1024, at: Int((Double(i - late) / r.rate * 1000).rounded() / 1000 * r.rate))     // rounded to the millisecond
             out += UnsafeBufferPointer(start: b[0], count: 1024); b.forEach { $0.deallocate() }; list.unsafeMutablePointer.deallocate(); i += 1024
-            if tap.captured, !tap.measuring { tap.measuring = true; print("RESULT", tap.measure()) }
+            if tap.captured, !tap.measuring { tap.measuring = true; print("RESULT", tap.measure() ?? "nothing to compare") }
         }
+        if level == 0 { var worst = 0; for k in 30000..<(44100 + L) { worst = max(worst, abs(Int((out[k] * 32768).rounded()) - Int(r.music[(at - 44100 + k) * 2]))) }; print("RESULT furthest from the clean version: \(worst) of 32768 (a click if large)") }
         let o = Array(out[44100..<(44100 + L)]), m = (0..<L).map { Float(r.song[(at + $0) * 2]) / 32768 - v[$0] }
         let vv = dot(v, v), mm = dot(m, m), vm = dot(v, m), ov = dot(o, v), om = dot(o, m), det = vv * mm - vm * vm
         let a = (ov * mm - om * vm) / det, bb = (om * vv - ov * vm) / det

@@ -14,13 +14,17 @@ final class SingTap: @unchecked Sendable {
     private(set) var format = ""
     /// The singer is being turned down now.
     private(set) var working = false
+    /// Some of the player's sound has been kept to compare with the file; `measure` is due.
     private(set) var captured = false
+    /// Being compared now. Moving in the song calls for a new comparison.
     var measuring = false
+    private var again = false, lined = false
     private var usable = false
     private var channels = 0
     private var cut: Float = 0
     /// How many samples the player's sound is off from the file's, found by comparing the two.
-    private var shift = 0
+    private var shift = 0, newShift = 0
+    private var clock = TapClock()
     private let cap = UnsafeMutablePointer<Float>.allocate(capacity: probe)
     private var capCount = 0, capFrom = 0
 
@@ -57,20 +61,23 @@ final class SingTap: @unchecked Sendable {
         let float = f.mFormatFlags & kAudioFormatFlagIsFloat != 0 && f.mFormatFlags & kAudioFormatFlagIsNonInterleaved != 0 && f.mBitsPerChannel == 32
         usable = float && (1...2).contains(channels) && abs(f.mSampleRate - remover.rate) < 1
         format = String(format: "%.0f Hz, %d channels%@", f.mSampleRate, channels, usable ? "" : ", NOT usable (the file is \(remover.rate) Hz)")
-        cut = 0
+        cut = 0; clock = TapClock()
     }
 
     func process(_ out: UnsafeMutableAudioBufferListPointer, _ n: Int, at time: Int) {
         guard usable, n > 0, out.count >= channels, let l = out[0].mData?.assumingMemoryBound(to: Float.self) else { return }
-        let from = time + shift
-        remover.playhead = from
-        if capCount < Self.probe {
-            if capCount == 0 { capFrom = time } else if capFrom + capCount != time { capCount = 0; capFrom = time }     // a jump: start over
+        let (now, moved) = clock.place(time, n)
+        if moved { if captured { again = true } else { capCount = 0; lined = false } }
+        let from = now + shift, to = now + newShift
+        remover.playhead = to
+        if !captured, !lined, capCount < Self.probe {
+            if capCount == 0 { capFrom = now }
             let m = min(n, Self.probe - capCount)
             memcpy(cap + capCount, l, m * 4); capCount += m
             if capCount == Self.probe { captured = true }
         }
-        let there = remover.has(from, n)
+        let there = remover.has(from, n) && remover.has(to, n)
+        defer { shift = to - now }
         working = there
         // 0.05 s to go from one mix to the other, so nothing clicks.
         let goal = there ? 1 - min(1, max(0, Self.level.pointee)) : 0, most = Float(n) / Float(remover.rate * 0.05)
@@ -83,17 +90,23 @@ final class SingTap: @unchecked Sendable {
             var k = was
             for i in 0..<n {
                 k += step
-                let clean = channels == 1 ? (Float(m[i * 2]) + Float(m[i * 2 + 1])) / 65536 : Float(m[i * 2 + c]) / 32768
+                var clean = channels == 1 ? (Float(m[i * 2]) + Float(m[i * 2 + 1])) / 65536 : Float(m[i * 2 + c]) / 32768
+                if from != to {           // glide over to the corrected position, no jump
+                    let j = (to - from + i) * 2, x = Float(i + 1) / Float(n)
+                    clean += x * ((channels == 1 ? (Float(m[j]) + Float(m[j + 1])) / 65536 : Float(m[j + c]) / 32768) - clean)
+                }
                 o[i] += k * (clean - o[i])
             }
         }
     }
 
     /// The player and the file reader can count a song's start a little differently; without this the slider's middle
-    /// would sound hollow.
-    func measure() -> String {
+    /// would sound hollow. Returns what it found, for the log; nil when there was nothing to compare yet (it then listens again).
+    func measure() -> String? {
+        var done = false
+        defer { if done && !again { lined = true }; again = false; capCount = 0; captured = false; measuring = false }
         let r = Self.reach, n = Self.probe, a = capFrom - r
-        guard a >= 0, a + n + 2 * r < remover.frames else { return "sing: too close to the edge to compare" }
+        guard a >= 0, a + n + 2 * r < remover.frames else { return nil }
         var whole = [Float](repeating: 0, count: n + 2 * r)
         vDSP_vflt16(remover.song + a * 2, 2, &whole, 1, vDSP_Length(whole.count))
         var score = [Float](repeating: 0, count: 2 * r + 1)
@@ -103,8 +116,8 @@ final class SingTap: @unchecked Sendable {
         var e1: Float = 0, e2: Float = 0
         vDSP_svesq(cap, 1, &e1, vDSP_Length(n)); whole.withUnsafeBufferPointer { vDSP_svesq($0.baseAddress! + Int(at), 1, &e2, vDSP_Length(n)) }
         let match = e1 > 0 && e2 > 0 ? best / (e1 * e2).squareRoot() : 0
-        guard match > 0.6 else { return String(format: "sing: player and file don't line up (match %.2f)", match) }
-        shift = Int(at) - r
-        return String(format: "sing: player is %d samples off the file (match %.2f)", shift, match)
+        guard match > 0.6 else { return nil }
+        newShift = Int(at) - r; done = true
+        return String(format: "sing: player is %d samples off the file (match %.2f)", Int(at) - r, match)
     }
 }

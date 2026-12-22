@@ -86,7 +86,7 @@ import SwiftUI
             t.measuring = true
             Task.detached(priority: .userInitiated) {
                 let r = t.measure()
-                await MainActor.run { Backend.shared.addLog(r) }
+                if let r { await MainActor.run { Backend.shared.addLog(r) } }
             }
         }
     }
