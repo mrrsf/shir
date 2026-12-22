@@ -510,8 +510,8 @@ final class Player: ObservableObject {
     private func remotePlay(_ text: String) async {
         let w = Kosher.shared.whitelist
         func passes(_ t: Track) -> Bool {
-            let names = t.artists.map(\.name).filter { !$0.isEmpty }
-            return !names.isEmpty && !w.isBlockedSong(t.id) && w.artistsAllowed(names) && Kosher.shared.singing(t.id, t.title, t.album?.name)
+            let named = t.artists.filter { !$0.name.isEmpty }
+            return !named.isEmpty && !w.isBlockedSong(t.id) && w.artistsAllowed(named.map(\.name), ids: named.map(\.id)) && Kosher.shared.singing(t.id, t.title, t.album?.name)
         }
         let (id, isLink) = Self.videoId(in: text)
         if let id {
@@ -582,6 +582,8 @@ final class Player: ObservableObject {
         updateNowPlaying()
         songStarted(t)
         let t0 = Date()
+        // The car takes over a second to open its sound channel: ask for it now, while the song is still being fetched.
+        Task.detached(priority: .userInitiated) { try? AVAudioSession.sharedInstance().setActive(true) }
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {

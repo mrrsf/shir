@@ -472,9 +472,9 @@ actor MusixmatchAPI {
         return Secret(secret: key, version: version, refreshed: force)
     }
 
-    /// base64(HMAC-SHA256(url + yyyymmdd)), with the local date like the website.
+    /// base64(HMAC-SHA256(url + yyyymmdd)), with the UTC date like the website (the local one failed after midnight).
     static func sign(_ url: String, _ secret: String) -> String {
-        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyyMMdd"
+        let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.locale = Locale(identifier: "en_US_POSIX"); f.timeZone = TimeZone(identifier: "UTC"); f.dateFormat = "yyyyMMdd"
         let mac = HMAC<SHA256>.authenticationCode(for: Data((url + f.string(from: Date())).utf8), using: SymmetricKey(data: Data(secret.utf8)))
         return Data(mac).base64EncodedString()
     }
@@ -540,15 +540,23 @@ enum Musixmatch {
         return (try? await MusixmatchAPI.shared.lyrics(t.id, login: login)) ?? nil
     }
 
+    /// "(Live)" isn't a name: searching for it once gave "דרך העושים מאהבה (Live)" the words of "שקט - Live".
+    static func onlyFiller(_ s: String) -> Bool {
+        let filler: Set<String> = ["live", "remix", "version", "acoustic", "acapella", "official", "video", "audio", "music", "lyrics", "lyric", "remastered", "remaster",
+                                   "cover", "single", "edit", "radio", "extended", "original", "feat", "ft", "the", "a", "in", "at", "from", "לייב", "רמיקס", "גרסה", "חי", "הופעה", "קליפ", "רשמי", "מתוך"]
+        return norm(s).split(separator: " ").allSatisfy { filler.contains(String($0)) || Int($0) != nil }
+    }
     /// The names inside and outside brackets on their own (English and Hebrew titles), if different from the whole.
     static func otherNames(_ title: String) -> [String] {
         let inside = MXM.first(#"[\(\[]([^\)\]]+)[\)\]]"#, in: title) ?? ""
         let outside = title.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
         var out: [String] = []
-        for n in [outside, inside].map({ $0.trimmingCharacters(in: .whitespaces) }) where n.count >= 2 && n != cleanTitle(title) && !out.contains(n) { out.append(n) }
+        for n in [outside, inside].map({ $0.trimmingCharacters(in: .whitespaces) }) where n.count >= 2 && n != cleanTitle(title) && !out.contains(n) && !onlyFiller(n) { out.append(n) }
         return out
     }
-    static func lyrics(title: String, artist: String, duration: Double, login: MusixmatchLogin) async -> LyricsResult? {
+    /// The lyrics, or why there are none. `failed`: it couldn't be asked, so it's worth asking again.
+    struct Answer: Sendable { var result: LyricsResult?; var why: String?; var failed = false }
+    static func lyrics(title: String, artist: String, duration: Double, login: MusixmatchLogin) async -> Answer {
         let api = MusixmatchAPI.shared
         let note = { (m: String) in Task { @MainActor in Backend.shared.addLog("musixmatch: " + m) } }
         do {
@@ -563,17 +571,19 @@ enum Musixmatch {
             }
             guard let t = found else {
                 _ = note("nothing for \(title) (\(tracks.count) found: \(tracks.prefix(3).map { "\($0.name) – \($0.artist) \(Int($0.length ?? 0))s" }.joined(separator: "; ")))")
-                return nil
+                return Answer(why: "Musixmatch doesn't have this song")
             }
             _ = note("\(title) → \(t.name) (\(t.id))\(t.hasSubtitles ? ", synced" : "")")
             async let sub = subtitle(t, login)
             async let ly = plainLyrics(t, login)
             let s = await sub, p = await ly
-            return s != nil || p != nil ? LyricsResult(source: "Musixmatch", synced: s, plain: p) : nil
+            if s != nil || p != nil { return Answer(result: LyricsResult(source: "Musixmatch", synced: s, plain: p)) }
+            _ = note("\(t.name): listed, but no words given (restricted by the rights holder)")
+            return Answer(why: "Musixmatch has this song, but its words are locked by the rights holder")
         } catch {
             let msg = "musixmatch: \(error)"
             await MainActor.run { Backend.shared.addLog(msg) }
-            return nil
+            return Answer(why: "Musixmatch couldn't be reached", failed: true)
         }
     }
 }

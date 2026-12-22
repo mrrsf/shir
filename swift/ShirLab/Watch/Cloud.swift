@@ -109,10 +109,10 @@ struct WArtistPage: Codable { var name: String; var thumb: String; var songs: [W
 
     func ok(_ t: WTrack) -> Bool {
         if t.videoType == "video" { return false }
-        return kosher.allowsSong(KosherSong(id: t.id, title: t.title, artists: t.artists.map(\.name), musicVideoType: t.videoType))
+        return kosher.allowsSong(KosherSong(id: t.id, title: t.title, artists: t.artists.map(\.name), musicVideoType: t.videoType, artistIds: t.artists.map { $0.id ?? "" }))
     }
-    func ok(_ a: WAlbum) -> Bool { kosher.allows(.album(KosherAlbum(id: a.id, title: a.title, artists: a.artists.map(\.name)))) }
-    func ok(_ a: WArtist) -> Bool { kosher.allows(.artist(name: a.name)) }
+    func ok(_ a: WAlbum) -> Bool { kosher.allows(.album(KosherAlbum(id: a.id, title: a.title, artists: a.artists.map(\.name), artistIds: a.artists.map { $0.id ?? "" }))) }
+    func ok(_ a: WArtist) -> Bool { kosher.allows(.artist(name: a.name, id: a.id)) }
 
     func search(_ q: String) async throws -> WSearch {
         async let all = call("search", ["q": q], as: WSearch.self)

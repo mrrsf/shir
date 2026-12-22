@@ -35,6 +35,7 @@ final class ShirKosherTests: XCTestCase {
         s.kosherRemoteRulesCache = KosherRemoteRules.toCache(r)
         let w = KosherWhitelist(settings: s, http: { _ in throw URLError(.notConnectedToInternet) })
         w.autoRefresh = false
+        w.checkIdentity = false      // the Kotlin only knew names
         return w
     }
 
@@ -134,6 +135,26 @@ final class ShirKosherTests: XCTestCase {
         XCTAssertEqual(KosherRemoteRules.parseCache(KosherRemoteRules.toCache(r)), r)
         let doc = #"{"fields":{"blockedSongs":{"arrayValue":{"values":[{"stringValue":" abc "}]}}}}"#
         XCTAssertEqual(try KosherRemoteRules.parseFirestore(doc)?.blockedSongs, ["abc"])
+    }
+
+    func testSameNameArtists() {
+        var r = KosherRemoteRules.defaults
+        r.extraArtists = ["Akiva", "Chaim", "Zusha", "UCaaaaaaaaaaaaaaaaaaaaaa"]
+        let w = whitelist(r, female: false); w.checkIdentity = true
+        let akiva = "UCjgCYlDrW4KfazEah3uT5cA"
+        func artist(_ n: String, _ id: String) -> Bool { w.allows(.artist(name: n, id: id)) }
+        XCTAssertTrue(artist("Akiva", akiva)); XCTAssertTrue(artist("עקיבא", akiva))
+        XCTAssertFalse(artist("AKIVA", "UCsomebodyelse")); XCTAssertFalse(artist("akiva", ""))
+        XCTAssertFalse(artist("Chaim", "UCanyone")); XCTAssertFalse(artist("Chaim", ""))
+        XCTAssertTrue(artist("Zusha", "UC5rKMtdamiGoJUq4fsKn-pg")); XCTAssertTrue(artist("Zusha", ""))
+        XCTAssertTrue(artist("Any Name", "UCaaaaaaaaaaaaaaaaaaaaaa"))
+        XCTAssertTrue(w.allows(.album(KosherAlbum(id: "a", title: "אל תעזבי ידיים", artists: ["עקיבא"], artistIds: [akiva]))))
+        XCTAssertFalse(w.allowsSong(KosherSong(id: "s", title: "t", artists: ["akiva"], artistIds: ["UCno"])))
+        XCTAssertTrue(w.allowsArtistName("Akiva")); XCTAssertFalse(w.allowsArtistName("Chaim"))
+        XCTAssertTrue(artist("Avraham Fried", "UCwhatever"))
+        r.blocked.append(akiva)
+        let b = whitelist(r, female: false); b.checkIdentity = true
+        XCTAssertFalse(b.allows(.artist(name: "Akiva", id: akiva)))
     }
 
     func testHomeFeedAssembly() throws {

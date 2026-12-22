@@ -98,6 +98,7 @@ struct AMListShell<Art: View>: View {
     var header: Header = .fullBleed
     var tint: Color = Color(white: 0.17)
     let songs: [Track]
+    var emptyText = "Nothing here yet."
     var numbered = false
     var loading = false
     var playlist: Playlist? = nil
@@ -322,7 +323,7 @@ struct AMListShell<Art: View>: View {
             Text("\(shown.count) song\(shown.count == 1 ? "" : "s"), \(time)").font(.subheadline).foregroundStyle(.white.opacity(0.55))
                 .frame(maxWidth: .infinity, alignment: .leading).pageEdge().padding(.top, 18)
         } else if !loading {
-            Text("Nothing here yet.").foregroundStyle(.white.opacity(0.55)).padding(.top, 24)
+            Text(emptyText).multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.55)).padding(.top, 24)
         }
     }
     @ToolbarContentBuilder var toolbar: some ToolbarContent {

@@ -410,7 +410,7 @@ struct AMAlbum: View {
                     subtitle: p.artists.map(\.name).joined(separator: ", "),
                     subtitleTap: { if let a = p.artists.first, !a.id.isEmpty { Nav.shared.open(.artist(a.id, a.name)) } },
                     meta: ["Album", p.year].filter { !$0.isEmpty }.joined(separator: " · "),
-                    header: .inset, tint: tint, songs: songs, numbered: true, loading: loading && !failed,
+                    header: .inset, tint: tint, songs: songs, emptyText: p.songs.isEmpty ? "YouTube has no songs listed for this album." : "This album isn't available with the kosher filter.", numbered: true, loading: loading && !failed,
                     share: id.isEmpty ? nil : "https://music.youtube.com/browse/\(id)",
                     menu: AnyView(Group {
                         Button { songs.forEach { if !lib.isLiked($0) { lib.toggleLike($0) } } } label: { Label("Favourite All Songs", systemImage: "star") }

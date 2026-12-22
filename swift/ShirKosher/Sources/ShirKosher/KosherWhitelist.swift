@@ -14,13 +14,15 @@ public struct KosherSong: Codable, Equatable, Sendable {
     public var albumYear: String?
     /// The album it's on, when known (the app uses it to keep out recordings with no singing, e.g. piano albums).
     public var album: String?
+    /// YouTube artist IDs in the same order as `artists` ("" where YouTube gave none).
+    public var artistIds: [String]?
 
     public init(id: String, title: String, artists: [String], canonicalArtists: [String]? = nil, isLocal: Bool = false,
                 isUploaded: Bool = false, podcastId: String? = nil, musicVideoType: String? = nil,
-                thumbnail: String? = nil, albumYear: String? = nil, album: String? = nil) {
+                thumbnail: String? = nil, albumYear: String? = nil, album: String? = nil, artistIds: [String]? = nil) {
         self.id = id; self.title = title; self.artists = artists; self.canonicalArtists = canonicalArtists
         self.isLocal = isLocal; self.isUploaded = isUploaded; self.podcastId = podcastId
-        self.musicVideoType = musicVideoType; self.thumbnail = thumbnail; self.albumYear = albumYear; self.album = album
+        self.musicVideoType = musicVideoType; self.thumbnail = thumbnail; self.albumYear = albumYear; self.album = album; self.artistIds = artistIds
     }
 }
 
@@ -30,8 +32,9 @@ public struct KosherAlbum: Codable, Equatable, Sendable {
     public var artists: [String]
     public var year: String?
     public var thumbnail: String?
-    public init(id: String, title: String, artists: [String], year: String? = nil, thumbnail: String? = nil) {
-        self.id = id; self.title = title; self.artists = artists; self.year = year; self.thumbnail = thumbnail
+    public var artistIds: [String]?
+    public init(id: String, title: String, artists: [String], year: String? = nil, thumbnail: String? = nil, artistIds: [String]? = nil) {
+        self.id = id; self.title = title; self.artists = artists; self.year = year; self.thumbnail = thumbnail; self.artistIds = artistIds
     }
 }
 
@@ -49,7 +52,7 @@ public struct KosherPlaylist: Equatable, Sendable {
 /// Kinds of items the app shows, for `allows(_:)`.
 public enum KosherItem {
     case song(KosherSong)
-    case artist(name: String)
+    case artist(name: String, id: String)
     case album(KosherAlbum)
     case podcast, episode
     case playlist(KosherPlaylist)
@@ -77,6 +80,10 @@ public final class KosherWhitelist: @unchecked Sendable {
     private var blocked: Set<String> = []
     private var extraAllowed: Set<String> = []
     private var extraFemale: Set<String> = []
+    private var okIDs: Set<String> = []        // artists the admin approved by YouTube ID
+    private var blockedIDs: Set<String> = []
+    /// Off only in the tests that compare with the old name-only Kotlin rules.
+    public var checkIdentity = true
     private var rulesLoaded = false
     private var refreshStarted = false
     /// Set to false (e.g. in tests) to stop the filter starting network refreshes on first use.
@@ -171,6 +178,8 @@ public final class KosherWhitelist: @unchecked Sendable {
         blocked = Self.normSet(r.blocked)
         extraAllowed = Self.normSet(r.extraArtists)
         extraFemale = Self.normSet(r.extraFemale)
+        okIDs = Set((r.extraArtists + r.trusted).filter(KosherIdentity.isID))
+        blockedIDs = Set(r.blocked.filter(KosherIdentity.isID))
     }
 
     /// Called after new admin rules arrive.
@@ -203,22 +212,40 @@ public final class KosherWhitelist: @unchecked Sendable {
     ///  2. any female vocalist while Female Music is off -> blocked
     ///  3. any trusted artist -> allowed, even if a co-artist isn't on the list
     ///  4. otherwise EVERY credited artist must be on the kosher list (female ones count when Female Music is on)
-    private func namesAllowed(_ names: [String]) -> Bool {
+    ///
+    /// A name alone isn't enough when other singers share it (every "Akiva" on YouTube): one-word names, and longer
+    /// names known to be shared, only count for the artist IDs checked by hand (kosher_ids.json). `ids` nil = only the
+    /// name is known and being asked about (search suggestions); "" = YouTube gave no ID for that credit.
+    private func namesAllowed(_ names: [String], ids: [String]? = nil) -> Bool {
         var norm: [String] = []
-        for n in names.map(Self.normalize) where !n.isEmpty && !norm.contains(n) { norm.append(n) }
+        var byID = Set<String>(), other = Set<String>()     // names proven by ID / names that are somebody else
+        for (i, raw) in names.enumerated() {
+            let n = Self.normalize(raw)
+            if n.isEmpty { continue }
+            if !norm.contains(n) { norm.append(n) }
+            guard checkIdentity else { continue }
+            let id = ids.map { $0.indices.contains(i) ? $0[i] : "" }
+            if let id, !id.isEmpty, blockedIDs.contains(id) { return false }
+            if let id, !id.isEmpty, KosherIdentity.ids.contains(id) || okIDs.contains(id) { byID.insert(n) }
+            else if KosherIdentity.needsID(n) {
+                if id == nil ? KosherIdentity.names[n] == nil : !(id!.isEmpty && KosherIdentity.unmistakable(n)) { other.insert(n) }
+            }
+        }
+        func isListed(_ n: String) -> Bool { byID.contains(n) || (!other.contains(n) && self.isListed(n)) }
+        func isTrusted(_ n: String) -> Bool { !other.contains(n) && trusted.contains(n) }
         if norm.isEmpty { return false }
         if norm.contains(where: blocked.contains) { return false }
         let femaleOn = femaleMusicEnabled
         if !femaleOn && norm.contains(where: isFemale) { return false }
-        if norm.contains(where: trusted.contains) { return true }
+        if norm.contains(where: isTrusted) { return true }
         return norm.allSatisfy { isListed($0) || (femaleOn && isFemale($0)) }
     }
 
     /// The rule applied to a list of credited artist names (no enabled check), for callers with raw names.
-    public func artistsAllowed(_ names: [String]) -> Bool {
+    public func artistsAllowed(_ names: [String], ids: [String]? = nil) -> Bool {
         lock.lock(); defer { lock.unlock() }
         prepare()
-        return namesAllowed(names)
+        return namesAllowed(names, ids: ids)
     }
 
     /// A single song/video the admin blocked by its YouTube ID.
@@ -243,7 +270,7 @@ public final class KosherWhitelist: @unchecked Sendable {
         if isBlockedSong(song.id) { return false }
         // Judge by the credited artists; the canonical list is only a fallback.
         let credited = song.artists.isEmpty ? (song.canonicalArtists ?? []) : song.artists
-        return artistsAllowed(credited)
+        return artistsAllowed(credited, ids: song.artists.isEmpty ? [] : song.artistIds ?? [])
     }
 
     /// True if this item should be shown under the current kosher settings.
@@ -251,8 +278,8 @@ public final class KosherWhitelist: @unchecked Sendable {
         if !enabled { return true }
         switch item {
         case let .song(s): return allowsSong(s)
-        case let .artist(name): return artistsAllowed([name])
-        case let .album(a): return artistsAllowed(a.artists)
+        case let .artist(name, id): return artistsAllowed([name], ids: [id])
+        case let .album(a): return artistsAllowed(a.artists, ids: a.artistIds ?? [])
         case .podcast, .episode: return false
         case let .playlist(p): return allowsPlaylist(p)
         case let .browse(isPodcast): return !isPodcast

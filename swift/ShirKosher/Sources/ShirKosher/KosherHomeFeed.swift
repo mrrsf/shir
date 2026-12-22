@@ -180,7 +180,7 @@ public final class KosherHomeFeed: @unchecked Sendable {
         var artistResults: [(name: String, artist: KosherArtist?, songs: [KosherSong])] = []
         for name in names {
             let artist = await searchOne(name, .artist).artists.first {
-                wl.allows(.artist(name: $0.title)) && KosherWhitelist.normalize($0.title) == KosherWhitelist.normalize(name)
+                wl.allows(.artist(name: $0.title, id: $0.id)) && KosherWhitelist.normalize($0.title) == KosherWhitelist.normalize(name)
             }
             let songs = Array(Self.distinctById(await searchOne(name, .song).songs.filter(wl.allowsSong), \.id).prefix(Self.songsPerArtist))
             artistResults.append((name, artist, songs))

@@ -66,6 +66,9 @@ enum LRC {
         UserDefaults.standard.set(shifts, forKey: "lyricsShifts")
     }
     func resetShift() { guard let id = forId else { return }; shifts[id] = nil; UserDefaults.standard.set(shifts, forKey: "lyricsShifts") }
+    /// Why Musixmatch gave nothing for a song, shown in the menu and under "No lyrics found".
+    @Published private(set) var mxmWhy: [String: String] = [:]
+    var why: String? { forId.flatMap { mxmWhy[$0] } }
     /// Versions offered under one source in the menu.
     func alternatives(for r: LyricsResult) -> [LyricsOption] {
         let base = r.source.replacingOccurrences(of: Self.mine, with: "")
@@ -138,11 +141,11 @@ enum LRC {
                 if forId == t.id { options = o }
             }
             // Musixmatch runs in Swift alongside the other sources (it needs the user's login).
-            let mxm: Task<LyricsResult?, Never>? = MusixmatchAuth.shared.login.map { login in
+            let mxm: Task<Musixmatch.Answer, Never>? = MusixmatchAuth.shared.login.map { login in
                 let (title, dur) = (s.title, Double(s.duration))
                 return Task {
                     do { return try await withTimeout(25) { await Musixmatch.lyrics(title: title, artist: artist, duration: dur, login: login) } }
-                    catch { Backend.shared.addLog("musixmatch: no answer in 25 s"); return nil }
+                    catch { Backend.shared.addLog("musixmatch: no answer in 25 s"); return Musixmatch.Answer(why: "Musixmatch didn't answer", failed: true) }
                 }
             }
             var r = ((try? await Backend.shared.call("lyrics", [s.id, s.title, artist, s.duration], as: [LyricsResult].self)) ?? [])
@@ -151,7 +154,9 @@ enum LRC {
             guard forId == t.id else { return }
             // Show the other sources straight away; Musixmatch can take longer.
             if mxm == nil || !r.isEmpty { results = r; loading = false }
-            if let m = await mxm?.value, Self.clean(m), !hidden(t.id, m) {
+            let answer = await mxm?.value
+            mxmWhy[t.id] = answer?.why
+            if let m = answer?.result, Self.clean(m), !hidden(t.id, m) {
                 // synced first, Musixmatch first among its kind; keep showing whatever was picked
                 r.insert(m, at: 0)
                 r = r.filter { $0.synced != nil } + r.filter { $0.synced == nil }
@@ -161,7 +166,7 @@ enum LRC {
                     chosen = picked.flatMap { p in r.firstIndex { $0.source == p } } ?? 0
                 }
             }
-            cache[t.id] = r
+            if answer?.failed != true { cache[t.id] = r }     // ask again next time
             if forId == t.id { results = r; loading = false; applyPick(t.id) }
         }
     }
@@ -213,6 +218,7 @@ struct LyricsView: View {
                 Image(systemName: "text.quote").font(.largeTitle)
                 Text("No lyrics found for this song").font(.headline)
                 Text("Most Jewish songs aren't in the lyrics databases yet.").font(.footnote).foregroundStyle(.secondary)
+                if let why = s.why { Text(why + ".").font(.footnote).foregroundStyle(.secondary) }
                 if mxm.login == nil {
                     Button("Log in to Musixmatch for more lyrics") { showLogin = true }
                         .font(.footnote.weight(.semibold)).padding(.top, 6)
@@ -316,6 +322,7 @@ struct LyricsSourceItems: View {
                 ForEach(s.optionOnlySources, id: \.self) { src in
                     Menu { options(s.options.filter { $0.source == src }) } label: { Label("\(src) (other versions)", systemImage: "ellipsis.circle") }
                 }
+                if let why = s.why { Button {} label: { Label(why, systemImage: "lock") }.disabled(true) }
                 if cur?.synced != nil {
                     Divider()
                     Section(s.shift == 0 ? "Timing" : String(format: "Timing: %@%.1f s", s.shift > 0 ? "+" : "", s.shift)) {

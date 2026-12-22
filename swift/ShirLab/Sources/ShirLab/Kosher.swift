@@ -39,7 +39,7 @@ final class Kosher: ObservableObject {
     }
 
     nonisolated static func ks(_ t: Track) -> KosherSong {
-        KosherSong(id: t.id, title: t.title, artists: t.artists.map(\.name), musicVideoType: t.videoType, thumbnail: t.thumb, album: t.album?.name)
+        KosherSong(id: t.id, title: t.title, artists: t.artists.map(\.name), musicVideoType: t.videoType, thumbnail: t.thumb, album: t.album?.name, artistIds: t.artists.map(\.id))
     }
 
     // MARK: No singing
@@ -62,27 +62,34 @@ final class Kosher: ObservableObject {
     }
     func singing(_ id: String, _ title: String, _ album: String?) -> Bool { !noSinging.contains(id) && !Kosher.noVocals(title, album) }
     nonisolated static func ka(_ a: AlbumItem) -> KosherAlbum {
-        KosherAlbum(id: a.id, title: a.title, artists: a.artists.map(\.name), year: a.year, thumbnail: a.thumb)
+        KosherAlbum(id: a.id, title: a.title, artists: a.artists.map(\.name), year: a.year, thumbnail: a.thumb, artistIds: a.artists.map(\.id))
+    }
+    private static func refs(_ names: [String], _ ids: [String]?) -> [ArtistRef] {
+        names.enumerated().map { i, n in ArtistRef(name: n, id: ids.flatMap { $0.indices.contains(i) ? $0[i] : nil } ?? "") }
     }
     static func track(_ s: KosherSong) -> Track {
-        Track(id: s.id, title: s.title, artists: s.artists.map { ArtistRef(name: $0, id: "") }, album: nil,
+        Track(id: s.id, title: s.title, artists: refs(s.artists, s.artistIds), album: nil,
               thumb: s.thumbnail ?? "", duration: 0, videoType: s.musicVideoType)
     }
     static func album(_ a: KosherAlbum) -> AlbumItem {
-        AlbumItem(id: a.id, title: a.title, artists: a.artists.map { ArtistRef(name: $0, id: "") }, year: a.year, thumb: a.thumbnail ?? "")
+        AlbumItem(id: a.id, title: a.title, artists: refs(a.artists, a.artistIds), year: a.year, thumb: a.thumbnail ?? "")
     }
 
     func ok(_ t: Track) -> Bool {
         if t.videoType == "video" && !Prefs.shared.musicVideos { return false }
-        return singing(t.id, t.title, t.album?.name) && whitelist.allowsSong(Kosher.ks(t))
+        guard singing(t.id, t.title, t.album?.name) else { return false }
+        if whitelist.allowsSong(Kosher.ks(t)) { return true }
+        // Saved by an older Shir, which didn't keep the artist's ID: your own liked and downloaded songs go by name.
+        return t.artists.contains { $0.id.isEmpty } && (Library.shared.isLiked(t) || Library.shared.isDownloaded(t))
+            && !whitelist.isBlockedSong(t.id) && whitelist.artistsAllowed(t.artists.map(\.name))
     }
     func okSong(_ s: KosherSong) -> Bool { (s.musicVideoType != "video" || Prefs.shared.musicVideos) && singing(s.id, s.title, s.album) && whitelist.allowsSong(s) }
     func okAlbum(_ a: KosherAlbum) -> Bool { !Kosher.noVocals(a.title, nil) && whitelist.allows(.album(a)) }
     func okItem(_ i: KosherFeedItem) -> Bool {
-        switch i { case let .song(s): return okSong(s); case let .album(a): return okAlbum(a); case let .artist(a): return whitelist.allows(.artist(name: a.title)) }
+        switch i { case let .song(s): return okSong(s); case let .album(a): return okAlbum(a); case let .artist(a): return whitelist.allows(.artist(name: a.title, id: a.id)) }
     }
     func ok(_ a: AlbumItem) -> Bool { !Kosher.noVocals(a.title, nil) && whitelist.allows(.album(Kosher.ka(a))) }
-    func ok(_ a: ArtistItem) -> Bool { whitelist.allows(.artist(name: a.name)) }
+    func ok(_ a: ArtistItem) -> Bool { whitelist.allows(.artist(name: a.name, id: a.id)) }
     func filter(_ r: SearchResults) -> SearchResults {
         SearchResults(songs: r.songs.filter(ok), albums: r.albums.filter(ok), artists: r.artists.filter(ok))
     }

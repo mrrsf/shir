@@ -11,7 +11,7 @@ let package = Package(
     targets: [
         .target(
             name: "ShirKosher",
-            resources: [.copy("Resources/kosher_seed.json")]
+            resources: [.copy("Resources/kosher_seed.json"), .copy("Resources/kosher_ids.json")]
         ),
         .testTarget(
             name: "ShirKosherTests",
