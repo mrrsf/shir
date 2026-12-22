@@ -578,8 +578,8 @@ enum Musixmatch {
             async let ly = plainLyrics(t, login)
             let s = await sub, p = await ly
             if s != nil || p != nil { return Answer(result: LyricsResult(source: "Musixmatch", synced: s, plain: p)) }
-            _ = note("\(t.name): listed, but no words given (restricted by the rights holder)")
-            return Answer(why: "Musixmatch has this song, but its words are locked by the rights holder")
+            _ = note("\(t.name): listed, but no words given (Musixmatch isn't authorized to show them)")
+            return Answer(why: "Musixmatch isn't allowed to show these lyrics")
         } catch {
             let msg = "musixmatch: \(error)"
             await MainActor.run { Backend.shared.addLog(msg) }

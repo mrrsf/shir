@@ -263,9 +263,9 @@ struct SyncedLyrics: View {
     var big = false
     var footer: AnyView? = nil
     @LabState private var cur = -1
-    /// The position is read four times a second and a line takes a moment to light up, so it starts early enough to be
-    /// lit when it's sung (0.3 s left it visibly late, a whole line behind in quick songs).
-    static let lead = 0.65
+    /// Measured against the recordings (four songs, 22 Dec 2026): the singing starts 0.3-0.9 s after the time written in
+    /// the lyrics, so a line lights up just after its time. Lighting it before (0.3 s, then 0.65 s) ran a line ahead.
+    static let lead = -0.1
     static func line(_ lines: [LyricLine], _ t: Double) -> Int { lines.lastIndex { $0.t <= t + lead } ?? -1 }
     var body: some View {
         ScrollViewReader { proxy in
