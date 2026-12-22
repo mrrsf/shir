@@ -263,17 +263,12 @@ const providers = {
   'LRCLib': async (id, t, a, d) => lrclibGet(t, a, d),
   'LRCLib search': async (id, t, a, d) => lrclibSearch(t, a, d),
   'YouTube Music': async (id) => ytLyrics(id),
-  'SimpMusic': async (id, t, a, d) => {
-    const j = await getJson(`https://api-lyrics.simpmusic.org/v1/${id}`, { 'User-Agent': 'SimpMusicLyrics/1.0', Accept: 'application/json' });
-    let data = j?.data; if (!Array.isArray(data) || !data.length) return null;
-    if (d) data = [...data].sort((x, y) => Math.abs((x.durationSeconds || 0) - d) - Math.abs((y.durationSeconds || 0) - d));
-    const b = data[0]; const syn = b.syncedLyrics || null; const plain = b.plainLyric || b.plainLyrics || null;
-    return syn || plain ? { source: 'SimpMusic', synced: syn, plain } : null;
-  },
+  // SimpMusic is gone: people attach lyrics to a video ID there with nothing to check them by. It gave Apiryoin another
+  // song's words, and a Shmili Landau song a secular one with swearing.
   'KuGou': async (id, t, a, d) => {
     const u = new URL('https://lyrics.kugou.com/search'); for (const [k, v] of [['ver', 1], ['man', 'yes'], ['client', 'pc'], ['keyword', `${a} - ${cleanT(t)}`]]) u.searchParams.set(k, v);
     if (d) u.searchParams.set('duration', String(Math.round(d * 1000)));
-    const j = await getJson(u.toString()); const c = j?.candidates?.[0]; if (!c) return null;
+    const j = await getJson(u.toString()); const c = (j?.candidates || []).find(c => sameSong(c.song, c.singer, (c.duration || 0) / 1000, t, a, d)); if (!c) return null;
     const dl = new URL('https://lyrics.kugou.com/download'); for (const [k, v] of [['fmt', 'lrc'], ['charset', 'utf8'], ['client', 'pc'], ['ver', 1], ['id', c.id], ['accesskey', c.accesskey]]) dl.searchParams.set(k, v);
     const r = await getJson(dl.toString()); if (!r?.content) return null;
     const lrc = new TextDecoder().decode(unb64(r.content)).split('\n').filter(l => /^\[\d/.test(l) && !/^\[00:00\.00\].* - /.test(l) && !/作词|作曲|编曲|Lyrics by|Composed by/.test(l)).join('\n');
@@ -309,6 +304,9 @@ const providers = {
     return plain ? { source: 'lrc.red', synced: null, plain } : null;
   },
 };
+// Lyrics with crude words are never shown, also when they're masked ("sh*t", "f**k", "b!tch"): any word with a star
+// inside it counts. One such word drops the whole text, as it means it's the wrong song.
+const crude = /\b(?:mother)?f(?:[u\*@#]+ck|[\*@#]+k)\w*|\bsh[i1!\*@#]+t(?:s|ty|ting|head|show)?\b|\bb[i1!\*@#]+tch\w*|\bn[i1!\*@#]+gg(?:a|as|az|er|ers)\b|\p{L}\*+\p{L}|\b(?:pussy|dicks?|cocks?|thots?|hoes?|whores?|sluts?|assholes?|bastards?|goddamn|sexy|sex|porn\w*|boobs?|booty|twerk\w*|weed|cocaine|xanax|glocks?|te quiero|mamacita)\b|(?<!\p{L})(?:סקס|סקסי|סקסית|שרמוטה|זונה|בן זונה|כוסית|כוס אמק)(?!\p{L})/iu;
 // Other versions to pick from by hand in the lyrics menu (a cover that sings only part of the song, a live take…):
 // every lrc.red and LRCLib entry with the same title, whoever sings it. The lyrics themselves come with lyricsOption().
 async function lyricsOptions(title, artist, dur) {
@@ -335,7 +333,6 @@ async function lyricsOptions(title, artist, dur) {
   return out.sort((a, b) => near(a) - near(b)).slice(0, 15);
 }
 async function lyricsOption(source, id) {
-  const crude = /\b(fuck\w*|shit\w*|bitch\w*|nigg\w*|pussy|dick|cock|thots?|hoes?|twerk\w*|weed|cocaine|xanax|glocks?)\b/i;
   let r = null;
   if (source === 'lrc.red') {
     const res = await netFetch(`https://lrc.red/s/${encodeURIComponent(id)}.lrc`, { headers: UA });
@@ -415,7 +412,6 @@ async function lyrics(videoId, title, artist, dur) {
     if (b) res.push(b);
   }
   // Safety net for a kosher app: lyrics with crude words are never shown (a wrong match from any source).
-  const crude = /\b(fuck\w*|shit\w*|bitch\w*|nigg\w*|pussy|dick|cock|thots?|hoes?|twerk\w*|weed|cocaine|xanax|glocks?)\b/i;
   const clean = res.filter(x => !crude.test((x.synced || '') + ' ' + (x.plain || '')));
   if (clean.length < res.length) log('lyrics: dropped ' + (res.length - clean.length) + ' result(s) with crude words');
   clean.sort((a, b) => (b.synced ? 1 : 0) - (a.synced ? 1 : 0));
