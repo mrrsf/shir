@@ -26,5 +26,5 @@ jobs:
       - run: |
           set +e; cd swift/ShirLab
           [ "${{ matrix.os }}" = macos-15 ] && sed -i '' 's/var tap: MTAudioProcessingTap?/var tap0: Unmanaged<MTAudioProcessingTap>?/; s/PostEffects, &tap) == noErr, let tap else/PostEffects, \&tap0) == noErr, let tap = tap0?.takeRetainedValue() else/' Sources/ShirLab/SingTap.swift
-          xcrun swiftc -O -swift-version 5 -target arm64-apple-macos15.0 -o sing Sources/ShirLab/SingTap.swift Sources/ShirLab/VoiceRemover.swift SingTest/main.swift 2>&1 | grep -A3 error:
+          xcrun swiftc -O -swift-version 5 -target arm64-apple-macos15.0 -o sing Sources/ShirLab/SingTap.swift Sources/ShirLab/TapClock.swift Sources/ShirLab/VoiceRemover.swift SingTest/main.swift 2>&1 | grep -A3 error:
           for M in Voice; do echo "RESULT == $M"; ./sing mix.wav voice.wav 150 $M.mlmodelc; done; true
