@@ -3,9 +3,10 @@ import Foundation
 /// Which YouTube artist a kosher name really is, checked against each artist's own songs. Names many people share
 /// ("Akiva", "Shmuel", "Levi") let unrelated singers through when only the name is compared.
 /// kosher_ids.json: "names" = name -> approved artist IDs; "shared" = longer names that other artists also use;
-/// "mistakable" = one-word names that must never be accepted without an ID.
+/// "mistakable" = one-word names that must never be accepted without an ID; "works" = single songs and albums approved by
+/// their own ID, for an artist with no YouTube page whose name others use (RSF: "Kaveh El Hashem").
 public enum KosherIdentity {
-    private struct File: Decodable { let names: [String: [String]]; let shared: [String]; let mistakable: [String] }
+    private struct File: Decodable { let names: [String: [String]]; let shared: [String]; let mistakable: [String]; let works: [String] }
     private static let file: File = {
         guard let url = Bundle.module.url(forResource: "kosher_ids", withExtension: "json"),
               let data = try? Data(contentsOf: url), let f = try? JSONDecoder().decode(File.self, from: data)
@@ -14,6 +15,7 @@ public enum KosherIdentity {
     }()
     public static let names: [String: [String]] = file.names
     public static let ids: Set<String> = Set(file.names.values.joined())
+    static let works: Set<String> = Set(file.works)
     private static let shared: Set<String> = Set(file.shared)
     private static let mistakable: Set<String> = Set(file.mistakable)
 

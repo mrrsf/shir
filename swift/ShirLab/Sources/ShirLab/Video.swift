@@ -28,21 +28,21 @@ struct VideoCover: View {
     let t: Track
     let width: CGFloat, maxHeight: CGFloat
     @ObservedObject var p = Player.shared
-    @LabState private var full = false
+    @ObservedObject var stage = FullStage.shared
     var body: some View {
         let h = min(width / p.videoAspect, maxHeight), w = h * p.videoAspect
         VStack(spacing: 14) {
             ZStack {
                 Color.black
                 RemoteImage(url: artURL(t.art)) { $0.resizable().scaledToFill() } placeholder: { Color.clear }.frame(width: w, height: h).clipped()
-                if !full { VideoSurface(player: p.player) }
+                if stage.kind != .video { VideoSurface(player: p.player) }
                 if p.loading { Color.black.opacity(0.35); ProgressView().tint(.white) }
             }
             .frame(width: w, height: h)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             .shadow(color: .black.opacity(0.4), radius: 20, y: 8)
             .overlay(alignment: .bottomTrailing) {
-                Button { full = true } label: {
+                Button { stage.open(.video) } label: {
                     Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
                         .frame(width: 36, height: 36).modifier(Glass(shape: Circle())).padding(8).contentShape(Rectangle())
                 }.buttonStyle(Press()).accessibilityLabel("Full screen")
@@ -54,26 +54,38 @@ struct VideoCover: View {
                     .modifier(Glass(shape: Capsule()))
             }.buttonStyle(Press())
         }
-        .fullScreenCover(isPresented: $full) { VideoFull() }
     }
 }
 
-/// The same video over the whole screen, with Shir's own controls. Tap to show or hide them.
+/// The same video over the whole screen, with Shir's own controls. Tap to show or hide them; pinch out to fill the
+/// screen (the edges are cut off), pinch in for the whole picture.
 struct VideoFull: View {
     @ObservedObject var p = Player.shared
-    @Environment(\.dismiss) private var dismiss
     @LabState private var controls = true
+    @LabState private var fill = UserDefaults.standard.bool(forKey: "videoFill")
+    @LabState private var pinch: CGFloat = 1
+    /// How much bigger the picture must be to cover the whole screen.
+    private func fillScale(_ s: CGSize) -> CGFloat {
+        guard s.width > 0, s.height > 0, p.videoAspect > 0 else { return 1 }
+        let screen = s.width / s.height
+        return max(screen / p.videoAspect, p.videoAspect / screen)
+    }
     @LabState private var hide: Task<Void, Never>?
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
-            VideoSurface(player: p.player).ignoresSafeArea()
+            GeometryReader { g in
+                let top = fillScale(g.size)
+                VideoSurface(player: p.player)
+                    .frame(width: g.size.width, height: g.size.height)
+                    .scaleEffect(min(max((fill ? top : 1) * pinch, 0.9), top * 1.1))
+            }.ignoresSafeArea()
             if p.loading { ProgressView().tint(.white) }
             if controls {
                 LinearGradient(colors: [.black.opacity(0.55), .clear, .clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom).ignoresSafeArea().allowsHitTesting(false)
                 VStack(spacing: 0) {
                     HStack {
-                        Button { dismiss() } label: {
+                        Button { FullStage.shared.close() } label: {
                             Image(systemName: "arrow.down.right.and.arrow.up.left").font(.system(size: 17, weight: .semibold)).frame(width: 46, height: 46).modifier(Glass(shape: Circle()))
                         }.buttonStyle(Press()).accessibilityLabel("Leave full screen")
                         Spacer()
@@ -98,8 +110,17 @@ struct VideoFull: View {
         }
         .contentShape(Rectangle())
         .onTapGesture { withAnimation(.easeInOut(duration: 0.2)) { controls.toggle() }; if controls { touch() } }
+        .simultaneousGesture(MagnifyGesture()
+            .onChanged { pinch = $0.magnification }
+            .onEnded { v in
+                withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                    if v.magnification > 1.08 { fill = true } else if v.magnification < 0.92 { fill = false }
+                    pinch = 1
+                }
+                UserDefaults.standard.set(fill, forKey: "videoFill")
+            })
         .onAppear { touch() }
-        .onChange(of: p.videoOn) { _, on in if !on { dismiss() } }      // the next one is a song
+        .onChange(of: p.videoOn) { _, on in if !on { FullStage.shared.close() } }      // the next one is a song
         .onDisappear { hide?.cancel() }
         .statusBarHidden().persistentSystemOverlays(.hidden).preferredColorScheme(.dark)
     }

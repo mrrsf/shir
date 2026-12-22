@@ -163,7 +163,9 @@ enum LRC {
                 if forId == t.id {
                     let picked = results.indices.contains(chosen) ? results[chosen].source : nil
                     results = r
-                    chosen = picked.flatMap { p in r.firstIndex { $0.source == p } } ?? 0
+                    // Synced lyrics that come in later take over from plain ones, unless you picked a source for this song.
+                    let keep = picks[t.id] != nil || (picked.flatMap { p in r.first { $0.source == p } }?.synced != nil)
+                    chosen = keep ? picked.flatMap { p in r.firstIndex { $0.source == p } } ?? 0 : 0
                 }
             }
             if answer?.failed != true { cache[t.id] = r }     // ask again next time
@@ -198,12 +200,19 @@ struct LyricsView: View {
     var body: some View {
         VStack(spacing: 10) {
             if !bare { HStack {
-                Text("Lyrics").font(.title2.bold())
-                Spacer()
-                if !s.results.isEmpty || !s.options.isEmpty { LyricsSourceMenu() }
-                TonalButton(icon: "chevron.down", size: 44) { withAnimation { close() } }
+                Text("Lyrics").font(.title2.bold()).fixedSize()
+                Spacer(minLength: 6)
+                if !s.results.isEmpty || !s.options.isEmpty {
+                    ViewThatFits(in: .horizontal) { LyricsSourceMenu().fixedSize(); LyricsSourceMenu(compact: true).fixedSize(); LyricsSourceMenu(compact: true) }
+                }
+                if s.current != nil { GlassCircle(icon: LyricsFull.open, label: "Full-screen lyrics") { FullStage.shared.open(.lyrics) } }
+                GlassCircle(icon: "chevron.down", label: "Close lyrics") { withAnimation { close() } }
             } }
             content
+        }
+        // The Apple Music theme has no heading: the button floats over the top corner, clear of the first line.
+        .overlay(alignment: .topTrailing) {
+            if bare, s.current != nil { GlassCircle(icon: LyricsFull.open, label: "Full-screen lyrics") { FullStage.shared.open(.lyrics) }.padding(.top, 4) }
         }
         .onAppear { if let t = p.current { s.load(t) } }
         .onChange(of: p.current?.id) { _ in if let t = p.current { s.load(t) } }
@@ -240,12 +249,74 @@ struct LyricsView: View {
                             .multilineTextAlignment(rtl ? .trailing : .leading)
                             .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
                         if bare { LyricsSourceMenu() }
-                    }.padding(.vertical)
+                    }.padding(.vertical).padding(.top, bare ? 44 : 0)
                 }
             }
         }
     }
 
+}
+
+/// A round Liquid Glass button with a white symbol.
+struct GlassCircle: View {
+    let icon: String; let label: String; var size: CGFloat = 40; let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.system(size: size * 0.38, weight: .semibold)).foregroundStyle(.white)
+                .frame(width: size, height: size).modifier(Glass(shape: Circle()))
+        }.buttonStyle(Press()).accessibilityLabel(label)
+    }
+}
+
+/// Lyrics on the whole screen, centred: synced ones follow the song, plain ones scroll. The screen stays on.
+struct LyricsFull: View {
+    static let open = "arrow.up.left.and.arrow.down.right"
+    @ObservedObject var p = Player.shared
+    @ObservedObject var s = LyricsStore.shared
+    var body: some View {
+        GeometryReader { g in
+            let size = min(46, max(28, min(g.size.width, g.size.height * 1.3) * 0.072))
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    GlassCircle(icon: "arrow.down.right.and.arrow.up.left", label: "Leave full screen", size: 46) { FullStage.shared.close() }
+                    VStack(spacing: 2) {
+                        Text(p.current?.title ?? "").font(.headline).lineLimit(1)
+                        Text(p.current?.artistLine ?? "").font(.subheadline).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
+                    }.frame(maxWidth: .infinity)
+                    GlassCircle(icon: p.isPlaying ? "pause.fill" : "play.fill", label: p.isPlaying ? "Pause" : "Play", size: 46) { p.toggle() }
+                }.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 6)
+                words(size, height: g.size.height)
+                    .frame(maxWidth: 900).padding(.horizontal, 24).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .background(AMBackdrop(art: p.current?.art ?? ""))
+        .foregroundStyle(.white)
+        .preferredColorScheme(.dark)
+        .statusBarHidden()
+        .persistentSystemOverlays(.hidden)
+        .onAppear { if let t = p.current { s.load(t) } }
+        .onChange(of: p.current?.id) { _, _ in if let t = p.current { s.load(t) } }
+    }
+    @ViewBuilder func words(_ size: CGFloat, height: CGFloat) -> some View {
+        if s.loading { ProgressView().tint(.white) }
+        else if let r = s.current {
+            if let syn = r.synced, case let lines = LRC.parse(syn), !lines.isEmpty {
+                // Room for the first and last lines to reach the middle of the screen too.
+                SyncedLyrics(lines: lines, big: true, footer: AnyView(LyricsSourceMenu()), centred: size, edge: max(120, height * 0.4))
+                    .id(s.forId ?? "")
+            } else {
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 24) {
+                        Text(r.plain ?? r.synced ?? "").font(.system(size: size * 0.85, weight: .bold)).lineSpacing(8)
+                            .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                        LyricsSourceMenu()
+                    }.padding(.vertical, 40)
+                }.id(s.forId ?? "")
+            }
+        } else {
+            VStack(spacing: 8) { Image(systemName: "text.quote").font(.largeTitle); Text("No lyrics found for this song").font(.headline) }
+        }
+    }
 }
 
 /// Lyrics that are mostly Hebrew (or another right-to-left script) line up on the right, English lines in them too,
@@ -262,6 +333,9 @@ struct SyncedLyrics: View {
     let lines: [LyricLine]
     var big = false
     var footer: AnyView? = nil
+    /// Full screen: lines in the middle, this big, with this much room above the first and below the last.
+    var centred: CGFloat? = nil
+    var edge: CGFloat = 120
     @LabState private var cur = -1
     /// Measured against the recordings (four songs, 22 Dec 2026): the singing starts 0.3-0.9 s after the time written in
     /// the lyrics, so a line lights up just after its time. Lighting it before (0.3 s, then 0.65 s) ran a line ahead.
@@ -271,20 +345,20 @@ struct SyncedLyrics: View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 let rtl = lyricsAreRTL(lines.map(\.text))
-                VStack(alignment: rtl ? .trailing : .leading, spacing: big ? 22 : 18) {
+                VStack(alignment: centred != nil ? .center : rtl ? .trailing : .leading, spacing: centred.map { $0 * 0.75 } ?? (big ? 22 : 18)) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
                         Text(l.text.isEmpty ? "♪" : l.text)
-                            .font(big ? .system(size: 30, weight: .bold) : .title2.bold())
-                            .multilineTextAlignment(rtl ? .trailing : .leading)
+                            .font(centred.map { .system(size: $0, weight: .bold) } ?? (big ? .system(size: 30, weight: .bold) : .title2.bold()))
+                            .multilineTextAlignment(centred != nil ? .center : rtl ? .trailing : .leading)
                             .foregroundStyle(.white.opacity(i == cur ? 1 : i < cur ? 0.45 : 0.3))
-                            .scaleEffect(i == cur ? 1.03 : 1, anchor: rtl ? .trailing : .leading)
-                            .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
+                            .scaleEffect(i == cur ? 1.03 : 1, anchor: centred != nil ? .center : rtl ? .trailing : .leading)
+                            .frame(maxWidth: .infinity, alignment: centred != nil ? .center : rtl ? .trailing : .leading)
                             .contentShape(Rectangle())
                             .onTapGesture { Player.shared.seek(max(0, l.t - LyricsStore.shared.shift)) }
                             .id(i)
                     }
                     if let footer { footer.padding(.top, 20) }
-                }.padding(.vertical, 120)
+                }.padding(.vertical, edge)
             }
             .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
             .onReceive(Player.shared.clock.$time) { t in
@@ -344,6 +418,8 @@ struct LyricsSourceItems: View {
 }
 
 struct LyricsSourceMenu: View {
+    /// Only the name, where room is short.
+    var compact = false
     @ObservedObject var s = LyricsStore.shared
     private func name(_ r: LyricsResult) -> String { r.synced != nil ? "\(r.source) · synced" : r.source }
     private func icon(_ r: LyricsResult) -> String { r.synced != nil ? "clock" : "text.alignleft" }
@@ -359,13 +435,13 @@ struct LyricsSourceMenu: View {
                 LyricsSourceItems()
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: cur == nil ? "ellipsis.circle" : cur?.synced != nil ? "clock" : "text.alignleft")
+                    if !compact { Image(systemName: cur == nil ? "ellipsis.circle" : cur?.synced != nil ? "clock" : "text.alignleft") }
                     Text(cur?.source ?? "Other versions").lineLimit(1)
-                    Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+                    if !compact { Image(systemName: "chevron.down").font(.caption2.weight(.bold)) }
                 }
                 .font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(Capsule().fill(.white.opacity(0.15)))
+                .padding(.horizontal, 12).frame(minHeight: 36)
+                .modifier(Glass(shape: Capsule()))
             }
             .accessibilityLabel("Lyrics from \(cur?.source ?? "other versions")")
         }

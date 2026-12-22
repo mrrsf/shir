@@ -751,7 +751,18 @@ struct RootView: View {
     /// Apple Music on iOS 26.1+: the system's own tab bar (see AMTabs).
     var nativeTabs: Bool { am && amNative }
 
+    /// The phone screen itself (with CarPlay on, the app counts as active while the phone is locked).
+    var phoneState: UIScene.ActivationState? { UIApplication.shared.connectedScenes.first { $0 is UIWindowScene }?.activationState }
+    /// SwiftUI also reports the player as "closed" when it only moves between full screen and beside the page (the Duo
+    /// opening, or iOS trying other window sizes for its app switcher pictures while Shir is in the background). Only
+    /// you closing it counts, so it's still open when you come back.
+    func closePlayer(_ shown: Bool) {
+        if shown || (!sidePanel && phoneState == .foregroundActive) { showPlayer = shown }
+    }
+
     func updateShape() {
+        // In the background iOS resizes the window for its pictures; the real size is read again on coming back.
+        if phoneState == .background { return }
         // At launch no window is "key" yet; any window of the app will do, and if there's none, look again straight away.
         guard let w = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene).flatMap { $0.keyWindow ?? $0.windows.first } }).first else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { updateShape() }; return
@@ -792,13 +803,13 @@ struct RootView: View {
         }
         // Spotify's player fills the whole screen to the corners (a sheet leaves a gap at the top and sides); pull it
         // down to close, with the page showing behind it as it goes. The classic player stays a sheet.
-        .fullScreenCover(isPresented: Binding(get: { showPlayer && !sidePanel && fullScreen }, set: { showPlayer = $0 })) {
+        .fullScreenCover(isPresented: Binding(get: { showPlayer && !sidePanel && fullScreen }, set: closePlayer)) {
             Group {
                 if th.style == .appleMusic { AMPlayer().modifier(AMZoom(ns: playerZoom)) }
                 else { SpotifyPlayer().modifier(PullDownToClose()).presentationBackground(.clear) }
             }
         }
-        .sheet(isPresented: Binding(get: { showPlayer && !sidePanel && !fullScreen }, set: { showPlayer = $0 })) { PlayerView() }
+        .sheet(isPresented: Binding(get: { showPlayer && !sidePanel && !fullScreen }, set: closePlayer)) { PlayerView() }
         .environment(\.pageEdge, shape.roomy ? 24 : 16)
         .background(th.surface.ignoresSafeArea())
         .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }

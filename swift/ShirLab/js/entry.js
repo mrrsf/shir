@@ -129,6 +129,10 @@ async function search(q, type) {
   const r = await yt.music.search(q, type ? { type } : undefined);
   const o = bag(); collect(r.contents || r, o);
   if (type === 'song' && r.songs) collect(r.songs, o);
+  // RSF has no artist page, and YouTube's results for the name are other people: put his song first.
+  if (/^\s*rsf\s*$/i.test(q) && (!type || type === 'song')) {
+    try { const m = bag(); collect((await yt.music.search('Kaveh El Hashem RSF', { type: 'song' })).contents, m); o.songs.unshift(...m.songs.filter(s => s.id === 'rAqbkJHu1zQ')); } catch {}
+  }
   return clean(o);
 }
 // As-you-type: YouTube's completions plus the artists/songs/albums it would show, in one small request (~0.15 s).

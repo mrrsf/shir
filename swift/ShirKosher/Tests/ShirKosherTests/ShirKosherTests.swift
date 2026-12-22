@@ -152,6 +152,11 @@ final class ShirKosherTests: XCTestCase {
         XCTAssertFalse(w.allowsSong(KosherSong(id: "s", title: "t", artists: ["akiva"], artistIds: ["UCno"])))
         XCTAssertTrue(w.allowsArtistName("Akiva")); XCTAssertFalse(w.allowsArtistName("Chaim"))
         XCTAssertTrue(artist("Avraham Fried", "UCwhatever"))
+        // One song and its single by RSF, nobody else called RSF.
+        XCTAssertTrue(w.allowsSong(KosherSong(id: "rAqbkJHu1zQ", title: "Kaveh El Hashem", artists: ["RSF"], artistIds: [""])))
+        XCTAssertTrue(w.allows(.album(KosherAlbum(id: "MPREb_HuzsdcZtnqo", title: "Kaveh El Hashem", artists: ["RSF"], artistIds: [""]))))
+        XCTAssertFalse(w.allowsSong(KosherSong(id: "zS-ioYmsqRU", title: "The River", artists: ["RSF"], artistIds: ["UCjFMRLpJUbBoRD1K56ZlQvQ"])))
+        XCTAssertFalse(artist("RSF", "")); XCTAssertFalse(artist("RSF", "UCjFMRLpJUbBoRD1K56ZlQvQ"))
         r.blocked.append(akiva)
         let b = whitelist(r, female: false); b.checkIdentity = true
         XCTAssertFalse(b.allows(.artist(name: "Akiva", id: akiva)))

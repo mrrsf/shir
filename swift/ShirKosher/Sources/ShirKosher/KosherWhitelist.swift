@@ -268,6 +268,7 @@ public final class KosherWhitelist: @unchecked Sendable {
         if !enabled || song.isLocal || song.isUploaded { return true }
         if Self.isPodcastSong(song) { return false }
         if isBlockedSong(song.id) { return false }
+        if KosherIdentity.works.contains(song.id) { return true }
         // Judge by the credited artists; the canonical list is only a fallback.
         let credited = song.artists.isEmpty ? (song.canonicalArtists ?? []) : song.artists
         return artistsAllowed(credited, ids: song.artists.isEmpty ? [] : song.artistIds ?? [])
@@ -279,7 +280,7 @@ public final class KosherWhitelist: @unchecked Sendable {
         switch item {
         case let .song(s): return allowsSong(s)
         case let .artist(name, id): return artistsAllowed([name], ids: [id])
-        case let .album(a): return artistsAllowed(a.artists, ids: a.artistIds ?? [])
+        case let .album(a): return KosherIdentity.works.contains(a.id) || artistsAllowed(a.artists, ids: a.artistIds ?? [])
         case .podcast, .episode: return false
         case let .playlist(p): return allowsPlaylist(p)
         case let .browse(isPodcast): return !isPodcast

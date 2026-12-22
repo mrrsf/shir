@@ -898,7 +898,7 @@ struct SpLyricsCard: View {
     }
     @ViewBuilder var content: some View {
         if s.loading { ProgressView().tint(.white).frame(maxWidth: .infinity, minHeight: 120) }
-        else if let r = s.results.first {
+        else if let r = s.current {      // the same lyrics as the big view and the name above
             if let syn = r.synced, case let lines = LRC.parse(syn), !lines.isEmpty {
                 let cur = max(0, line)
                 let lo = max(0, min(cur - 1, lines.count - 8))
