@@ -129,7 +129,19 @@ enum LRC {
         guard forId != t.id else { return }
         forId = t.id; chosen = 0
         options = optionsCache[t.id] ?? []
-        if let c = cache[t.id] { results = c; loading = false; return }
+        if cache[t.id] == nil, let kept = Self.kept(t.id) { cache[t.id] = kept.filter { !hidden(t.id, $0) && Self.clean($0) } }
+        if let c = cache[t.id], !c.isEmpty {
+            results = c; loading = false
+            if picks[t.id] != nil, !c.contains(where: { $0.source.hasSuffix(Self.mine) }) { applyPick(t.id) }
+            if optionsCache[t.id] == nil, t.videoType != "video" {
+                Task {
+                    let o = (try? await Backend.shared.call("lyricsOptions", [t.title, t.artists.first?.name ?? "", t.duration], as: [LyricsOption].self)) ?? []
+                    optionsCache[t.id] = o
+                    if forId == t.id { options = o }
+                }
+            }
+            lookAhead(); return
+        }
         results = []; loading = true
         Task {
             var s = t
@@ -141,13 +153,7 @@ enum LRC {
                 if forId == t.id { options = o }
             }
             // Musixmatch runs in Swift alongside the other sources (it needs the user's login).
-            let mxm: Task<Musixmatch.Answer, Never>? = MusixmatchAuth.shared.login.map { login in
-                let (title, dur, artists) = (s.title, Double(s.duration), s.artists.map(\.name))
-                return Task {
-                    do { return try await withTimeout(25) { await Musixmatch.lyrics(title: title, artist: artist, artists: artists, duration: dur, login: login) } }
-                    catch { Backend.shared.addLog("musixmatch: no answer in 25 s"); return Musixmatch.Answer(why: "Musixmatch didn't answer", failed: true) }
-                }
-            }
+            let mxm = Self.askMusixmatch(s)
             var r = ((try? await Backend.shared.call("lyrics", [s.id, s.title, artist, s.duration], as: [LyricsResult].self)) ?? [])
                 .filter { $0.source != "Musixmatch" && !hidden(t.id, $0) }
             r = r.filter { $0.synced != nil } + r.filter { $0.synced == nil }      // synced lyrics always come first
@@ -168,14 +174,63 @@ enum LRC {
                     chosen = keep ? picked.flatMap { p in r.firstIndex { $0.source == p } } ?? 0 : 0
                 }
             }
-            if answer?.failed != true { cache[t.id] = r }     // ask again next time
-            if forId == t.id { results = r; loading = false; applyPick(t.id) }
+            if answer?.failed != true { cache[t.id] = r; Self.keep(r, t.id) }     // otherwise ask again next time
+            if forId == t.id { results = r; loading = false; applyPick(t.id); lookAhead() }
         }
+    }
+    private static func askMusixmatch(_ s: Track) -> Task<Musixmatch.Answer, Never>? {
+        MusixmatchAuth.shared.login.map { login in
+            let (title, artist, dur, artists) = (s.title, s.artists.first?.name ?? "", Double(s.duration), s.artists.map(\.name))
+            return Task {
+                do { return try await withTimeout(25) { await Musixmatch.lyrics(title: title, artist: artist, artists: artists, duration: dur, login: login) } }
+                catch { Backend.shared.addLog("musixmatch: no answer in 25 s"); return Musixmatch.Answer(why: "Musixmatch didn't answer", failed: true) }
+            }
+        }
+    }
+    private var ahead: Task<Void, Never>?
+    /// The next song's lyrics, found while this one plays, so they're there the moment it starts.
+    private func lookAhead() {
+        ahead?.cancel()
+        ahead = Task {
+            try? await Task.sleep(nanoseconds: 4_000_000_000)
+            let p = Player.shared
+            guard !Task.isCancelled, p.queue.indices.contains(p.index + 1) else { return }
+            let t = p.queue[p.index + 1]
+            guard t.videoType != "video", cache[t.id] == nil, Self.kept(t.id) == nil else { return }
+            let mxm = Self.askMusixmatch(t)
+            guard var r = try? await Backend.shared.call("lyrics", [t.id, t.title, t.artists.first?.name ?? "", t.duration], as: [LyricsResult].self) else { return }
+            r = r.filter { $0.source != "Musixmatch" && !hidden(t.id, $0) }
+            let answer = await mxm?.value
+            if let m = answer?.result, Self.clean(m), !hidden(t.id, m) { r.insert(m, at: 0) }
+            r = r.filter { $0.synced != nil } + r.filter { $0.synced == nil }
+            guard answer?.failed != true, !r.isEmpty, cache[t.id] == nil else { return }
+            mxmWhy[t.id] = answer?.why
+            cache[t.id] = r; Self.keep(r, t.id)
+        }
+    }
+    // Lyrics found before, kept on the phone for a month.
+    private struct Kept: Codable { var at: Date; var results: [LyricsResult] }
+    private static let folder: URL = {
+        let u = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("lyrics", isDirectory: true)
+        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+        return u
+    }()
+    private static func keep(_ r: [LyricsResult], _ id: String) {
+        guard !id.isEmpty else { return }
+        let f = folder.appendingPathComponent(id + ".json"), own = r.filter { !$0.source.hasSuffix(mine) }
+        if own.isEmpty { try? FileManager.default.removeItem(at: f); return }
+        if let d = try? JSONEncoder().encode(Kept(at: Date(), results: own)) { try? d.write(to: f, options: .atomic) }
+    }
+    private static func kept(_ id: String) -> [LyricsResult]? {
+        guard let d = try? Data(contentsOf: folder.appendingPathComponent(id + ".json")), let k = try? JSONDecoder().decode(Kept.self, from: d),
+              Date().timeIntervalSince(k.at) < 30 * 86400 else { return nil }
+        return k.results
     }
 
     /// Forgets cached lyrics and looks again (after a Musixmatch login or logout).
     func reload() {
         cache.removeAll()
+        for f in (try? FileManager.default.contentsOfDirectory(at: Self.folder, includingPropertiesForKeys: nil)) ?? [] { try? FileManager.default.removeItem(at: f) }
         forId = nil
         if let t = Player.shared.current { load(t) }
     }
@@ -262,6 +317,12 @@ struct LyricsView: View {
 
 }
 
+/// Spotify's lyrics background: one strong colour from the cover.
+struct SpLyricsBack: View {
+    @ObservedObject var th = Theme.shared
+    var body: some View { th.lyricsColor.ignoresSafeArea() }
+}
+
 /// A round Liquid Glass button with a white symbol.
 struct GlassCircle: View {
     let icon: String; let label: String; var size: CGFloat = 40; let action: () -> Void
@@ -295,7 +356,7 @@ struct LyricsFull: View {
             }
             .overlay(alignment: .bottomTrailing) { HStack(alignment: .bottom, spacing: 12) { SingNote().padding(.bottom, 14); SingButton() }.padding(20) }
         }
-        .background(AMBackdrop(art: p.current?.art ?? ""))
+        .background { if Theme.shared.style == .spotify { SpLyricsBack() } else { AMBackdrop(art: p.current?.art ?? "") } }
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
         .statusBarHidden()
@@ -350,32 +411,52 @@ struct SyncedLyrics: View {
     /// You're scrolling through the words yourself: they stay sharp and don't jump back until you've left them a moment.
     @LabState private var free = false
     @LabState private var back: Task<Void, Never>?
-    /// The line being sung sits near the top in the Apple Music theme, in the middle elsewhere.
-    private var spot: UnitPoint { big && centred == nil ? UnitPoint(x: 0.5, y: 0.16) : .center }
+    /// The line just tapped, kept lit while the player gets there (its clock still tells the old time for a moment).
+    @LabState private var tapped: (line: Int, until: Date)?
+    /// Spotify's look: what's been sung is white, what's coming is black, on a strong colour from the cover.
+    private var spotify: Bool { Theme.shared.style == .spotify }
+    /// The line being sung sits near the top in the Apple Music theme, a third down in Spotify's, in the middle elsewhere.
+    private var spot: UnitPoint { centred != nil ? .center : big ? UnitPoint(x: 0.5, y: 0.16) : spotify ? UnitPoint(x: 0.5, y: 0.34) : .center }
+    private var gap: CGFloat { centred.map { $0 * 0.75 } ?? (big ? 28 : spotify ? 11 : 18) }
+    private var font: Font { .system(size: centred ?? (big ? 33 : spotify ? 24 : 22), weight: .bold) }
+    private func colour(_ i: Int) -> Color {
+        if spotify { return i <= cur ? .white : .black }
+        return .white.opacity(i == cur ? 1 : big ? 0.42 : i < cur ? 0.45 : 0.3)
+    }
+    private func tap(_ i: Int, _ proxy: ScrollViewProxy) {
+        back?.cancel()
+        tapped = (i, Date().addingTimeInterval(0.7))
+        // Just past the moment the line lights up; landing right on its start would still count as the line before.
+        Player.shared.seek(max(0, lines[i].t - LyricsStore.shared.shift - Self.lead + 0.02), exact: true)
+        withAnimation(.spring(response: 0.45, dampingFraction: 0.95)) { free = false; cur = i; proxy.scrollTo(i, anchor: spot) }
+    }
     private func blur(_ i: Int) -> CGFloat {
-        guard big, !free, i != cur, cur >= 0 else { return 0 }
+        guard big, !spotify, !free, i != cur, cur >= 0 else { return 0 }
         return min(6, 1.2 + CGFloat(abs(i - cur)) * 1.3)
     }
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 let rtl = lyricsAreRTL(lines.map(\.text))
-                VStack(alignment: centred != nil ? .center : rtl ? .trailing : .leading, spacing: centred.map { $0 * 0.75 } ?? (big ? 28 : 18)) {
+                VStack(alignment: centred != nil ? .center : rtl ? .trailing : .leading, spacing: 0) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
-                        Text(l.text.isEmpty ? "♪" : l.text)
-                            .font(centred.map { .system(size: $0, weight: .bold) } ?? (big ? .system(size: 33, weight: .bold) : .title2.bold()))
+                        Button { tap(i, proxy) } label: {
+                          Text(l.text.isEmpty ? "♪" : l.text)
+                            .font(font)
                             .multilineTextAlignment(centred != nil ? .center : rtl ? .trailing : .leading)
                             .lineLimit(nil).fixedSize(horizontal: false, vertical: true)      // never "…" in place of the last word
-                            .foregroundStyle(.white.opacity(i == cur ? 1 : big ? 0.42 : i < cur ? 0.45 : 0.3))
+                            .foregroundStyle(colour(i))
                             .blur(radius: blur(i))
-                            .scaleEffect(i == cur ? 1.03 : 1, anchor: centred != nil ? .center : rtl ? .trailing : .leading)
+                            .scaleEffect(i == cur && !spotify ? 1.03 : 1, anchor: centred != nil ? .center : rtl ? .trailing : .leading)
                             .frame(maxWidth: .infinity, alignment: centred != nil ? .center : rtl ? .trailing : .leading)
+                            .padding(.vertical, gap / 2)          // no dead space between the lines: every spot belongs to one of them
                             .contentShape(Rectangle())
-                            .onTapGesture { free = false; Player.shared.seek(max(0, l.t - LyricsStore.shared.shift)) }
-                            .id(i)
+                        }
+                        .buttonStyle(LyricPress(box: big && !spotify, inset: max(0, gap / 2 - 8)))
+                        .id(i)
                     }
                     if let footer { footer.padding(.top, 20) }
-                }.padding(.top, big && centred == nil ? 40 : edge).padding(.bottom, big && centred == nil ? 320 : edge)
+                }.padding(.top, centred != nil ? edge : big ? 26 : spotify ? 14 : edge).padding(.bottom, centred != nil ? edge : big ? 320 : spotify ? 200 : edge)
             }
             .modifier(ScrollingByHand { byHand in
                 back?.cancel()
@@ -389,14 +470,32 @@ struct SyncedLyrics: View {
                 }
             })
             .scrollClipDisabled()      // the soft edges of blurred words may go past the side; top and bottom fade out
-            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: 0.08), .init(color: .black, location: big ? 0.75 : 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom).padding(.horizontal, -24))
+            .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black, location: spotify ? 0.05 : 0.08), .init(color: .black, location: spotify ? 0.92 : big ? 0.75 : 0.9), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom).padding(.horizontal, -24))
             .onReceive(Player.shared.clock.$time) { t in
                 let c = Self.line(lines, t + LyricsStore.shared.shift)
+                if let k = tapped { if Date() < k.until { return }; tapped = nil }
                 guard c != cur else { return }
                 withAnimation(.spring(response: 0.45, dampingFraction: 0.95)) { cur = c; if !free { proxy.scrollTo(max(c, 0), anchor: spot) } }
             }
             .onAppear { cur = Self.line(lines, Player.shared.time + LyricsStore.shared.shift); proxy.scrollTo(max(cur, 0), anchor: spot) }
         }
+    }
+}
+
+/// A line under your finger. Apple Music's look puts a soft box around it that fades as the song jumps there.
+private struct LyricPress: ButtonStyle {
+    let box: Bool; let inset: CGFloat
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label
+            .background {
+                if box {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(c.isPressed ? 0.13 : 0))
+                        .padding(.vertical, inset).padding(.horizontal, -14)
+                }
+            }
+            .scaleEffect(c.isPressed && box ? 0.97 : 1)
+            .opacity(c.isPressed && !box ? 0.6 : 1)
+            .animation(c.isPressed ? nil : .easeOut(duration: 0.45), value: c.isPressed)
     }
 }
 

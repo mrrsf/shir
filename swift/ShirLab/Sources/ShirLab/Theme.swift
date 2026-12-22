@@ -16,6 +16,23 @@ final class Theme: ObservableObject {
     /// Deep colour from the current artwork (used by the Spotify-style player and mini player).
     @Published var artColor = Color(red: 0.25, green: 0.22, blue: 0.2)
 
+    /// Stronger, and always light enough for black words and dark enough for white ones (the Spotify theme's lyrics).
+    @Published var lyricsColor = Color(red: 0.45, green: 0.42, blue: 0.4)
+    private static func forLyrics(_ h: CGFloat, _ s: CGFloat) -> Color {
+        func light(_ c: UIColor) -> CGFloat {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            c.getRed(&r, green: &g, blue: &b, alpha: &a)
+            func l(_ v: CGFloat) -> CGFloat { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            return 0.2126 * l(r) + 0.7152 * l(g) + 0.0722 * l(b)
+        }
+        var s = s < 0.1 ? s : min(0.85, max(0.4, s * 1.3))
+        while true {
+            for b in stride(from: CGFloat(0.35), through: 0.92, by: 0.02) where light(UIColor(hue: h, saturation: s, brightness: b, alpha: 1)) >= 0.155 { return Color(hue: h, saturation: s, brightness: b) }
+            if s <= 0 { return Color(white: 0.45) }
+            s = max(0, s - 0.05)
+        }
+    }
+
     enum Style: String, CaseIterable { case materialYou = "Material You", spotify = "Spotify", appleMusic = "Apple Music", youtubeMusic = "YouTube Music" }
     @Published var style: Style = Style(rawValue: (UserDefaults.standard.string(forKey: "themeStyle") ?? "").replacingOccurrences(of: "Bloom", with: "Apple Music")) ?? .materialYou   // called Bloom in Shir 9.7–10.0
 
@@ -69,7 +86,7 @@ final class Theme: ObservableObject {
         lastRGB = rgb
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         UIColor(red: rgb.0, green: rgb.1, blue: rgb.2, alpha: 1).getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        withAnimation(.easeInOut(duration: 0.6)) { artColor = Color(hue: h, saturation: min(0.7, max(0.15, s)), brightness: min(0.5, max(0.28, b * 0.8))) }
+        withAnimation(.easeInOut(duration: 0.6)) { artColor = Color(hue: h, saturation: min(0.7, max(0.15, s)), brightness: min(0.5, max(0.28, b * 0.8))); lyricsColor = Self.forLyrics(h, s) }
         guard style == .materialYou else { return }
         let sat = s < 0.12 ? 0.10 : min(0.55, max(0.30, s))     // greys stay muted, colours get Material-like chroma
         withAnimation(.easeInOut(duration: 0.6)) {

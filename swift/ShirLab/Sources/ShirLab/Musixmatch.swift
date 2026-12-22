@@ -361,7 +361,12 @@ actor MusixmatchAPI {
     }
 
     /// Set once musixmatch.com has refused the app's own requests: from then on they go through the web view.
-    private var useWeb = false
+    private var useWeb = UserDefaults.standard.double(forKey: "musixmatchWebUntil") > Date().timeIntervalSince1970
+    /// Gets the web view and the signing key ready, so the first song doesn't have to wait for them.
+    func warmUp() async {
+        if useWeb { await MXMWebTransport.shared.prepare() }
+        _ = try? await getSecret()
+    }
 
     private func get(_ url: String, headers: [String: String]) async throws -> (Int, Data) {
         guard let u = URL(string: url) else { throw MXMError(description: "bad url") }
@@ -382,6 +387,7 @@ actor MusixmatchAPI {
             let why = MXM.snippet(data)
             await MainActor.run { Backend.shared.addLog("musixmatch: site refused the app (HTTP \(status): \(why)), using the web view") }
             useWeb = true
+            UserDefaults.standard.set(Date().addingTimeInterval(3 * 86400).timeIntervalSince1970, forKey: "musixmatchWebUntil")     // don't knock there again first
             return try await MXMWebTransport.get(url, headers: webHeaders)
         }
         return (status, data)
@@ -583,9 +589,8 @@ enum Musixmatch {
                 return Answer(why: "Musixmatch doesn't have this song")
             }
             _ = note("\(title) → \(t.name) – \(t.artist) (\(t.id))\(t.hasSubtitles ? ", synced" : "")")
-            async let sub = subtitle(t, login)
-            async let ly = plainLyrics(t, login)
-            let s = await sub, p = await ly
+            let s = await subtitle(t, login)
+            let p = s == nil ? await plainLyrics(t, login) : nil      // only needed without synced ones
             if s != nil || p != nil { return Answer(result: LyricsResult(source: "Musixmatch", synced: s, plain: p)) }
             _ = note("\(t.name): listed, but no words given (Musixmatch isn't authorized to show them)")
             return Answer(why: "Musixmatch isn't allowed to show these lyrics")
@@ -605,6 +610,9 @@ enum Musixmatch {
     static let shared = MXMWebTransport()
     private var web: WKWebView?
     private var ready = false
+    func prepare() async { await ensure() }
+    /// A tiny page of the site: requests only have to come from its address. The full home page (slow) is loaded only if it refuses.
+    private static let small = URL(string: "https://www.musixmatch.com/robots.txt")!
     private var waiters: [CheckedContinuation<Void, Never>] = []
 
     static func get(_ url: String, headers: [String: String]) async throws -> (Int, Data) {
@@ -623,7 +631,7 @@ enum Musixmatch {
             w.navigationDelegate = self
             Backend.shared.holder.addSubview(w)
             web = w
-            w.load(URLRequest(url: MusixmatchLoginModel.home))
+            w.load(URLRequest(url: Self.small))
             Task { try? await Task.sleep(nanoseconds: 20_000_000_000); self.markReady() }   // never wait forever
         }
         await withCheckedContinuation { waiters.append($0) }
@@ -656,7 +664,7 @@ enum Musixmatch {
             }
             // A bot check that is still being solved answers with an HTML page: give it a moment and try again.
             if api, [403, 429, 503].contains(status), !body.hasPrefix("{"), attempt < 2 {
-                if attempt == 0 { web.reload() }
+                if attempt == 0 { web.load(URLRequest(url: MusixmatchLoginModel.home)) }
                 try? await Task.sleep(nanoseconds: 3_000_000_000)
                 continue
             }

@@ -555,7 +555,11 @@ final class Player: ObservableObject {
         player.play(); isPlaying = true; updateNowPlaying(); ShirActivity.shared.onPlayback()
         watchSound(t, item, from: time, since: Date())
     }
-    func seek(_ s: Double) { player.seek(to: CMTime(seconds: s, preferredTimescale: 600)); time = s; updateNowPlaying(); ShirActivity.shared.onPlayback() }
+    /// `exact`: right there, not at the nearest easy spot before it (for a tapped lyrics line).
+    func seek(_ s: Double, exact: Bool = false) {
+        let to = CMTime(seconds: s, preferredTimescale: 600)
+        if exact { player.seek(to: to, toleranceBefore: .zero, toleranceAfter: .zero) } else { player.seek(to: to) }
+        time = s; updateNowPlaying(); ShirActivity.shared.onPlayback() }
 
     private func trackEnded() {
         if sleepAtSongEnd { sleepAtSongEnd = false; pause(); return }

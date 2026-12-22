@@ -408,7 +408,7 @@ struct SpotifyPlayer: View {
             .overlay(alignment: .top) { if pinned, !showLyrics, !showQueue, let t = p.current { pinnedBar(t).transition(.opacity) } }
         }
         .onChange(of: showLyrics || showQueue, initial: true) { _, v in PlayerDrag.shared.inList = v }
-        .background(LinearGradient(colors: [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
+        .background(LinearGradient(colors: showLyrics ? [th.lyricsColor, th.lyricsColor] : [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .preferredColorScheme(.dark)
     }
     @ViewBuilder func cover(_ t: Track, _ size: CGFloat, video: CGSize) -> some View {
@@ -888,7 +888,7 @@ struct SpLyricsCard: View {
         .foregroundStyle(.white)
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(th.artColor.opacity(0.95), in: RoundedRectangle(cornerRadius: 12))
+        .background(th.lyricsColor, in: RoundedRectangle(cornerRadius: 12))
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .onAppear { if let t = p.current { s.load(t) } }
@@ -903,7 +903,7 @@ struct SpLyricsCard: View {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(lo..<min(lines.count, lo + 8), id: \.self) { i in
                         Text(lines[i].text.isEmpty ? "♪" : lines[i].text).font(.title3.bold())
-                            .foregroundStyle(i <= cur ? Color.white : Color.black.opacity(0.55))
+                            .foregroundStyle(i <= cur ? Color.white : Color.black)
                             .multilineTextAlignment(.leading)
                     }
                 }.animation(.easeInOut(duration: 0.3), value: cur)

@@ -10,6 +10,10 @@ struct ShirApp: App {
         WatchLink.shared.start()
         Lab.start()
         ShirWidgetStore.start()
+        Task { @MainActor in          // Musixmatch ready before the first song asks for its words
+            await Backend.shared.waitReady()
+            if MusixmatchAuth.shared.login != nil { await MusixmatchAPI.shared.warmUp() }
+        }
         _ = CarPlaySceneDelegate.self   // only named in Info.plist; this keeps it in the app
     }
     var body: some Scene { WindowGroup { RootView() } }
