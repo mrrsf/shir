@@ -26,5 +26,26 @@ jobs:
       - run: |
           set +e; cd swift/ShirLab
           [ "${{ matrix.os }}" = macos-15 ] && sed -i '' 's/var tap: MTAudioProcessingTap?/var tap0: Unmanaged<MTAudioProcessingTap>?/; s/PostEffects, &tap) == noErr, let tap else/PostEffects, \&tap0) == noErr, let tap = tap0?.takeRetainedValue() else/' Sources/ShirLab/SingTap.swift
-          xcrun swiftc -O -swift-version 5 -target arm64-apple-macos15.0 -o sing Sources/ShirLab/SingTap.swift Sources/ShirLab/TapClock.swift Sources/ShirLab/VoiceRemover.swift SingTest/main.swift 2>&1 | grep -A3 error:
-          for M in Voice; do echo "RESULT == $M"; ./sing mix.wav voice.wav 150 $M.mlmodelc; done; true
+          pip install -q scipy
+          cat > score.py <<'P'
+          import sys,numpy as np; from scipy.signal import stft
+          rd=lambda f:np.fromfile(f,'<i2').reshape(-1,2).T.astype('f4')/32768
+          o,song,v=rd(sys.argv[1]),rd(sys.argv[2]),np.fromfile(sys.argv[3],'<f4').reshape(-1,2).T
+          sl=slice(4000,-4000); o,song,V=o[:,sl],song[:,sl],v[:,sl]; M=song-V
+          f=lambda q:np.abs(stft(q.mean(0),44100,nperseg=2048)[2]); fv,fm,fo=f(V),f(M),f(o)
+          dom=(fv>2*fm)&(fv>np.percentile(fv,80)); ex=np.sqrt(np.maximum(fo**2-fm**2,0))[dom]
+          q=(fm>2*fv)&(fm>np.percentile(fm,80))
+          print('RESULT voice-heavy leftover %.1f dB | error %.1f dB | music level %+.2f dB'%(20*np.log10((ex**2).sum()**.5/(fv[dom]**2).sum()**.5),10*np.log10(((o-M)**2).sum()/(M**2).sum()),10*np.log10((fo[q]**2).sum()/(fm[q]**2).sum())))
+          P
+          cat >> SingTest/main.swift <<'P'
+
+          func dump(_ a: [Int16], _ n: String) { a.withUnsafeBytes { try! Data($0).write(to: URL(fileURLWithPath: n)) } }
+          dump(Array(UnsafeBufferPointer(start: r.music + at * 2, count: L * 2)), "o.raw"); dump(Array(UnsafeBufferPointer(start: r.song + at * 2, count: L * 2)), "s.raw")
+          var vs = [Float](); for k in 0..<L { vs.append(vb.floatChannelData![0][k]); vs.append(vb.floatChannelData![vf.processingFormat.channelCount > 1 ? 1 : 0][k]) }
+          vs.withUnsafeBytes { try! Data($0).write(to: URL(fileURLWithPath: "v.raw")) }
+          P
+          curl -sfLo Old.swift https://raw.githubusercontent.com/mrrsf/shir/4900699/swift/ShirLab/Sources/ShirLab/VoiceRemover.swift
+          C="xcrun swiftc -O -swift-version 5 -target arm64-apple-macos15.0"; A="Sources/ShirLab/SingTap.swift Sources/ShirLab/TapClock.swift SingTest/main.swift"
+          mkdir -p old; cp Old.swift old/VoiceRemover.swift
+          $C -o singold $A old/VoiceRemover.swift 2>&1 | grep -A3 error:; $C -o singnew $A Sources/ShirLab/VoiceRemover.swift 2>&1 | grep -A3 error:
+          for N in old new old new; do echo "RESULT == $N"; ./sing$N mix.wav voice.wav 150 Voice.mlmodelc | grep 'first piece\|level 0.0'; python score.py o.raw s.raw v.raw; done; true
