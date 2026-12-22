@@ -626,7 +626,7 @@ struct PlayerView: View {
                 } else if let t = p.current {
                     Spacer(minLength: 0)
                     if p.videoOn { VideoCover(t: t, width: g.size.width - 48, maxHeight: art) }
-                    else { Artwork(url: t.art, size: art).shadow(color: .black.opacity(0.5), radius: 24, y: 10).overlay(alignment: .bottom) { SwitchToVideo() } }
+                    else { Artwork(url: t.art, size: art).shadow(color: .black.opacity(0.5), radius: 24, y: 10) }
                     HStack(alignment: .center) {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(t.title).font(.title2.bold()).lineLimit(1)
@@ -671,6 +671,10 @@ struct PlayerView: View {
                         TonalButton(icon: lib.isDownloaded(t) ? "arrow.down.circle.fill" : "arrow.down.circle", size: small, active: lib.isDownloaded(t)) {
                             lib.isDownloaded(t) ? lib.removeDownload(t) : lib.download(t)
                         }
+                        Menu { SwitchToVideoItem(t: t); TrackMenu(t: t) } label: {
+                            Image(systemName: "ellipsis").font(.system(size: small * 0.4, weight: .semibold)).frame(width: small, height: small)
+                                .background(th.container, in: RoundedRectangle(cornerRadius: small * 0.35, style: .continuous)).foregroundStyle(th.accent)
+                        }.accessibilityLabel("More")
                     }
                     Spacer(minLength: 0)
                 }
@@ -815,6 +819,7 @@ struct RootView: View {
         .background(th.surface.ignoresSafeArea())
         .overlay { if !prefs.onboarded { OnboardingView().transition(.opacity) } }
         .overlay { AccountGate() }
+        .overlay { if !prefs.themeChosen, !Lab.on { ThemeGate().transition(.opacity) } }
         .overlay(alignment: .top) { UpdateBanner().animation(.spring(response: 0.4, dampingFraction: 0.8), value: Updater.shared.newVersion) }
         .onAppear { updateShape(); Updater.shared.check(); th.update(for: player.current) }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in updateShape(); Updater.shared.check() }

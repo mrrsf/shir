@@ -116,12 +116,13 @@ struct AccountDetails: View {
 // MARK: - Welcome / sign up / log in (Spotify-style, step by step)
 
 struct AccountSheet: View {
-    var required = false
+    var required: Bool
     @ObservedObject var acct = Account.shared
     @ObservedObject var th = Theme.shared
     @Environment(\.dismiss) private var dismiss
     enum Step { case welcome, email, password, name, login, forgot }
     @LabState private var step = Step.welcome
+    init(required: Bool = false, step: Step = .welcome) { self.required = required; _step = LabState(wrappedValue: step) }
     @LabState private var email = ""
     @LabState private var password = ""
     @LabState private var name = ""
@@ -218,7 +219,7 @@ struct AccountSheet: View {
             label("Email")
             input(TextField("", text: $email).keyboardType(.emailAddress).textContentType(.username).textInputAutocapitalization(.never).autocorrectionDisabled())
             label("Password")
-            input(SecureField("", text: $password).textContentType(.password).submitLabel(.go).onSubmit(logIn))
+            PasswordBox(text: $password, type: .password, submit: .go, done: logIn).tint(th.accent)
             messages
             Button(action: logIn) { big(busy ? "…" : "Log in", filled: true) }
                 .buttonStyle(Press()).disabled(busy).opacity(email.isEmpty || password.isEmpty ? 0.5 : 1).padding(.top, 8)
@@ -250,13 +251,12 @@ struct AccountSheet: View {
     func secure(_ q: String, _ hint: String, next: String, ok: Bool, _ go: @escaping () -> Void) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(q).font(.system(size: 26, weight: .bold)).padding(.top, 20)
-            input(SecureField("", text: $password).textContentType(.newPassword).focused($focused).submitLabel(.next).onSubmit { if ok { go() } })
+            PasswordBox(text: $password, type: .newPassword, submit: .next, startTyping: true) { if ok { go() } }.tint(th.accent)
             Text(hint).font(.footnote).foregroundStyle(.white.opacity(0.7))
             Button { go() } label: { big(next, filled: true, small: true) }.buttonStyle(Press())
                 .disabled(!ok).opacity(ok ? 1 : 0.5).frame(maxWidth: .infinity).padding(.top, 14)
         }
         .frame(maxWidth: 420).frame(maxWidth: .infinity)
-        .onAppear { focused = true }
     }
     func ok(_ v: String, _ type: UITextContentType) -> Bool {
         let t = v.trimmingCharacters(in: .whitespaces)
@@ -345,6 +345,38 @@ private struct InputBox<Field: View>: View {
             .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             .contentShape(Rectangle())
             .onTapGesture { typing = true }
+    }
+}
+
+/// A password with an eye at the end: tap it to read what you've typed, tap again for the dots.
+private struct PasswordBox: View {
+    @Binding var text: String
+    let type: UITextContentType, submit: SubmitLabel
+    var startTyping = false
+    let done: () -> Void
+    @LabState private var shown = false
+    @FocusState private var at: Bool?          // in the field that shows it (true) or the one with dots (false)
+    var body: some View {
+        HStack(spacing: 0) {
+            Group {
+                if shown { TextField("", text: $text).textInputAutocapitalization(.never).autocorrectionDisabled().focused($at, equals: true) }
+                else { SecureField("", text: $text).focused($at, equals: false) }
+            }
+            .textContentType(type).submitLabel(submit).onSubmit(done)
+            .font(.system(size: 17)).padding(.leading, 14).frame(maxWidth: .infinity, minHeight: 52)
+            Button {
+                let typing = at != nil
+                shown.toggle()
+                if typing { let s = shown; DispatchQueue.main.async { at = s } }       // the keyboard stays
+            } label: {
+                Image(systemName: shown ? "eye.slash" : "eye").font(.system(size: 17, weight: .medium)).foregroundStyle(.white.opacity(0.7))
+                    .frame(width: 50, height: 52).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel(shown ? "Hide password" : "Show password")
+        }
+        .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture { at = shown }
+        .onAppear { if startTyping { at = false } }
     }
 }
 

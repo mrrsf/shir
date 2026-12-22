@@ -173,18 +173,13 @@ struct AppIconPicker: View {
     }
 }
 
-/// On a song's cover when the song has a music video (and music videos are on in Settings): watch it from the same spot.
-struct SwitchToVideo: View {
+/// In a playing song's ⋯ menu when it has a music video (and music videos are on in Settings): watch it from the same spot.
+struct SwitchToVideoItem: View {
+    let t: Track
     @ObservedObject var p = Player.shared
-    var inset = true      // on top of the cover; false: in a row of its own
     var body: some View {
-        if let t = p.current, p.videoFor == t.id, !p.videoOn {
-            Button { p.switchToVideo() } label: {
-                HStack(spacing: 7) { Image(systemName: "play.rectangle.fill"); Text("Switch to video") }
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).padding(.horizontal, 14).frame(height: 34)
-                    .modifier(Glass(shape: Capsule()))
-            }
-            .buttonStyle(Press()).padding(inset ? 12 : 0).padding(.bottom, inset ? 0 : 12).transition(.opacity)
+        if p.current?.id == t.id, p.videoFor == t.id, !p.videoOn {
+            Button { p.switchToVideo() } label: { Label("Switch to video", systemImage: "play.rectangle") }
         }
     }
 }

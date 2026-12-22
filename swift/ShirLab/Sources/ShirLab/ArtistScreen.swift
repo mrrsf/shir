@@ -5,6 +5,8 @@ import SwiftUI
     static let shared = Prefs()
     private let d = UserDefaults.standard
     @Published var musicVideos: Bool { didSet { d.set(musicVideos, forKey: "musicVideos"); Kosher.shared.objectWillChange.send() } }
+    /// Asked once on a new phone, before anything else.
+    @Published var themeChosen: Bool { didSet { d.set(themeChosen, forKey: "themeChosen") } }
     @Published var onboarded: Bool { didSet { d.set(onboarded, forKey: "onboarded") } }
     /// Seconds one song fades into the next; 0 = no fade (gapless).
     @Published var crossfade: Double { didSet { d.set(crossfade, forKey: "crossfade") } }
@@ -12,6 +14,7 @@ import SwiftUI
         crossfade = d.object(forKey: "crossfade") as? Double ?? 0
         musicVideos = d.object(forKey: "musicVideos") as? Bool ?? true
         onboarded = d.bool(forKey: "onboarded")
+        themeChosen = d.bool(forKey: "themeChosen") || d.bool(forKey: "onboarded")
     }
 }
 
