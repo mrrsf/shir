@@ -363,6 +363,7 @@ struct SyncedLyrics: View {
                         Text(l.text.isEmpty ? "♪" : l.text)
                             .font(centred.map { .system(size: $0, weight: .bold) } ?? (big ? .system(size: 33, weight: .bold) : .title2.bold()))
                             .multilineTextAlignment(centred != nil ? .center : rtl ? .trailing : .leading)
+                            .lineLimit(nil).fixedSize(horizontal: false, vertical: true)      // never "…" in place of the last word
                             .foregroundStyle(.white.opacity(i == cur ? 1 : big ? 0.42 : i < cur ? 0.45 : 0.3))
                             .blur(radius: blur(i))
                             .scaleEffect(i == cur ? 1.03 : 1, anchor: centred != nil ? .center : rtl ? .trailing : .leading)

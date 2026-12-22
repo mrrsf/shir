@@ -622,14 +622,16 @@ async function fullAlbum(songId, title, artist, artistId) {
   const strip = (t) => flat((t || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').replace(/\s+-\s+.*$/, ''));
   const base = strip(title), a = flat(artist);
   if (base.length < 3) return null;
+  // A live album isn't the album of the studio song (its cover showed up on "אמן על הילדים"), nor the other way round.
+  const live = isLive(title);
   try {
     const r = await yt.music.search(cleanT(title) + ' ' + artist, { type: 'album' });
     const o = bag(); collect(r.contents || r, o);
-    const cands = o.albums.filter(al => !/single/i.test(al.kind || '') && strip(al.title) !== base &&
+    const cands = o.albums.filter(al => !/single/i.test(al.kind || '') && strip(al.title) !== base && isLive(al.title) === live &&
       (al.artists || []).some(x => (artistId && x.id === artistId) || flat(x.name) === a)).slice(0, 3);
     for (const al of cands) {
       const page = await album(al.id);
-      if ((page.songs || []).some(s => strip(s.title) === base)) return { id: al.id, name: page.title || al.title, thumb: page.thumb || al.thumb };
+      if ((page.songs || []).some(s => strip(s.title) === base && isLive(s.title) === live)) return { id: al.id, name: page.title || al.title, thumb: page.thumb || al.thumb };
     }
   } catch (e) { log('fullAlbum failed: ' + errText(e)); }
   return null;

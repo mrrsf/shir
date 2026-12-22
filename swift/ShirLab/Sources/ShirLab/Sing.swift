@@ -1,8 +1,8 @@
 import AVFoundation
 import SwiftUI
 
-// Sing (karaoke), like the Music app's: turns the singer down while the music plays on. iOS's own voice separator
-// (AUSoundIsolation) picks the voice out of the sound as it plays, and as much of it as you ask is taken away again.
+// Sing (karaoke), like the Music app's: turns the singer down while the music plays on. VoiceRemover makes a version of the
+// song without the singer, just ahead of where it's playing, and SingTap mixes it with the song as the slider asks.
 // Only used while Sing is on; otherwise the sound isn't touched at all.
 
 @MainActor final class Sing: ObservableObject {
@@ -12,55 +12,80 @@ import SwiftUI
     @Published var level: Double = 0 { didSet { if on { SingTap.level.pointee = Float(level) } } }
     /// Shown under the seek bar.
     @Published private(set) var note = ""
-    private var taps = NSMapTable<AVPlayerItem, SingTap>.weakToStrongObjects()
+    /// What's been set up for a song in line.
+    private final class Setup { var tap: SingTap?; var problem: String?; var logged = false }
+    private var setups = NSMapTable<AVPlayerItem, Setup>.weakToStrongObjects()
+    /// The last song worked on, so turning Sing off and on again is instant.
+    private var recent: (path: String, remover: VoiceRemover)?
     private var timer: Timer?
-    private var logged = Set<ObjectIdentifier>()
 
     func toggle() { on ? turnOff() : turnOn() }
     private func turnOn() {
-        on = true; note = "Sing"
+        on = true; note = "Getting ready…"
         SingTap.level.pointee = Float(level)
         keep(Player.shared.player.items())
-        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
+        timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.check() } }
     }
     private func turnOff() {
         on = false; note = ""
         timer?.invalidate(); timer = nil
         SingTap.level.pointee = 1             // the voice comes back smoothly, then the sound is left alone again
-        let items = (taps.keyEnumerator().allObjects as? [AVPlayerItem]) ?? []
+        let items = (setups.keyEnumerator().allObjects as? [AVPlayerItem]) ?? []
         Task {
             try? await Task.sleep(nanoseconds: 300_000_000)
             guard !on else { return }
             items.forEach { $0.audioMix = nil }
-            taps.removeAllObjects()
+            setups.removeAllObjects()
         }
     }
     /// Every song in line gets it while Sing is on (called as the song plays, so the next ones have it too).
     func keep(_ items: [AVPlayerItem]) {
         guard on else { return }
-        for item in items where taps.object(forKey: item) == nil {
-            let tap = SingTap()
-            taps.setObject(tap, forKey: item)
+        for item in items where setups.object(forKey: item) == nil {
+            let s = Setup(); setups.setObject(s, forKey: item)
+            let playing = item === Player.shared.player.currentItem
             Task {
-                // Long mixes that play while they download come in pieces, which iOS doesn't let apps work on.
-                guard let track = try? await item.asset.loadTracks(withMediaType: .audio).first, let mix = tap.mix(track) else {
-                    if on, Player.shared.player.currentItem === item { note = "Sing isn't available for this one" }
-                    Backend.shared.addLog("sing: no audio track to work on")
-                    return
-                }
-                guard on else { return }
-                item.audioMix = mix
-                if Player.shared.player.currentItem === item { note = "Sing" }
+                do { try await setUp(s, item, at: playing ? Player.shared.time : 0) }
+                catch let VoiceRemover.Problem.message(m) { s.problem = m } catch { s.problem = error.localizedDescription }
+                if let p = s.problem { Backend.shared.addLog("sing: " + p) }
             }
         }
     }
+    private func setUp(_ s: Setup, _ item: AVPlayerItem, at time: Double) async throws {
+        guard let model = Backend.resourceBundle.url(forResource: "Voice", withExtension: "mlmodelc") else { throw VoiceRemover.Problem.message("the voice model is missing") }
+        guard let url = (item.asset as? AVURLAsset)?.url else { throw VoiceRemover.Problem.message("no file") }
+        // The song's own file, or the one its download is writing (then as soon as that's finished).
+        let file: URL
+        if url.isFileURL { file = url }
+        else if url.scheme == "shirstream", let id = url.host(percentEncoded: false) { file = try await Library.shared.job(for: id).finished() }
+        else { throw VoiceRemover.Problem.message(Player.shared.videoOn ? "a music video" : "still downloading (long song)") }
+        let r: VoiceRemover
+        if let k = recent, k.path == file.path { r = k.remover }
+        else {
+            r = try await VoiceRemover(file: file, playingAt: time)
+            VoiceRemover.start(r, model: model)
+            recent = (file.path, r)
+        }
+        guard on, let track = try await item.asset.loadTracks(withMediaType: .audio).first else { return }
+        let tap = SingTap(r)
+        guard let mix = tap.mix(track) else { throw VoiceRemover.Problem.message("iOS didn't allow working on the sound") }
+        s.tap = tap; item.audioMix = mix
+    }
     private func check() {
-        guard let item = Player.shared.player.currentItem, let tap = taps.object(forKey: item) else { return }
-        if tap.started, logged.insert(ObjectIdentifier(tap)).inserted { Backend.shared.addLog("sing: " + tap.how) }
-        if tap.captured, !tap.measuring {
-            tap.measuring = true
+        guard let item = Player.shared.player.currentItem, let s = setups.object(forKey: item) else { return }
+        let new: String
+        if s.problem != nil || s.tap?.remover.failed != nil { new = Player.shared.videoOn ? "Switch to the song to sing" : "Sing isn't available for this one" }
+        else if let t = s.tap, t.working || !Player.shared.isPlaying { new = "Sing" } else { new = "Getting ready…" }
+        if new != note { note = new }
+        guard let t = s.tap else { return }
+        if !s.logged, let f = t.remover.failed { s.logged = true; Backend.shared.addLog("sing: failed: \(f)") }
+        if !s.logged, let f = t.remover.firstAfter, !t.format.isEmpty {
+            s.logged = true; Backend.shared.addLog(String(format: "sing: first piece after %.1f s, then %.2f s for every %.1f s of song; ", f, t.remover.perPiece, Double(VoiceRemover.piece) / t.remover.rate) + t.format)
+        }
+        if t.captured, !t.measuring {
+            t.measuring = true
             Task.detached(priority: .userInitiated) {
-                let r = tap.measure()
+                let r = t.measure()
                 await MainActor.run { Backend.shared.addLog(r) }
             }
         }
@@ -73,15 +98,21 @@ struct SingButton: View {
     @LabState private var start: Double?
     @LabState private var moved = false
     private let w: CGFloat = 43, tall: CGFloat = 78
+    private var mic: some View {
+        ZStack {
+            Image(systemName: "music.microphone").font(.system(size: 19, weight: .medium))
+            Image(systemName: "sparkle").font(.system(size: 6, weight: .bold)).offset(x: -10, y: -7)
+            Image(systemName: "sparkle").font(.system(size: 6, weight: .bold)).offset(x: 10, y: 6)
+        }.frame(width: w, height: s.on ? tall * 0.44 : w)
+    }
     var body: some View {
         ZStack(alignment: .bottom) {
             Color.clear
-            if s.on { Rectangle().fill(.white).frame(height: tall * (0.44 + 0.56 * s.level)).transition(.opacity) }
-            ZStack {
-                Image(systemName: "music.microphone").font(.system(size: 19, weight: .medium))
-                Image(systemName: "sparkle").font(.system(size: 6, weight: .bold)).offset(x: -10, y: -7)
-                Image(systemName: "sparkle").font(.system(size: 6, weight: .bold)).offset(x: 10, y: 6)
-            }.foregroundStyle(s.on ? Color.black.opacity(0.65) : .white).frame(width: w, height: s.on ? tall * 0.44 : w)
+            // Like the Music app's: a sliver of white at the lowest, and the microphone turns dark where the white covers it.
+            let fill = s.on ? tall * (0.13 + 0.87 * s.level) : 0
+            if s.on { Rectangle().fill(.white).frame(height: fill).transition(.opacity) }
+            mic.foregroundStyle(.white)
+            if s.on { mic.foregroundStyle(Color.black.opacity(0.65)).background(.white).mask(alignment: .bottom) { Rectangle().frame(height: fill) } }
         }
         .frame(width: w, height: s.on ? tall : w)
         .clipShape(Capsule())

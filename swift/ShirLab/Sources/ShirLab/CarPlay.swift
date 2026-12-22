@@ -842,7 +842,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         if #available(iOS 18.4, *) { t.showsSpinnerWhileEmpty = true }
         work { [weak self, weak t] in
             do {
-                let f = try await withTimeout(20) { try await load() }      // never a blank page for ever
+                let f = try await Self.patiently(load)      // never a blank page for ever
                 guard let self, let t, self.running, !Task.isCancelled else { return }
                 if #available(iOS 18.4, *) { t.showsSpinnerWhileEmpty = false }
                 t.emptyViewTitleVariants = [empty]
@@ -862,6 +862,21 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
                 t.updateSections([CPListSection(items: [again])])
             }
         }
+    }
+    /// Loads a page with 20 s for the answer, twice. Started from the car, Shir's engine can need longer than that just to
+    /// get going; that isn't counted (the page used to give up at the very moment the engine was ready).
+    private static func patiently(_ load: @escaping () async throws -> Filled) async throws -> Filled {
+        let b = Backend.shared, t0 = Date()
+        var restarted = false
+        while !b.ready {
+            let waited = Date().timeIntervalSince(t0)
+            if waited > 75 { throw EngineTimeout() }
+            if waited > 30, !restarted { restarted = true; b.restartEngine("not ready after 30 s in the car") }
+            try await Task.sleep(nanoseconds: 200_000_000)
+        }
+        if Date().timeIntervalSince(t0) > 2 { b.addLog(String(format: "carplay: waited %.0f s for the engine", Date().timeIntervalSince(t0))) }
+        do { return try await withTimeout(20) { try await load() } }
+        catch where !Task.isCancelled { b.addLog("carplay: no answer, trying once more"); return try await withTimeout(20) { try await load() } }
     }
     private func work(_ job: @escaping @MainActor () async -> Void) {
         pages.append(Task { await job() })

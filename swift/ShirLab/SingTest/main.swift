@@ -1,42 +1,40 @@
-// Karaoke check: a spoken voice over made-up music, both known, so what's left of the voice can be measured.
+// Karaoke check on a real song whose voice is known on its own: how much of the singer is left at each setting.
+// sing-test mix.wav voice.wav startSecond Voice.mlmodelc
 import Accelerate
 import AVFoundation
-func load(_ p: String) -> [[Float]] {
-    let f = try! AVAudioFile(forReading: URL(fileURLWithPath: p)), b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: AVAudioFrameCount(f.length))!
-    try! f.read(into: b)
-    return (0..<Int(b.format.channelCount)).map { Array(UnsafeBufferPointer(start: b.floatChannelData![$0], count: Int(b.frameLength))) }
-}
-let voice = load(CommandLine.arguments[1])[0], rate = 44100.0, n = voice.count
-var music = [[Float]](repeating: [Float](repeating: 0, count: n), count: 2)
-let chords: [[Double]] = [[220, 261.6, 329.6], [174.6, 220, 261.6], [196, 246.9, 293.7], [164.8, 196, 246.9]]
-for i in 0..<n {
-    let t = Double(i) / rate, c = chords[Int(t / 2) % 4], beat = t.truncatingRemainder(dividingBy: 0.5)
-    var l = 0.0, r = 0.0
-    for (k, f) in c.enumerated() { let s = (sin(2 * .pi * f * t) + 0.4 * sin(4 * .pi * f * t) + 0.2 * sin(6 * .pi * f * t)) * exp(-1.2 * t.truncatingRemainder(dividingBy: 1)); l += s * (k == 0 ? 1 : 0.5); r += s * (k == 2 ? 1 : 0.5) }
-    let drum = sin(2 * .pi * 60 * beat) * exp(-18 * beat) * 2.5, hat = Double.random(in: -1...1) * exp(-60 * (t + 0.25).truncatingRemainder(dividingBy: 0.5)) * 0.5
-    music[0][i] = Float((l + drum + hat) * 0.07); music[1][i] = Float((r + drum + hat) * 0.07)
-}
-func dot(_ a: ArraySlice<Float>, _ b: ArraySlice<Float>) -> Float { vDSP.dot(Array(a), Array(b)) }
-var fmt = AudioStreamBasicDescription(mSampleRate: rate, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved, mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
-for pass in 1...2 {
-    let tap = SingTap(); tap.prepare(4096, fmt); print("pass \(pass):", tap.how)
+let args = CommandLine.arguments, start = Double(args[3])!
+let vf = try! AVAudioFile(forReading: URL(fileURLWithPath: args[2])), vb = AVAudioPCMBuffer(pcmFormat: vf.processingFormat, frameCapacity: AVAudioFrameCount(vf.length))!
+try! vf.read(into: vb)
+let L = Int(vb.frameLength), v = Array(UnsafeBufferPointer(start: vb.floatChannelData![0], count: L))
+func dot(_ a: [Float], _ b: [Float]) -> Float { vDSP.dot(a, b) }
+let t0 = Date()
+let r = try await VoiceRemover(file: URL(fileURLWithPath: args[1]), playingAt: start - 3)
+print(String(format: "RESULT read %.0f s of song in %.2f s, %d pieces of %.1f s", Double(r.frames) / r.rate, Date().timeIntervalSince(t0), r.pieces, Double(VoiceRemover.piece) / r.rate))
+VoiceRemover.start(r, model: URL(fileURLWithPath: args[4]))
+let at = Int(start * r.rate)
+while !(r.has(at - 44100, 1024) && r.has(at + L + 44100, 1024)), r.failed == nil { try await Task.sleep(nanoseconds: 100_000_000) }
+print("RESULT failed:", r.failed ?? "no", String(format: "first piece after %.1f s, then %.2f s each", r.firstAfter ?? -1, r.perPiece))
+var fmt = AudioStreamBasicDescription(mSampleRate: r.rate, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved, mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 2, mBitsPerChannel: 32, mReserved: 0)
+for late in [0, 1105] {        // also with the player counting time differently from the file
     for level: Float in [0, 0.5, 1] {
-        SingTap.level.pointee = level
-        var out = [[Float]](repeating: [], count: 2); var i = 0; let t0 = Date()
-        while i + 1024 <= n {
+        let tap = SingTap(r); tap.prepare(fmt); SingTap.level.pointee = level
+        var out: [Float] = [], i = at - 44100
+        while i < at + L {
             let list = AudioBufferList.allocate(maximumBuffers: 2)
-            let l = UnsafeMutablePointer<Float>.allocate(capacity: 1024), r = UnsafeMutablePointer<Float>.allocate(capacity: 1024)
-            for k in 0..<1024 { l[k] = voice[i + k] + music[0][i + k]; r[k] = voice[i + k] + music[1][i + k] }
-            list[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 4096, mData: l); list[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 4096, mData: r)
-            tap.process(list, 1024)
-            out[0] += UnsafeBufferPointer(start: l, count: 1024); out[1] += UnsafeBufferPointer(start: r, count: 1024)
-            l.deallocate(); r.deallocate(); list.unsafeMutablePointer.deallocate(); i += 1024
-            if tap.captured, !tap.measuring { tap.measuring = true; print("  ", tap.measure()) }
+            let b = (0..<2).map { c in let p = UnsafeMutablePointer<Float>.allocate(capacity: 1024); for k in 0..<1024 { p[k] = Float(r.song[(i + k) * 2 + c]) / 32768 }; return p }
+            for c in 0..<2 { list[c] = AudioBuffer(mNumberChannels: 1, mDataByteSize: 4096, mData: b[c]) }
+            tap.process(list, 1024, at: i - late)
+            out += UnsafeBufferPointer(start: b[0], count: 1024); b.forEach { $0.deallocate() }; list.unsafeMutablePointer.deallocate(); i += 1024
+            if tap.captured, !tap.measuring { tap.measuring = true; print("RESULT", tap.measure()) }
         }
-        let d = tap.lateness, lo = n / 2, hi = out[0].count
-        let o = out[0][lo..<hi], v = voice[(lo - d)..<(hi - d)], m = music[0][(lo - d)..<(hi - d)]
-        let gv = dot(o, v) / dot(v, v), gm = dot(o, m) / dot(m, m)
-        let rest = zip(zip(o, v), m).map { $0.0.0 - gv * $0.0.1 - gm * $0.1 }
-        print(String(format: "   level %.1f: voice left %.2f (%.0f dB), music kept %.2f, other noise %.0f dB under the music, %.1fx faster than real time", level, gv, 20 * log10(max(1e-5, abs(gv))), gm, 10 * log10(vDSP.sumOfSquares(rest) / dot(m, m)), Double(n) / rate / Date().timeIntervalSince(t0)))
+        let o = Array(out[44100..<(44100 + L)]), m = (0..<L).map { Float(r.song[(at + $0) * 2]) / 32768 - v[$0] }
+        let vv = dot(v, v), mm = dot(m, m), vm = dot(v, m), ov = dot(o, v), om = dot(o, m), det = vv * mm - vm * vm
+        let a = (ov * mm - om * vm) / det, bb = (om * vv - ov * vm) / det
+        var e: Float = 0; for k in 0..<L { let x = o[k] - bb * m[k]; e += x * x }
+        print(String(format: "RESULT level %.1f: singer left %.3f, music kept %.2f, all that isn't music %.1f dB (the singer as recorded %.1f dB)", level, a, bb, 10 * log10(e / mm), 10 * log10(vv / mm)))
     }
 }
+// Sudden jumps where pieces meet would click: the biggest step there against the biggest elsewhere.
+var seam: Float = 0, usual: Float = 0
+for f in max(1, at - 44100)..<(at + L) where r.has(f - 1, 2) { let d = abs(Float(r.music[f * 2]) - Float(r.music[f * 2 - 2])); if f % VoiceRemover.piece < 2 { seam = max(seam, d) } else { usual = max(usual, d) } }
+print("RESULT biggest step at a seam \(seam), elsewhere \(usual)")

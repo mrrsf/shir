@@ -19,6 +19,9 @@ targets:
       - path: Sources/ShirLab/Resources/icons
         type: folder
         buildPhase: resources
+      - path: Sources/ShirLab/Resources/Voice.mlmodelc      # finds the singer for Sing; made by tools/voice_model.py
+        type: folder
+        buildPhase: resources
       - path: Assets.xcassets
     dependencies:
       - package: ShirKosher

@@ -579,6 +579,7 @@ struct SettingsView: View {
             }
             Section("About") {
                 LabeledContent("Version", value: "Shir \(version)")
+                LabeledContent("Karaoke voice model", value: "Ultimate Vocal Remover")
                 Text("All-Swift Shir, built on a Raspberry Pi 400.").font(.caption).foregroundStyle(.secondary)
                 NavigationLink("Diagnostics log") { LogView() }
             }

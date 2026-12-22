@@ -18,14 +18,14 @@ extension Track {
 enum FullAlbums {
     struct Entry: Codable { var id: String; var name: String; var thumb: String }
     static var known: [String: Entry] = {
-        guard let d = UserDefaults.standard.data(forKey: "fullAlbums") else { return [:] }
+        guard let d = UserDefaults.standard.data(forKey: "fullAlbums2") else { return [:] }
         return (try? JSONDecoder().decode([String: Entry].self, from: d)) ?? [:]
     }()
     static var checked = Set<String>()
     static func remember(_ songId: String, _ e: Entry) {
         if known.count > 2000 { known = [:] }
         known[songId] = e
-        if let d = try? JSONEncoder().encode(known) { UserDefaults.standard.set(d, forKey: "fullAlbums") }
+        if let d = try? JSONEncoder().encode(known) { UserDefaults.standard.set(d, forKey: "fullAlbums2") }
     }
     /// No album, or the album is just this song (a single).
     static func maybeSingle(_ t: Track) -> Bool {
@@ -220,7 +220,11 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { restarting = false; restartEngine("page was closed by iOS") }
 
-    func addLog(_ s: String) { log.append(s); if log.count > 200 { log.removeFirst(log.count - 200) } }
+    /// Sign-in keys never go into the log: it gets copied and sent around.
+    func addLog(_ text: String) {
+        let s = text.replacingOccurrences(of: #"(?i)(usertoken|signature|access_token|token|key)=[^&\s,>"]+"#, with: "$1=…", options: .regularExpression)
+        log.append(s); if log.count > 200 { log.removeFirst(log.count - 200) }
+    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let url = Self.resourceBundle.url(forResource: "shir", withExtension: "js"),
