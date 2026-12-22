@@ -121,7 +121,7 @@ struct AccountSheet: View {
     @ObservedObject var th = Theme.shared
     @Environment(\.dismiss) private var dismiss
     enum Step { case welcome, email, password, name, login, forgot }
-    @LabState private var step: Step
+    @LabState private var step = Step.welcome
     init(required: Bool = false, step: Step = .welcome) { self.required = required; _step = LabState(wrappedValue: step) }
     @LabState private var email = ""
     @LabState private var password = ""
