@@ -1,0 +1,14 @@
+name: ShirSync
+options: { deploymentTarget: { iOS: "17.0" } }
+packages: { ShirKosher: { path: ../ShirKosher }, CLame: { path: CLame } }
+targets:
+  ShirSync:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/ShirSync
+        excludes: ["Resources/**"]
+      - { path: Sources/ShirSync/Resources/shir.js, buildPhase: resources }
+      - { path: Sources/ShirSync/Resources/logo.png, buildPhase: resources }
+    dependencies: [{ package: ShirKosher }, { package: CLame }]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.shirmusic.sync, SWIFT_VERSION: "5.0", INFOPLIST_FILE: Info.plist, GENERATE_INFOPLIST_FILE: NO, TARGETED_DEVICE_FAMILY: "1,2" } }

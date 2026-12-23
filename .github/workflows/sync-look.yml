@@ -1,0 +1,41 @@
+name: Shir Sync pictures
+on: { push: { branches: ['lab-*'] } }
+permissions: { contents: read }
+concurrency: { group: shir-sync-look, cancel-in-progress: true }
+jobs:
+  look:
+    if: github.repository_owner == github.actor
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: xcodebuild -version
+      - run: brew install xcodegen
+      - name: Build
+        run: |
+          set -o pipefail
+          cd swift/ShirSync && xcodegen generate --spec project.yml
+          xcodebuild build -project ShirSync.xcodeproj -scheme ShirSync -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO IPHONEOS_DEPLOYMENT_TARGET=17.0 COMPILER_INDEX_STORE_ENABLE=NO 2>&1 | grep -E "error:|BUILD" | sort -u | head -60
+      - name: Run
+        run: |
+          set +e
+          O="$RUNNER_TEMP/out"; mkdir -p "$O"; L="$O/log.txt"; : > "$L"
+          U=$(xcrun simctl list -j devices available | python3 -c "
+          import json,sys
+          l=[x for r,v in sorted(json.load(sys.stdin)['devices'].items()) if 'iOS' in r for x in v if 'iPhone' in x['name'] and 'Duo' not in x['name']]
+          p=[x for x in l if x['name'].endswith('Pro')] or l
+          print(p[-1]['name'],file=sys.stderr); print(p[-1]['udid'])")
+          xcrun simctl boot "$U"; xcrun simctl bootstatus "$U" -b >/dev/null
+          xcrun simctl install "$U" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/ShirSync.app"
+          (xcrun simctl launch --console-pty "$U" com.shirmusic.sync -demo -file "$GITHUB_WORKSPACE/swift/ShirSync/test.m4a" > "$L" 2>&1 &)
+          sleep 5; D=$(xcrun simctl get_app_container "$U" com.shirmusic.sync data)
+          for i in $(seq 1 900); do
+            N=$(grep '^SHOT' "$L" | tail -1 | tr -d '\r' | cut -d' ' -f2); if [ -n "$N" ] && [ ! -f "$O/$N.png" ]; then xcrun simctl io "$U" screenshot "$O/$N.png" 2>/dev/null; touch "$D/Documents/shot-$N"; fi
+            grep -qE 'DEMO DONE|Terminating app|Fatal error' "$L" && break; [ $SECONDS -gt 1000 ] && break; sleep 0.3
+          done
+          xcrun simctl io "$U" screenshot "$O/end.png"; sleep 1
+          cp -R "$D/Documents/sent" "$O/sent"
+          tail -60 "$L"; ls ~/Library/Logs/DiagnosticReports | grep -i shir && cp ~/Library/Logs/DiagnosticReports/*hir* "$O/"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: look, path: "${{ runner.temp }}/out" }
