@@ -2,8 +2,9 @@ import NaturalLanguage
 import SwiftUI
 import Translation
 
-// Translated lyrics, a line under each line, made on the phone by iOS's own translator (free, private, works offline once
-// its language is downloaded; it knows Hebrew since iOS 27). Hebrew songs go to the phone's language, English ones to Hebrew.
+// Translated lyrics, a line under each line. Shir's own server translates the whole song together, so a line fits the ones
+// around it ("Creator of…", not "Creates…"). Without it (offline, signed out) iOS's own translator does it, line by line.
+// Hebrew songs go to the phone's language, English ones to Hebrew.
 
 @MainActor final class LyricsTranslation: ObservableObject {
     static let shared = LyricsTranslation()
@@ -42,6 +43,7 @@ import Translation
         guard possible, on, let r = LyricsStore.shared.current, let id = LyricsStore.shared.forId else { job = nil; busy = false; return }
         let key = Self.key(r, id)
         if done[key] != nil { busy = false; return }
+        if let kept = Self.kept(key) { done[key] = kept; busy = false; return }
         let all: [String]
         if let syn = r.synced, case let l = LRC.parse(syn), !l.isEmpty { all = l.map(\.text) } else { all = (r.plain ?? r.synced ?? "").components(separatedBy: "\n") }
         var seen = Set<String>()
@@ -58,7 +60,17 @@ import Translation
         }
         guard !todo.isEmpty else { return }
         busy = true
+        let song = Player.shared.current.flatMap { $0.id == id ? $0 : nil }
         looking = Task {
+            if let out = await Self.whole(todo, from, to, song) {
+                guard !Task.isCancelled else { return }
+                if done.count > 60 { done = [:] }
+                withAnimation(.easeOut(duration: 0.3)) { done[key] = out }
+                busy = false; asked = false; job = nil
+                Self.keep(out, key)
+                return
+            }
+            guard !Task.isCancelled else { return }
             guard let pair = await Self.pair(from, to) else {
                 guard !Task.isCancelled else { return }
                 fail("iOS's translator doesn't do \(Self.name(from)) to \(Self.name(to)) on this phone. Hebrew needs iOS 27."); return
@@ -67,6 +79,34 @@ import Translation
             job = Job(key: key, lines: todo, pair: pair)
         }
     }
+    /// Vowel points only confuse a translator.
+    private static func bare(_ s: String) -> String { s.replacingOccurrences(of: "[\u{0591}-\u{05C7}]", with: "", options: .regularExpression) }
+    /// The whole song at once, from Shir's server; nil if it can't right now.
+    private static func whole(_ lines: [String], _ from: String, _ to: String, _ song: Track?) async -> [String: String]? {
+        guard lines.count <= 250, let token = try? await Account.shared.token() else { return nil }
+        struct Answer: Decodable { var lines: [String] }
+        let code = { (c: String) in c == "iw" ? "he" : String(c.prefix { $0 != "-" }) }
+        var r = URLRequest(url: URL(string: "https://shir-translate.rsfrydenson.workers.dev/translate")!)
+        r.httpMethod = "POST"; r.timeoutInterval = 30
+        r.setValue("Bearer " + token, forHTTPHeaderField: "Authorization"); r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        r.httpBody = try? JSONSerialization.data(withJSONObject: ["from": code(from), "to": code(to), "title": song?.title ?? "", "artist": song?.artistLine ?? "", "lines": lines.map(bare)] as [String: Any])
+        let start = Date()
+        guard let (d, resp) = try? await URLSession.shared.data(for: r) else { return nil }
+        guard (resp as? HTTPURLResponse)?.statusCode == 200, let a = try? JSONDecoder().decode(Answer.self, from: d), a.lines.count == lines.count else {
+            Backend.shared.addLog("translate: server said \((resp as? HTTPURLResponse)?.statusCode ?? 0), using iOS's translator"); return nil
+        }
+        Backend.shared.addLog(String(format: "translate: %d lines together in %.1f s", lines.count, Date().timeIntervalSince(start)))
+        return Dictionary(zip(lines, a.lines).filter { !$0.1.isEmpty }, uniquingKeysWith: { a, _ in a })
+    }
+    // Kept on the phone, so a song is only translated once.
+    private static func file(_ key: String) -> URL {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("translations", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let to = Locale.preferredLanguages.first ?? "en"
+        return dir.appendingPathComponent(String((key + "|" + to).map { $0.isLetter || $0.isNumber || $0 == "-" ? $0 : "_" }.prefix(120)) + ".json")
+    }
+    private static func kept(_ key: String) -> [String: String]? { (try? Data(contentsOf: file(key))).flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } }
+    private static func keep(_ t: [String: String], _ key: String) { if let d = try? JSONEncoder().encode(t) { try? d.write(to: file(key), options: .atomic) } }
     private static func name(_ c: String) -> String { Locale(identifier: "en").localizedString(forLanguageCode: c) ?? c }
     private static func pair(_ from: String, _ to: String) async -> Pair? {
         guard #available(iOS 18.0, *) else { return nil }
