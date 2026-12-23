@@ -49,6 +49,8 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
         // Straight away: your own matches, plus whatever on screen still fits what's typed.
         let kept = local + hits.filter { matches($0, qn) }
         if !kept.isEmpty { hits = merged([], kept) }
+        let known = indexed(q)
+        if !known.isEmpty { hits = merged(hits, known) }
         waiting = true
         Task {
             if cached("suggest", q) == nil { try? await Task.sleep(nanoseconds: 60_000_000) }
@@ -59,7 +61,7 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
             guard g == gen else { return }
             suggestions = texts(names, got[0].texts)
             let quick = got.flatMap(allowed)
-            if !quick.isEmpty { hits = merged(submitted ? hits : local, ranked(quick, qn)) }
+            if !quick.isEmpty { hits = merged(submitted ? hits : local, ranked(quick + known, qn)) }
             // Full search only once typing pauses.
             try? await Task.sleep(nanoseconds: 220_000_000)
             guard g == gen else { return }
@@ -69,9 +71,10 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
             guard g == gen else { return }
             let more = ranked(full.compactMap { $0 }.flatMap(allowed), qn)
             // Nothing quick matched: what's on screen belongs to the previous words, so replace it.
-            hits = merged(quick.isEmpty && !submitted ? local : hits, more)
+            hits = merged(quick.isEmpty && !submitted ? local : hits, ranked(more + known, qn))
             if !submitted { waiting = false }
             await prepareTop(g)
+            if !submitted { await findAlbums(g) }
             if !submitted && hits.isEmpty { await findVersions(g) }
         }
     }
@@ -89,9 +92,10 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
             guard g == gen else { return }
             let more = ranked(full.compactMap { $0 }.flatMap(allowed), qn)
             let fits = hits.filter { matches($0, qn) }
-            hits = merged(fits, more)
+            hits = merged(fits, ranked(more + indexed(q), qn))
             waiting = false
             await prepareTop(g)
+            await findAlbums(g)
             await findVersions(g)
         }
     }
@@ -104,7 +108,7 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
         Task {
             let r = await fetch(type, q)
             guard g == gen, let r else { return }
-            hits = merged(hits, ranked(allowed(r), KosherWhitelist.normalize(q)))
+            hits = merged(hits, ranked(allowed(r) + (type == "album" ? indexed(q, 60) : []), KosherWhitelist.normalize(q)))
         }
     }
     func show(_ h: SearchHit) -> Bool {
@@ -112,6 +116,26 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
     }
     /// The kosher rules or switches changed: drop what's no longer allowed.
     func refilter() { hits = hits.filter(ok); versions = versions.map { Section(title: $0.title, songs: $0.songs.filter(k.ok)) }; suggestions = [] }
+
+    // MARK: Albums YouTube's search leaves out
+    /// From Shir's own list of every kosher singer's albums: at once, and also when YouTube ranks them too low to show.
+    private func indexed(_ q: String, _ n: Int = 12) -> [SearchHit] { AlbumIndex.shared.find(q, n, k.ok).map(SearchHit.album) }
+    /// Also looks through everything the likeliest singers have out, for albums newer than that list.
+    private func findAlbums(_ g: Int) async {
+        let q = query, t = AlbumIndex.words(q)
+        guard g == gen, t.joined().count >= 4 else { return }
+        // A singer's name: his page has it all.
+        if hits.contains(where: { if case let .artist(a) = $0 { AlbumIndex.words(a.name) == t } else { false } }) { return }
+        let songs = hits.compactMap { h -> Track? in if case let .song(s) = h { s } else { nil } }, albums = hits.compactMap { h -> AlbumItem? in if case let .album(a) = h { a } else { nil } }
+        let who = AlbumIndex.likely(songs, albums, q, 3).filter { k.ok(ArtistItem(id: $0.id, name: $0.name, thumb: "")) }
+        let found = await AlbumIndex.discographies(q, who, k.ok)
+        guard g == gen, !found.isEmpty else { return }
+        let have = Set(hits.map(\.id)), new = found.map(SearchHit.album).filter { !have.contains($0.id) }
+        guard !new.isEmpty else { return }
+        // Next to the albums already shown, so they aren't lost under a long list of songs.
+        let at = (hits.lastIndex { if case let .album(a) = $0 { (AlbumIndex.rank(a, q) ?? 9) < 2 } else { false } }).map { $0 + 1 } ?? hits.count
+        hits = merged(Array(hits[..<at]) + new, Array(hits[at...]))
+    }
 
     // MARK: Building the list
     private func ok(_ h: SearchHit) -> Bool { switch h { case let .artist(a): k.ok(a); case let .song(t): k.ok(t); case let .album(a): k.ok(a) } }
@@ -140,7 +164,8 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
                 let n = KosherWhitelist.normalize(a.name)
                 return n == qn ? 0 : n.hasPrefix(qn) ? 1 : m ? 2 : 5
             case .song: return m ? 3 : 6
-            case .album: return m ? 4 : 7
+            // An album you typed the name of comes before songs that only share the words.
+            case let .album(a): return a.kind != "Single" && (AlbumIndex.rank(a, query) ?? 9) < 2 ? 2 : m ? 4 : 7
             }
         }
         return list.enumerated().map { ($0.offset, score($0.element), $0.element) }
