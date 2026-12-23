@@ -261,7 +261,7 @@ struct Artwork: View {
     var body: some View {
         RemoteImage(url: artURL(url, size > 100 ? 544 : 226)) { $0.resizable().scaledToFill() } placeholder: { Color.white.opacity(0.08) }
             .frame(width: size, height: size)
-            .scaleEffect(round && betterPhoto(url) != nil ? 1.4 : 1, anchor: UnitPoint(x: 0.5, y: 0.18))   // an album cover in a circle: zoom in on the face
+            .scaleEffect(round && zoomPhoto(url) ? 1.4 : 1, anchor: UnitPoint(x: 0.5, y: 0.18))   // an album cover in a circle: zoom in on the face
             .clipShape(RoundedRectangle(cornerRadius: round ? size / 2 : max(6, size / 12)))
     }
 }

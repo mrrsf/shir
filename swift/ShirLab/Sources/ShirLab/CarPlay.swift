@@ -40,7 +40,7 @@ final class CarPlaySceneDelegate: UIResponder, CPTemplateApplicationSceneDelegat
         let k = key(s, size, round), scale = scale
         let px = Int(min(600, max(120, max(size.width, size.height) * scale)))
         guard let url = artURL(s, px), let src = await ImageStore.shared.load(url) else { return nil }
-        let zoom: CGFloat = round && betterPhoto(s) != nil ? 1.4 : 1      // an album cover in a circle: zoom in on the face
+        let zoom: CGFloat = round && zoomPhoto(s) ? 1.4 : 1      // an album cover in a circle: zoom in on the face
         let img = await Task.detached(priority: .userInitiated) { draw(src, size, scale, round, zoom) }.value
         cache.setObject(img, forKey: k, cost: Int(size.width * scale * size.height * scale) * 4)
         return img

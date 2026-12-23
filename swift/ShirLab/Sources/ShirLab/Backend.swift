@@ -91,12 +91,16 @@ struct AlbumPage: Codable { var title: String; var artists: [ArtistRef]; var yea
     private static let show: DateFormatter = { let f = DateFormatter(); f.calendar = Calendar(identifier: .gregorian); f.timeZone = TimeZone(identifier: "UTC"); f.dateStyle = .long; f.timeStyle = .none; return f }()
 }
 
-/// Artists whose official YouTube picture is only a letter: the picture to show instead, found by the old picture's
+/// Artists whose official YouTube picture is only a letter or the blank default one: the picture to show instead, found by the old picture's
 /// address so it works everywhere (search, artist page, recent searches, library).
 let artistPhotos = [
     "AIdro_kY7HNCIB1hMEbSkhx4bGBhrUZ1uiDvY4GknlXlCViV400":   // Itzik Dadya: cover of his album FOREVER
         "https://yt3.googleusercontent.com/s0H4wb5kixZVyI4s4O4-KFHEfN8ssAUeNmyXqm0yN0IZs4MgWfyIHwDoY52Nl6d4TFFCqiJJUowNlgcS",
+    "AIdro_nUXRKBadMWsWAh1tE7bjdsJTL0FpvOBs93W2Tt8VU":      // Abie Rotenberg: cover of Journeys, Vol. 5 (Raphael's choice)
+        "https://yt3.googleusercontent.com/K1wxz6kT6vif4PaHknHwUsYBK64dcRyposegmbrrxyhtq1gvObY7zFvd4hXziUJCWGXzCvVt_Ak3TaVQ3g",
 ]
+/// Covers with a face to zoom in on when they're shown in a circle.
+func zoomPhoto(_ s: String) -> Bool { s.contains("AIdro_kY7HNCIB1hMEbSkhx4bGBhrUZ1uiDvY4GknlXlCViV400") }
 func betterPhoto(_ s: String) -> String? { artistPhotos.first { s.contains($0.key) }?.value }
 
 /// Bigger artwork from a YouTube thumbnail URL (they come in at 60px).

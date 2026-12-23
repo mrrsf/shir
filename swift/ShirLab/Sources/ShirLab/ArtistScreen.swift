@@ -123,6 +123,14 @@ struct AllSongsView: View {
     }
 }
 
+/// No dimmed bar over the top of a page that starts with a picture (iOS 26 puts one over anything under the bar).
+struct NoTopEdge: ViewModifier {
+    let hidden: Bool
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) { content.scrollEdgeEffectHidden(hidden, for: .top) } else { content }
+    }
+}
+
 struct ArtistView: View {
     let id: String; let name: String
     @ObservedObject var k = Kosher.shared
@@ -135,6 +143,10 @@ struct ArtistView: View {
     @LabState private var rel = ReleaseFilter.all
     @Environment(\.horizontalSizeClass) private var hsc
     var headerH: CGFloat { hsc == .regular ? 460 : 380 }
+    /// The Duo's status column: the picture runs on under it.
+    @LabState private var side: CGFloat = 0
+    /// The big name has scrolled away, so the bar says it.
+    @LabState private var past = false
 
     var body: some View {
         ScrollView {
@@ -145,8 +157,11 @@ struct ArtistView: View {
         }
         .coordinateSpace(name: "artistScroll")
         .ignoresSafeArea(.container, edges: .top)
+        .modifier(NoTopEdge(hidden: !past))
+        .scrollClipDisabled()
         .background(th.surface)
-        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.trailing } action: { side = $0 }
+        .navigationTitle(past ? name : "").navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .task {
             if page == nil, let c = Backend.shared.cachedArtist(id) { page = c }
@@ -174,9 +189,9 @@ struct ArtistView: View {
                 let pull = max(0, g.frame(in: .named("artistScroll")).minY)
                 RemoteImage(url: artURL(p.thumb, 1080)) { img in
                     // Keep the top of the photo (where the face is) instead of the middle.
-                    img.resizable().scaledToFill().frame(width: g.size.width, height: headerH + pull, alignment: .top)
+                    img.resizable().scaledToFill().frame(width: g.size.width + side, height: headerH + pull, alignment: .top)
                 } placeholder: { th.container }
-                    .frame(width: g.size.width, height: headerH + pull, alignment: .top).clipped()
+                    .frame(width: g.size.width + side, height: headerH + pull, alignment: .top).clipped()
                     .overlay(LinearGradient(colors: [.clear, th.surface.opacity(0.35), th.surface], startPoint: .center, endPoint: .bottom))
                     .overlay(alignment: .bottomLeading) {
                         Text(me.name).font(.system(size: 44, weight: .heavy)).lineLimit(2).minimumScaleFactor(0.6)
@@ -184,6 +199,7 @@ struct ArtistView: View {
                     }
                     .offset(y: -pull)
             }.frame(height: headerH)
+            .onGeometryChange(for: Bool.self) { $0.frame(in: .named("artistScroll")).maxY < 90 } action: { past = $0 }
 
             HStack(spacing: 14) {
                 Button { lib.toggleFollow(me) } label: {
