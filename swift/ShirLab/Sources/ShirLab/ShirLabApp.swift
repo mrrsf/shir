@@ -10,6 +10,7 @@ struct ShirApp: App {
         WatchLink.shared.start()
         Lab.start()
         ShirWidgetStore.start()
+        Task { @MainActor in try? await Task.sleep(nanoseconds: 5_000_000_000); Made.shared.refreshIfNeeded() }
         Task { @MainActor in          // Musixmatch ready before the first song asks for its words
             await Backend.shared.waitReady()
             if MusixmatchAuth.shared.login != nil { await MusixmatchAPI.shared.warmUp() }

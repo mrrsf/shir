@@ -4,7 +4,7 @@ import ShirKosher
 
 let gold = Color(red: 0.88, green: 0.75, blue: 0.53)
 
-enum Route: Hashable { case artist(String, String), guide(String, String), album(String), songAlbum(Track), playlist(String), liked, downloads, recent, theme(String, String), discography(String, [AlbumItem]), allSongs(String, [Track]), mix(String), station(String, [Track]), seeAll(String) }
+enum Route: Hashable { case artist(String, String), guide(String, String), album(String), songAlbum(Track), playlist(String), liked, downloads, recent, theme(String, String), discography(String, [AlbumItem]), allSongs(String, [Track]), mix(String), station(String, [Track]), seeAll(String), made(String) }
 
 /// One navigation path per tab, so anything (player, mini player) can open an artist page.
 @MainActor final class Nav: ObservableObject {
@@ -91,6 +91,7 @@ struct HomePlan {
             switch p {
             case let .song(t): used.insert(key(.song(KosherSong(id: t.id, title: t.title, artists: t.artists.map(\.name)))))
             case let .album(a): used.insert(key(.album(KosherAlbum(id: a.id, title: a.title, artists: a.artists.map(\.name)))))
+            case .list: break
             }
         }
         // "New" means out this year or last year: the feed's list is the newest of a few artists' albums, which can be years old.
@@ -373,6 +374,7 @@ struct SongCard: View {
         case let .allSongs(name, songs): if Theme.shared.style == .appleMusic { AMSongsPage(title: name, songs: songs) } else { AllSongsView(name: name, songs: songs) }
         case let .seeAll(title): AMSeeAllPage(title: title)
         case let .station(artist, songs): AMStationPage(artist: artist, seeds: songs)
+        case let .made(id): MadePage(id: id)
         case let .mix(id): if Theme.shared.style == .appleMusic { AMMixPage(id: id) } else { MixPage(id: id) }
         case let .playlist(id): if Theme.shared.style == .appleMusic { AMPlaylistPage(id: id) } else if Theme.shared.style == .spotify { SpotifyPlaylistPage(id: id) } else { PlaylistView(id: id) }
         case .liked: if Theme.shared.style == .appleMusic { AMListPage(kind: .liked) } else if Theme.shared.style == .spotify { SpotifyListPage(kind: .liked) } else { TrackListView(title: "Liked songs") { Library.shared.liked } }
@@ -535,6 +537,9 @@ struct SettingsView: View {
                 Picker("Theme", selection: Binding(get: { Theme.shared.style }, set: { Theme.shared.setStyle($0) })) {
                     ForEach(Theme.Style.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
+            }
+            Section(footer: Text("On Shir's own mixes, stations and playlists.")) {
+                Toggle("Shir logo in the corner", isOn: $prefs.cornerLogo)
             }
             Section(header: Text("App icon")) { AppIconPicker() }
             Section(footer: Text("Off by default. When on, songs by female vocalists are shown too.")) {

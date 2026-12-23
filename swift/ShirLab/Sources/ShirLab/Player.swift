@@ -306,7 +306,7 @@ final class Player: ObservableObject {
         streamJob = nil; longId = nil; longSong = nil; streamLoader = nil; retriedId = nil
         time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; loading = false; isPlaying = true; loadingSince = Date()
         videoOn = false; watching = nil
-        Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t); PlayLog.shared.newPlay(t)
+        remember(t); ShirActivity.shared.onTrackChanged(t); PlayLog.shared.newPlay(t)
         updateNowPlaying()
         songStarted(t)
         prefetchAhead(); fillRadioIfNeeded()
@@ -422,8 +422,16 @@ final class Player: ObservableObject {
     }
 
     // MARK: Queue control
-    func play(_ tracks: [Track], at i: Int = 0) {
+    /// The station or playlist being played, for Recently Played.
+    private var source: PlayedList?, sourceIds = Set<String>()
+    private func remember(_ t: Track) {
+        let l = source.flatMap { $0.kind == "station" || sourceIds.contains(t.id) ? $0 : nil }
+        Library.shared.played(t, from: l)
+        Library.shared.addRecent(t)
+    }
+    func play(_ tracks: [Track], at i: Int = 0, from list: PlayedList? = nil) {
         guard !tracks.isEmpty else { return }
+        source = list ?? PlayedList.of(tracks); sourceIds = source == nil ? [] : Set(tracks.map(\.id))
         queue = tracks; index = max(0, min(i, tracks.count - 1)); radioFor = nil
         start()
     }
@@ -431,6 +439,7 @@ final class Player: ObservableObject {
     /// Start a queue at a given song and position (used when playback moves here from another device).
     func play(_ tracks: [Track], at i: Int, from t: Double, playing: Bool) {
         guard !tracks.isEmpty else { return }
+        source = nil
         queue = tracks; index = max(0, min(i, tracks.count - 1)); radioFor = nil
         if t > 1, let c = current { resumeAt = (c.id, t) }
         start()
@@ -453,11 +462,11 @@ final class Player: ObservableObject {
     }
     /// Song radio: replaces what's coming up with kosher songs like the one playing.
     /// Plays a station: its first songs at once, then the similar artists' mixed in between as soon as they're found.
-    func playStation(_ seeds: [Track], more: @escaping @MainActor () async -> [Track]) {
+    func playStation(_ seeds: [Track], artist: String, more: @escaping @MainActor () async -> [Track]) {
         guard !seeds.isEmpty else { return }
         let start = seeds.shuffled(), ids = start.map(\.id)
         shuffle = false; radio = true
-        play(start)
+        play(start, from: PlayedList(kind: "station", ref: artist, title: "\(artist) & Similar Artists", songs: Array(seeds.prefix(30))))
         Task {
             let found = await more()
             // Still this station? (You may have picked something else meanwhile.)
@@ -603,7 +612,7 @@ final class Player: ObservableObject {
         player.automaticallyWaitsToMinimizeStalling = false
         videoOn = t.videoType == "video" && !auto && watching == t.id && Prefs.shared.musicVideos
         if t.videoType == "video" { if videoOn { startVideo(t, again: again) } else { startSong(for: t, auto: auto) }; return }
-        if !again { Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t); PlayLog.shared.newPlay(t) }
+        if !again { remember(t); ShirActivity.shared.onTrackChanged(t); PlayLog.shared.newPlay(t) }
         updateNowPlaying()
         songStarted(t)
         let t0 = Date()
@@ -662,7 +671,7 @@ final class Player: ObservableObject {
 
     private struct VideoLink: Codable { var url: String; var duration: Double }
     private func startVideo(_ t: Track, again: Bool) {
-        if !again { Library.shared.addRecent(t); ShirActivity.shared.onTrackChanged(t); PlayLog.shared.newPlay(t) }
+        if !again { remember(t); ShirActivity.shared.onTrackChanged(t); PlayLog.shared.newPlay(t) }
         updateNowPlaying()
         let t0 = Date()
         loadTask = Task { [weak self] in

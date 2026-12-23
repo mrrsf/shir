@@ -90,6 +90,7 @@ struct SpotifyHome: View {
                             ForEach(plays) { x in
                                 switch x {
                                 case let .album(a): SpAlbumCard(a: a)
+                                case let .list(l): SpListCard(l: l)
                                 case let .song(t): SpSongCard(t: t, list: list, i: list.firstIndex { $0.id == t.id } ?? 0)
                                 }
                             }
@@ -102,6 +103,10 @@ struct SpotifyHome: View {
                     if !plan.latest.isEmpty { SpShelf(title: "New releases for you") { ForEach(plan.latest) { SpAlbumCard(a: $0) } } }
                     if !plan.picks.isEmpty { SpShelf(title: "Made for you") { ForEach(Array(plan.picks.enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: plan.picks, i: i) } } }
                     if !plan.top.isEmpty { SpShelf(title: "Top songs") { ForEach(Array(plan.top.enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: plan.top, i: i) } } }
+                    ForEach(Made.shared.shelves) { s in
+                        let e = Made.shared.entries(s)
+                        if e.count >= 3 { SpShelf(title: s.title) { ForEach(e) { x in switch x { case let .album(a): SpAlbumCard(a: a); case let .list(l): SpListCard(l: l); default: EmptyView() } } } }
+                    }
                     if !plan.albums.isEmpty { SpShelf(title: "Popular albums") { ForEach(plan.albums) { SpAlbumCard(a: $0) } } }
                     ForEach(plan.mixes, id: \.title) { m in
                         SpShelf(title: m.title) { ForEach(Array(m.songs.enumerated()), id: \.offset) { i, t in SpSongCard(t: t, list: m.songs, i: i) } }

@@ -53,6 +53,7 @@ struct AMHome: View {
     @ObservedObject var lib = Library.shared
     @ObservedObject var mixes = Mixes.shared
     @ObservedObject var guides = GuideStore.shared
+    @ObservedObject var made = Made.shared
     var body: some View {
         GeometryReader { g in
             let sz = AMSize(width: g.size.width), card = sz.card(height: g.size.height)
@@ -83,9 +84,10 @@ struct AMHome: View {
                         }
                         if !lib.recent.isEmpty {
                             let plays = lib.jumpBackIn, list = plays.compactMap(\.track)
-                            let entries: [AMEntry] = plays.map { x in switch x { case let .album(a): .album(a); case let .song(t): .song(t, list) } }
+                            let entries: [AMEntry] = plays.map { x in switch x { case let .album(a): .album(a); case let .song(t): .song(t, list); case let .list(l): .list(l) } }
                             AMShelf(title: "Recently Played", all: entries) { ForEach(entries) { AMTile(e: $0, width: card) } }
                         }
+                        if let d = self.made.shelves.first { decade(d, card) }
                         if !plan.latest.isEmpty {
                             let e = plan.latest.map { AMEntry.album($0) }
                             AMShelf(title: "New Releases", all: e) { ForEach(e) { AMTile(e: $0, width: card) } }
@@ -98,6 +100,7 @@ struct AMHome: View {
                             let e = plan.albums.map { AMEntry.album($0) }
                             AMShelf(title: "Popular Albums", all: e) { ForEach(e) { AMTile(e: $0, width: card) } }
                         }
+                        ForEach(self.made.shelves.dropFirst()) { decade($0, card) }
                         ForEach(plan.mixes, id: \.title) { m in
                             let e = m.songs.map { AMEntry.song($0, m.songs) }
                             AMShelf(title: m.title, all: e) { ForEach(e) { AMTile(e: $0, width: card) } }
@@ -153,6 +156,10 @@ struct AMHome: View {
         return [all[day % all.count], all[(day + 3) % all.count]]
     }
     /// Up to four artists from the picks, each with their songs and photo, for the station cards.
+    @ViewBuilder func decade(_ s: MadeShelf, _ card: CGFloat) -> some View {
+        let e = made.entries(s)
+        if e.count >= 3 { AMShelf(title: s.title, all: e) { ForEach(e) { AMTile(e: $0, width: card) } } }
+    }
     static func stations(_ picks: [Track], _ h: KosherHomeFeed.Content) -> [(artist: String, photo: String?, songs: [Track])] {
         var order: [String] = [], by: [String: [Track]] = [:]
         for t in picks { guard let a = t.artists.first?.name else { continue }; if by[a] == nil { order.append(a) }; by[a, default: []].append(t) }

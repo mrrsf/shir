@@ -470,6 +470,7 @@ struct AMThemePage: View {
             if let a = songs.first?.art { Artwork(url: a, size: w) } else { AMMixArt(hue: Double(abs(title.hashValue % 100)) / 100) }
         }
         .modifier(AMTint(thumb: songs.first?.thumb, tint: $tint))
+        .onChange(of: songs.count, initial: true) { _, _ in PlayedList.open = PlayedList(kind: "theme", ref: query, title: title, hue: Double(abs(title.unicodeScalars.reduce(0) { $0 &+ Int($1.value) }) % 100) / 100, songs: songs) }
         .task {
             guard !loaded else { return }
             await loadThemeSongs(title: title, query: query) { more in withAnimation(.easeOut(duration: 0.25)) { songs += more } }
@@ -558,6 +559,7 @@ struct AMStationPage: View {
             if let a = seeds.first?.art { Artwork(url: a, size: w) } else { AMSymbolArt(symbol: "music.note") }
         }
         .modifier(AMTint(thumb: seeds.first?.thumb, tint: $tint))
+        .onChange(of: similar.count, initial: true) { _, _ in PlayedList.open = PlayedList(kind: "station", ref: artist, title: "\(artist) & Similar Artists", songs: seeds + similar) }
         .task {
             guard !loaded else { return }
             Backend.shared.prepare(seeds)
@@ -583,9 +585,9 @@ struct AMSongsPage: View {
 
 /// One tile on a shelf or a "see all" page.
 enum AMEntry: Identifiable {
-    case album(AlbumItem), song(Track, [Track]), artist(ArtistItem), mix(PersonalMix)
+    case album(AlbumItem), song(Track, [Track]), artist(ArtistItem), mix(PersonalMix), list(PlayedList)
     var id: String {
-        switch self { case let .album(a): "a" + a.id; case let .song(t, _): "s" + t.id; case let .artist(a): "r" + a.id; case let .mix(m): "m" + m.id }
+        switch self { case let .album(a): "a" + a.id; case let .song(t, _): "s" + t.id; case let .artist(a): "r" + a.id; case let .mix(m): "m" + m.id; case let .list(l): "l" + l.id }
     }
 }
 
@@ -624,6 +626,7 @@ struct AMTile: View {
         case let .album(a): AMAlbumCard(a: a, width: width)
         case let .song(t, list): AMSongLink(t: t, list: list, width: width)
         case let .artist(a): AMArtistCard(a: a, width: width)
+        case let .list(l): AMListTile(l: l, width: width)
         case let .mix(m):
             NavigationLink(value: Route.mix(m.id)) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -642,12 +645,16 @@ struct AMTile: View {
 /// Shir's own mark and name in a Top Picks card's corner.
 struct ShirMark: View {
     private static let mark = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAGAAAABZCAQAAABr5OnWAAAI60lEQVR42u2cbYwVVxnHf+fMXXd5K5YoLe8t7yRtVWxpKqkg1ShGP4kgvtDWpGoMajQhTUyMECMfWjFNsP0giE2T2gbbFLU1abU2KWhqNcgWukRaqMoSKGEppS7sMvecvx9m7t27uzN3ZnbnbiXhzLede855/s/beZ4zz7NGDBoWgwPa+QirWMZsrmEiPZzkIE/zO/qweMZmBDgArmclK1jMdKbiOM2/2ctT7AcsHjU+gRBapK06rKTxitYKWdHyx8oItelzelrnEijp06OaI2QHphhZoXnapf74R05OXl6Sl1NVTpK0pQ60dU+0/lr9o05JVU5eqtMiSSd0oxhAjNB39JYkKYyJHTqcQkl3tRhCReh6/bZOuk+k5ZKk1zVlgPyr9OuY+OQJNQhexzVBRqaF3F+tN6W6zNNGKGlrjfz36yVJl5oSr1iE0qqWyaAitEEuJq/5cPI6HOn+JL0cCyV7hPLaGG/VCu5/PtbzfCO0WDy7uIWQttwOzrfMbd7Iw3iEzTlHFseXWEM1N/kBhiOASibfIAJ2Mj43+QKOWiaypQhi4Cz7WyAFi+eLLKNKUEAP9lrWMa8AAIfhSc4SlCwBg8eyEWEKzKmyAz0jHx8MyuGBvC5ofnzolXvyogUKYy+XZ1QlPSosizG5+e8xbOb1FsRDBlhMBZ9TAsJyinsxlkm5NxEB/TyGKd2AIwBXo9wrOwx/ohtrOVuQnPYWkB85h9OYAhYQRc5Y/owppBAqyFlLQCV+glRl9cB+zhdcX2D5KX0FIeQ/mCoIj6MaPw4PVBL4LCqcZieWsNgmFV7lezwEVLEFRZh1qjogYDELuI7ptHGaYxziVarxsTVUqy2bWc6tuJp65JNCIPRVnWmIvNOiQC+pT/MzU5ra25X6mbqGuOhQL+kuGZEQzRqhKdpd3y2ixadGoo8JBbUNZ2iLOuupjEYBIIpS12lfg8euKlSosA7mOU1NXCUCtVpPqDszpIwBGDVmnwuZyhzaOMEO5uCHmJww9HNDk3PAYPDcwv2sAIQbppZCONp4mY/Tm+A2TWzGk5nPNKbRwyK2DqMEqlR4nPUEA9gHx/dd0jBFypJAlORsUn9mMtIv6UepOUUwaP1PxKfucAk8LhTYOmci0wkImrq75kdRhV3cRxsuY4UKng2MwyWaqsNjCAjoIGBC1mEw2Bs7HNVYoYr6e8OvuJsQMuNJi2EGC2LYyR6+RonPcqNlBcOO7azJnRaJgElNABTYuCyvv4aNudMiYblETxlpUWUEmp4Uy09iW8G0qJs3ygBgS1EfsYHZuEJh+TP0l5EWFQWglEBsfYFcKgrLt5eTV9tRq5BFvI8lBdOibbxGUEYIWY4RX8PkAlcyAd38uKy0qBwAYcGT4236C2RfLQYg4DinChEUlMS4kgAEXOTJ+MNI3jn6/wEQRalb6aaNsCX5cssBeAxnWM1R2jBxAunijCz/cfgungPgsRziVh7gbJzCBwS5rwjHNJRIl4Klh+9yH7eznOlcS0gvny7PWFsNIFIky0l2szv+yxROxxZyWQCIYvgoLxDgee/lpEIMyuyiAMNdLl7oXR1XAFwBMLoo7IoErgAYawAh/4UxjTl98ze2YLzYwZRyo8nMMSmVYT2ATQNwMfXknjjGOjKruApZoDsBd5RzTRtjy5mR+uZNQDZFfc6ket5FY6z/C1JV/ESaBAw0ufb74JgZscHTzpJEKus02hQ+HyH5EguWUkm51y8fACxkdgIlwnKR480AdCV81omC5AUsGSM/ZIHbsVQTAMBJjgM+DcAbnEr8euywrB61GSu3BXwmkVkCDhJikwkRlvMcSNzIAGuwY5CsWDyzWJHILAF/id7YVOG9mAggQNzMh6Hldw4WWM/4RHsLEHuJSw3SRPw8SiTSYfhWy/2QwdHO11IUyPAfOiMls6k3DJ38M9EKAsRaFiUaeXkjQHyBeYkfTRzwRy5En0fSJBAQsicxlIq88+aWXpcYPOP4QcoeFupXNzSrd7ipXq88vNzLa2XT4lcrNEfVhBIyJ6lLlcRqicby182JH7ij+UfVUasdTq/fsRxkXyyw4RwyPMS4Fp0HAVVu4t6Ub24eeIQ+bFZKaRDbUwi0OJawDVf6vVLEknYepiOx+EcE9PLLBg+ZKkYjo3YdTq1prNWxt5WsQhWhHSnqE+36i0blzSrEvjN1Ka+qLmplCoSRAqgIfT+19NvLqU+LGss+mwEwsmrTwVQITtJ53ZYIIQtAkADAqCL0jdT9IlgPDnYeeWr50xd0ks7pY0KVIeQUB2BlhTbFPi6N/2c1fXDZbZ6C+CcyIPTqKw21WiMDEKnUT+KugHT+f3Oo887TjDNDPXKpBUzR3x9Qx6BSpSIAolmz9WwT7kcsfFHB0LMnX1PCl5t2VER+ar9WNJCTD4CpQ75bpzL2cDqvhcOrxfK2hezMaAqJSP255sf8f49shheyddNfoefrazQr8rsz6ezPA8DIapz+lrFFpErv6EF9KJ7XDICNWbNav6kHJ83J357c9pK/OH6OTmVAqL2t6jl9XbM1K7Gc3kk6qA4t1Q/VOWheM/KfVaAg6eQo0p6zVG8n1DIm2YMkXdCh1N++U+8UdJm9C6GkA5qc1rNQrEHqDvVm8isCkaelIszRqxRK6tLM9GLboj1ed+h8DgjKaKXK22YVSjqkmc0C9+JtajfrZK42tdEOr1DSC5ravOluJJ128/T3TL8x2hFJ6BGNyyo1H1m33UTtyuE9Rj5CSaE2DaqFLw1Abcl79FaOhs3iI2JKp5bXu4pLB1ArFV+op+ItXWnER22g92tC3nbT0TctHyoFhK+v8HstGxbbtgRALYIfr2/rSN1vuBEZbM2n7dNnY+JzdyuX0zw+Ufforw3uL5+HcqrWSe/XHn2ygS25H6PR3yIEVAH4KOv4FHPrtwUexTcLdtCliBCm4dqykz3spouoiL/gtbFROVchtY0ncBurWMENXJU56ySv8AJ/4ACegX8IwbsBoAZi4BrsWubzAeZyHTO5mrkxvy/wGr38i2Mco5NjnKt/+/QjLUP+H4TzWn2V3NcZAAAAAElFTkSuQmCC").flatMap { UIImage(data: $0) }?.withRenderingMode(.alwaysTemplate)
+    var small = false
+    @ObservedObject var prefs = Prefs.shared
     var body: some View {
-        HStack(spacing: 3) {
-            if let m = Self.mark { Image(uiImage: m).resizable().scaledToFit().frame(height: 14) }
-            Text("shir").font(.system(size: 15, weight: .heavy)).fontWidth(.expanded)
+        if prefs.cornerLogo {
+            HStack(spacing: small ? 2 : 3) {
+                if let m = Self.mark { Image(uiImage: m).resizable().scaledToFit().frame(height: small ? 10.5 : 14) }
+                Text("shir").font(.system(size: small ? 11.5 : 15, weight: .heavy)).fontWidth(.expanded)
+            }
+            .foregroundStyle(.white).fixedSize().padding(.top, small ? 8 : 11).padding(.trailing, small ? 9 : 13).accessibilityHidden(true)
         }
-        .foregroundStyle(.white).fixedSize().padding(.top, 11).padding(.trailing, 13).accessibilityHidden(true)
     }
 }
 
@@ -733,7 +740,7 @@ struct AMStationCard: View {
         .task(id: artist) { await stations.findFaces(artist, photo: photo, seeds: songs) }
         .accessibilityHint("Plays the station")
     }
-    private func play() { let (a, s) = (artist, songs); Player.shared.playStation(s) { await Stations.shared.similar(a, seeds: s) } }
+    private func play() { let (a, s) = (artist, songs); Player.shared.playStation(s, artist: a) { await Stations.shared.similar(a, seeds: s) } }
 }
 
 /// A four-pointed star drawn as a line, like the Music app's mood cards.

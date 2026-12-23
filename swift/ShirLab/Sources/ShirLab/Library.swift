@@ -8,8 +8,8 @@ struct Playlist: Codable, Identifiable, Hashable {
 
 /// One tile in "Jump back in".
 enum RecentPlay: Identifiable {
-    case song(Track), album(AlbumItem)
-    var id: String { switch self { case let .song(t): t.id; case let .album(a): a.id } }
+    case song(Track), album(AlbumItem), list(PlayedList)
+    var id: String { switch self { case let .song(t): t.id; case let .album(a): a.id; case let .list(l): l.id } }
     var track: Track? { if case let .song(t) = self { t } else { nil } }
 }
 
@@ -57,6 +57,23 @@ final class Library: ObservableObject {
 
     func addRecent(_ t: Track) { recent.removeAll { $0.id == t.id }; recent.insert(t, at: 0); if recent.count > 50 { recent.removeLast(recent.count - 50) } }
 
+    // Which station or playlist a recent song was played from.
+    private struct Origins: Codable { var from: [String: String] = [:]; var lists: [String: PlayedList] = [:] }
+    private static let originsFile = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("playedLists.json")
+    private var origins = (try? Data(contentsOf: Library.originsFile)).flatMap { try? JSONDecoder().decode(Origins.self, from: $0) } ?? Origins()
+    /// Called just before the song goes to the front of the recent ones.
+    func played(_ t: Track, from l: PlayedList?) {
+        let was = origins.from[t.id]
+        origins.from[t.id] = l?.id
+        if let l { origins.lists[l.id] = l }
+        guard l != nil || was != nil else { return }
+        let ids = Set(recent.map(\.id)).union([t.id])
+        origins.from = origins.from.filter { ids.contains($0.key) }
+        let used = Set(origins.from.values)
+        origins.lists = origins.lists.filter { used.contains($0.key) }
+        if let d = try? JSONEncoder().encode(origins) { try? d.write(to: Self.originsFile, options: .atomic) }
+    }
+
     /// "Jump back in": what you played lately, newest first. Two or more songs from one album show as that album, once.
     var jumpBackIn: [RecentPlay] {
         func cover(_ t: Track) -> String { String(t.thumb.prefix { $0 != "=" }) }
@@ -66,9 +83,11 @@ final class Library: ObservableObject {
         for t in recent where !t.thumb.isEmpty { if let a = own(t), !a.name.isEmpty, byCover[cover(t)] == nil { byCover[cover(t)] = a } }
         let albums = recent.map { own($0) ?? ($0.thumb.isEmpty ? nil : byCover[cover($0)]) }
         var groups: [String: [Track]] = [:], names: [String: String] = [:]
-        for (t, a) in zip(recent, albums) { if let a { groups[a.id, default: []].append(t); if !a.name.isEmpty, names[a.id] == nil { names[a.id] = a.name } } }
+        for (t, a) in zip(recent, albums) where origins.from[t.id] == nil { if let a { groups[a.id, default: []].append(t); if !a.name.isEmpty, names[a.id] == nil { names[a.id] = a.name } } }
         var out: [RecentPlay] = [], done = Set<String>()
         for (t, a) in zip(recent, albums) {
+            // Played from a station or playlist: that shows, once, instead of its songs.
+            if let l = origins.from[t.id].flatMap({ origins.lists[$0] }) { if done.insert(l.id).inserted { out.append(.list(l)) }; continue }
             guard let a, let g = groups[a.id], g.count > 1, let name = names[a.id] else { out.append(.song(t)); continue }
             guard done.insert(a.id).inserted else { continue }
             // The artist who's on all of them (guests come and go from song to song).

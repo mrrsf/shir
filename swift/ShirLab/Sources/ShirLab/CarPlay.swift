@@ -314,6 +314,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         add("Jump back in", plays.compactMap { x in
             switch x {
             case let .album(a): .album(a)
+            case let .list(l): .mix(l.title, l.songs.filter(k.ok))
             case let .song(t): played.firstIndex { $0.id == t.id }.map { .song(played, $0) }
             }
         })
