@@ -351,9 +351,12 @@ struct LyricsFull: View {
     static let open = "arrow.up.left.and.arrow.down.right"
     @ObservedObject var p = Player.shared
     @ObservedObject var s = LyricsStore.shared
+    /// Pinched bigger or smaller; remembered.
+    @LabState private var zoom = min(2.4, max(0.5, UserDefaults.standard.object(forKey: "lyricsZoom") as? Double ?? 1))
+    @LabState private var zoomFrom: Double?
     var body: some View {
         GeometryReader { g in
-            let size = min(46, max(28, min(g.size.width, g.size.height * 1.3) * 0.072))
+            let size = min(46, max(28, min(g.size.width, g.size.height * 1.3) * 0.072)) * zoom
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     GlassCircle(icon: "arrow.down.right.and.arrow.up.left", label: "Leave full screen", size: 46) { FullStage.shared.close() }
@@ -365,6 +368,14 @@ struct LyricsFull: View {
                 }.padding(.horizontal, 20).padding(.top, 8).padding(.bottom, 6)
                 words(size, height: g.size.height)
                     .frame(maxWidth: 900).padding(.horizontal, 24).frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(MagnifyGesture(minimumScaleDelta: 0.03)
+                        .onChanged { v in
+                            let from = zoomFrom ?? zoom; if zoomFrom == nil { zoomFrom = zoom }
+                            let z = (min(2.4, max(0.5, from * v.magnification)) * 40).rounded() / 40      // small steps, so the words aren't laid out again for nothing
+                            if z != zoom { zoom = z }
+                        }
+                        .onEnded { _ in zoomFrom = nil; UserDefaults.standard.set(zoom, forKey: "lyricsZoom") })
             }
             .overlay(alignment: .bottomTrailing) { HStack(alignment: .bottom, spacing: 12) { SingNote().padding(.bottom, 14); SingButton() }.padding(20) }
         }
@@ -489,6 +500,7 @@ struct SyncedLyrics: View {
                 guard c != cur else { return }
                 withAnimation(.spring(response: 0.45, dampingFraction: 0.95)) { cur = c; if !free { proxy.scrollTo(max(c, 0), anchor: spot) } }
             }
+            .onChange(of: centred) { _, _ in if !free { proxy.scrollTo(max(cur, 0), anchor: spot) } }       // pinched: stay on the line being sung
             .onAppear { cur = Self.line(lines, Player.shared.time + LyricsStore.shared.shift); proxy.scrollTo(max(cur, 0), anchor: spot) }
         }
     }

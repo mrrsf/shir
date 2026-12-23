@@ -452,6 +452,26 @@ final class Player: ObservableObject {
         queue = [c]; index = 0; radioFor = c.id
     }
     /// Song radio: replaces what's coming up with kosher songs like the one playing.
+    /// Plays a station: its first songs at once, then the similar artists' mixed in between as soon as they're found.
+    func playStation(_ seeds: [Track], more: @escaping @MainActor () async -> [Track]) {
+        guard !seeds.isEmpty else { return }
+        let start = seeds.shuffled(), ids = start.map(\.id)
+        shuffle = false; radio = true
+        play(start)
+        Task {
+            let found = await more()
+            // Still this station? (You may have picked something else meanwhile.)
+            guard !found.isEmpty, let cur = current, ids.contains(cur.id), queue.count >= ids.count, Array(queue.prefix(ids.count)).map(\.id) == ids else { return }
+            let done = Array(queue.prefix(index + 1)), have = Set(done.map(\.id))
+            var own = Array(start.dropFirst(index + 1)), others = found.filter { !have.contains($0.id) && !ids.contains($0.id) }.shuffled(), rest: [Track] = []
+            while !own.isEmpty || !others.isEmpty {
+                for _ in 0..<2 where !others.isEmpty { rest.append(others.removeFirst()) }
+                if !own.isEmpty { rest.append(own.removeFirst()) }
+            }
+            queue = done + rest
+            prefetchAhead()
+        }
+    }
     func startSongRadio() {
         guard let t = current else { return }
         Task {

@@ -479,6 +479,74 @@ struct AMThemePage: View {
     }
 }
 
+/// What's behind the "<artist> & Similar Artists" cards: whose faces go on them, and the similar artists' songs.
+@MainActor final class Stations: ObservableObject {
+    static let shared = Stations()
+    struct Face: Codable, Hashable { var id: String; var name: String; var photo: String }
+    private struct Kept: Codable { var at: Date; var faces: [Face] }
+    /// The artist first, then similar ones, all through the kosher filter. Kept for two weeks.
+    @Published private var faces: [String: Kept] = (UserDefaults.standard.data(forKey: "stationFaces")).flatMap { try? JSONDecoder().decode([String: Kept].self, from: $0) } ?? [:]
+    private var asking: Set<String> = []
+    private var songs: [String: [Track]] = [:]
+    private func key(_ a: String) -> String { KosherWhitelist.normalize(a) }
+
+    func faces(_ artist: String) -> [Face] {
+        let k = Kosher.shared
+        return (faces[key(artist)]?.faces ?? []).enumerated().filter { $0.offset == 0 || k.ok(ArtistItem(id: $0.element.id, name: $0.element.name, thumb: "")) }.map(\.element)
+    }
+    func findFaces(_ artist: String, photo: String?, seeds: [Track]) async {
+        let n = key(artist)
+        if let f = faces[n], f.faces.count >= 3, Date().timeIntervalSince(f.at) < 14 * 86400 { return }
+        guard asking.insert(n).inserted else { return }
+        defer { asking.remove(n) }
+        await Backend.shared.waitReady()
+        try? await Task.sleep(nanoseconds: 1_500_000_000)       // Home itself first
+        var out: [Face] = [], seen: Set<String> = [n]
+        func add(_ id: String, _ name: String, _ p: String) { if !p.isEmpty, seen.insert(key(name)).inserted { out.append(Face(id: id, name: name, photo: p)) } }
+        var own = photo ?? ""
+        if let id = seeds.flatMap(\.artists).first(where: { !$0.id.isEmpty && key($0.name) == n })?.id, let p = try? await withTimeout(25, { try await Backend.shared.artist(id) }) {
+            if own.isEmpty { own = p.thumb }
+            for a in p.artists where Kosher.shared.ok(a) { add(a.id, a.name, a.thumb); if out.count >= 8 { break } }
+        }
+        // Always three faces. Not enough there: whoever else is on the station (smaller names too), with their own picture,
+        // then other artists from Home.
+        if out.count < 2 {
+            var tried = 0
+            for a in await similar(artist, seeds: seeds).flatMap(\.artists) where !a.id.isEmpty && !seen.contains(key(a.name)) && Kosher.shared.ok(ArtistItem(id: a.id, name: a.name, thumb: "")) {
+                guard out.count < 4, tried < 8 else { break }
+                tried += 1
+                if let p = try? await withTimeout(15, { try await Backend.shared.artist(a.id) }) { add(a.id, a.name, p.thumb) }
+            }
+        }
+        if out.count < 2 {
+            for case let .artist(a) in Kosher.shared.home?.speedDial ?? [] { add(a.id, a.title, a.thumbnail ?? ""); if out.count >= 4 { break } }
+        }
+        if own.isEmpty { own = seeds.first?.art ?? "" }
+        guard !out.isEmpty else { return }
+        faces[n] = Kept(at: Date(), faces: [Face(id: "", name: artist, photo: own)] + out)
+        if let d = try? JSONEncoder().encode(faces) { UserDefaults.standard.set(d, forKey: "stationFaces") }
+    }
+    /// Kosher songs by similar artists, at most 6 of each; `each`: as they come in.
+    func similar(_ artist: String, seeds: [Track], each: (([Track]) -> Void)? = nil) async -> [Track] {
+        let n = key(artist)
+        if let s = songs[n] { each?(s); return s }
+        var out: [Track] = [], have = Set(seeds.map(\.id)), per: [String: Int] = [:]
+        for seed in seeds.prefix(3) {
+            guard let more = try? await withTimeout(20, { try await Backend.shared.upNext(seed.id) }) else { continue }
+            if Task.isCancelled { return out }
+            var add: [Track] = []
+            for t in more where t.videoType != "video" && !have.contains(t.id) && Kosher.shared.ok(t) {
+                let a = t.artists.first?.name ?? ""
+                guard per[a, default: 0] < 6, out.count + add.count < 60 else { continue }
+                per[a, default: 0] += 1; have.insert(t.id); add.append(t)
+            }
+            out += add; each?(add)
+        }
+        if !out.isEmpty { songs[n] = out }
+        return out
+    }
+}
+
 /// "<artist> & Similar Artists": the artist's songs from Home at once, then kosher songs by similar artists as they load.
 struct AMStationPage: View {
     let artist: String; let seeds: [Track]
@@ -493,18 +561,8 @@ struct AMStationPage: View {
         .task {
             guard !loaded else { return }
             Backend.shared.prepare(seeds)
-            var have = Set(seeds.map(\.id)), per: [String: Int] = [:]
-            for seed in seeds.prefix(3) {
-                guard let more = try? await withTimeout(20, { try await Backend.shared.upNext(seed.id) }) else { continue }
-                if Task.isCancelled { return }
-                var add: [Track] = []
-                for t in more where t.videoType != "video" && !have.contains(t.id) && Kosher.shared.ok(t) {
-                    let a = t.artists.first?.name ?? ""
-                    guard per[a, default: 0] < 6, similar.count + add.count < 60 else { continue }
-                    per[a, default: 0] += 1; have.insert(t.id); add.append(t)
-                }
-                withAnimation(.easeOut(duration: 0.25)) { similar += add }
-            }
+            similar = []
+            _ = await Stations.shared.similar(artist, seeds: seeds) { more in withAnimation(.easeOut(duration: 0.25)) { similar += more } }
             if !Task.isCancelled { loaded = true }
         }
     }
@@ -607,23 +665,43 @@ struct AMMixPickCard: View {
     }
 }
 
-/// A tall "Featuring <artist>" card: opens the station's page (hold it to play straight away).
-/// Like Apple's station cards the circles drift slowly and their covers change every few seconds.
+/// A tall "Featuring <artist>" card: a tap plays the station, as in the Music app; hold it to see its songs.
+/// The big circle is the artist, the other two are similar artists, who change every few seconds. All drift slowly.
 struct AMStationCard: View {
     let artist: String; let photo: String?; let songs: [Track]; let width: CGFloat
     @LabState private var tint = Color(white: 0.25)
+    @ObservedObject var stations = Stations.shared
+    /// Until the similar artists are known: the artist's own covers.
     var arts: [String] {
         var seen = Set<String>()
         return songs.map(\.art).filter { seen.insert(String($0.prefix { $0 != "=" })).inserted }
     }
     var body: some View {
-        NavigationLink(value: Route.station(artist, songs)) {
+        let faces = stations.faces(artist), others = Array(faces.dropFirst())
+        Button { Haptics.tab(); play() } label: {
             ZStack(alignment: .bottomLeading) {
                 tint
                 TimelineView(.animation(minimumInterval: 1.0 / 20)) { tl in
                     let t = tl.date.timeIntervalSinceReferenceDate, arts = self.arts
                     let step = Int(t / 4)       // a new cover every 4 seconds
-                    ZStack {
+                    if let first = faces.first, !others.isEmpty {
+                        // One of the two small circles changes at a time.
+                        let evens = others.enumerated().filter { $0.offset % 2 == 0 }.map(\.element), odds = others.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)
+                        let a = evens[(step / 2) % evens.count], b = odds.isEmpty ? a : odds[((step + 1) / 2) % odds.count]
+                        ZStack {
+                            Artwork(url: first.photo, size: width * 0.5, round: true)
+                                .offset(x: -width * 0.12 + CGFloat(sin(t / 3)) * 4, y: -width * 0.22 + CGFloat(cos(t / 3.5)) * 4)
+                            Artwork(url: a.photo, size: width * 0.32, round: true).id(a.name).transition(.opacity)
+                                .offset(x: width * 0.24 + CGFloat(cos(t / 2.7)) * 5, y: width * 0.08 + CGFloat(sin(t / 3.1)) * 5)
+                            if b != a {
+                                Artwork(url: b.photo, size: width * 0.25, round: true).id("b" + b.name).transition(.opacity)
+                                    .offset(x: -width * 0.06 + CGFloat(sin(t / 2.3)) * 5, y: width * 0.3 + CGFloat(cos(t / 2.9)) * 4)
+                            }
+                        }
+                        .animation(.easeInOut(duration: 0.8), value: step)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .offset(y: -width * 0.1)
+                    } else { ZStack {
                         if !arts.isEmpty {
                             let a = arts[step % arts.count]
                             Artwork(url: a, size: width * 0.5).clipShape(Circle())
@@ -643,10 +721,10 @@ struct AMStationCard: View {
                     }
                     .animation(.easeInOut(duration: 0.8), value: step)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .offset(y: -width * 0.1)
+                    .offset(y: -width * 0.1) }
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Featuring \(artist)").font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                    Text("Featuring \(others.isEmpty ? artist : faces.prefix(3).map(\.name).joined(separator: ", "))").font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
                     Text("\(artist) & Similar Artists").font(.footnote.bold()).foregroundStyle(.white).lineLimit(2)
                 }.padding(14)
             }
@@ -655,10 +733,14 @@ struct AMStationCard: View {
         }
         .buttonStyle(Press())
         .contextMenu {
-            Button { Player.shared.radio = true; Player.shared.shuffle = false; Player.shared.play(songs) } label: { Label("Play", systemImage: "play.fill") }
+            Button { Nav.shared.open(.station(artist, songs)) } label: { Label("Open Playlist", systemImage: "music.note.list") }
+            Button { play() } label: { Label("Play", systemImage: "play.fill") }
         }
         .modifier(AMTint(thumb: songs.first?.thumb, tint: $tint))
+        .task(id: artist) { await stations.findFaces(artist, photo: photo, seeds: songs) }
+        .accessibilityHint("Plays the station")
     }
+    private func play() { let (a, s) = (artist, songs); Player.shared.playStation(s) { await Stations.shared.similar(a, seeds: s) } }
 }
 
 /// A four-pointed star drawn as a line, like the Music app's mood cards.
