@@ -539,7 +539,7 @@ struct AMPlayer: View {
                     else if side { sideways(t, w: w, h: h, pad: g.safeAreaInsets.leading >= 40 ? 8 : 24, large: large).padding(.top, 48) }
                     else { outer(t, w: w, h: h, lead: rail ? 32 : g.safeAreaInsets.leading >= 40 ? 8 : 24, trail: rail ? 0 : 24, rail: rail, open: open) }
                     if rail, open, pane.pane != .queue {
-                        VStack(spacing: 12) { SingButton(); GlassCircle(icon: LyricsFull.open, label: "Full-screen lyrics", size: 43) { FullStage.shared.open(.lyrics) } }
+                        VStack(spacing: 12) { SingButton(); GlassCircle(icon: LyricsFull.open, label: "Full-screen lyrics", size: 43) { FullStage.shared.open(.lyrics) }; TranslateButton() }
                             .offset(x: w + inset * 0.43 - 21.5, y: max(60, (roomy ? 124 : 245) - g.safeAreaInsets.top))
                             .transition(.opacity)
                     }

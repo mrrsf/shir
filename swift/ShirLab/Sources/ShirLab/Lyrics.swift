@@ -282,10 +282,13 @@ struct LyricsView: View {
             HStack(alignment: .top, spacing: 10) {
                 content.frame(maxWidth: .infinity, maxHeight: .infinity)
                 if bare, !rail {
-                    VStack(spacing: 12) { SingButton(); GlassCircle(icon: LyricsFull.open, label: "Full-screen lyrics", size: 43) { FullStage.shared.open(.lyrics) } }.padding(.top, 8)
+                    VStack(spacing: 12) { SingButton(); GlassCircle(icon: LyricsFull.open, label: "Full-screen lyrics", size: 43) { FullStage.shared.open(.lyrics) }; TranslateButton() }.padding(.top, 8)
                 }
             }
+            // The heading's row is full; at the foot of the words it fits at every width.
+            .overlay(alignment: .bottomLeading) { if !bare { TranslateButton(named: true).padding(.bottom, 8) } }
         }
+        .modifier(Translates())
         .onAppear { if let t = p.current { s.load(t) } }
         .onChange(of: p.current?.id) { _ in if let t = p.current { s.load(t) } }
     }
@@ -316,17 +319,34 @@ struct LyricsView: View {
                 let rtl = lyricsAreRTL(text.components(separatedBy: "\n"))
                 ScrollView {
                     VStack(alignment: rtl ? .trailing : .leading, spacing: 16) {
-                        Text(text)
-                            .font(bare ? .system(size: 30, weight: .bold) : .title3.weight(.semibold)).lineSpacing(6)
-                            .multilineTextAlignment(rtl ? .trailing : .leading)
-                            .frame(maxWidth: .infinity, alignment: rtl ? .trailing : .leading)
+                        PlainWords(text: text, size: bare ? 30 : 20, spacing: 6, side: rtl ? .trailing : .leading)
                         if bare { LyricsSourceMenu() }
-                    }.padding(.vertical)
+                    }.padding(.vertical).padding(.bottom, bare ? 0 : 44)
                 }
             }
         }
     }
 
+}
+
+/// Lyrics without times, with the translation under each line when it's on.
+struct PlainWords: View {
+    let text: String; let size: CGFloat; let spacing: CGFloat; let side: HorizontalAlignment
+    @ObservedObject var tr = LyricsTranslation.shared
+    var body: some View {
+        let align: TextAlignment = side == .center ? .center : side == .trailing ? .trailing : .leading
+        let frame: Alignment = side == .center ? .center : side == .trailing ? .trailing : .leading
+        VStack(alignment: side, spacing: spacing) {
+            ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { _, l in
+                VStack(alignment: side, spacing: 3) {
+                    Text(l.isEmpty ? " " : l).font(.system(size: size, weight: .bold)).lineSpacing(spacing)
+                    if let t = tr.line(l) { Text(t).font(.system(size: max(13, size * 0.62), weight: .semibold)).opacity(0.7).padding(.bottom, 5) }
+                }
+                .multilineTextAlignment(align).fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: frame)
+            }
+        }
+    }
 }
 
 /// Spotify's lyrics background: one strong colour from the cover.
@@ -377,6 +397,7 @@ struct LyricsFull: View {
                         }
                         .onEnded { _ in zoomFrom = nil; UserDefaults.standard.set(zoom, forKey: "lyricsZoom") })
             }
+            .overlay(alignment: .bottomLeading) { TranslateButton().padding(20) }
             .overlay(alignment: .bottomTrailing) { HStack(alignment: .bottom, spacing: 12) { SingNote().padding(.bottom, 14); SingButton() }.padding(20) }
         }
         .background { if Theme.shared.style == .spotify { SpLyricsBack() } else { AMBackdrop(art: p.current?.art ?? "") } }
@@ -384,6 +405,7 @@ struct LyricsFull: View {
         .preferredColorScheme(.dark)
         .statusBarHidden()
         .persistentSystemOverlays(.hidden)
+        .modifier(Translates(full: true))
         .onAppear { if let t = p.current { s.load(t) } }
         .onChange(of: p.current?.id) { _, _ in if let t = p.current { s.load(t) } }
     }
@@ -397,8 +419,7 @@ struct LyricsFull: View {
             } else {
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 24) {
-                        Text(r.plain ?? r.synced ?? "").font(.system(size: size * 0.85, weight: .bold)).lineSpacing(8)
-                            .multilineTextAlignment(.center).frame(maxWidth: .infinity)
+                        PlainWords(text: r.plain ?? r.synced ?? "", size: size * 0.85, spacing: 8, side: .center)
                         LyricsSourceMenu()
                     }.padding(.vertical, 40)
                 }.id(s.forId ?? "")
@@ -434,6 +455,7 @@ struct SyncedLyrics: View {
     /// You're scrolling through the words yourself: they stay sharp and don't jump back until you've left them a moment.
     @LabState private var free = false
     @LabState private var back: Task<Void, Never>?
+    @ObservedObject var tr = LyricsTranslation.shared
     /// The line just tapped, kept lit while the player gets there (its clock still tells the old time for a moment).
     @LabState private var tapped: (line: Int, until: Date)?
     /// Spotify's look: what's been sung is white, what's coming is black, on a strong colour from the cover.
@@ -464,8 +486,10 @@ struct SyncedLyrics: View {
                 VStack(alignment: centred != nil ? .center : rtl ? .trailing : .leading, spacing: 0) {
                     ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
                         Button { tap(i, proxy) } label: {
-                          Text(l.text.isEmpty ? "♪" : l.text)
-                            .font(font)
+                          VStack(alignment: centred != nil ? .center : rtl ? .trailing : .leading, spacing: 4) {
+                              Text(l.text.isEmpty ? "♪" : l.text).font(font)
+                              if let t = tr.line(l.text) { Text(t).font(.system(size: max(13, (centred ?? (big ? 33 : spotify ? 24 : 22)) * 0.6), weight: .semibold)).opacity(0.8) }
+                          }
                             .multilineTextAlignment(centred != nil ? .center : rtl ? .trailing : .leading)
                             .lineLimit(nil).fixedSize(horizontal: false, vertical: true)      // never "…" in place of the last word
                             .foregroundStyle(colour(i))
@@ -500,6 +524,7 @@ struct SyncedLyrics: View {
                 guard c != cur else { return }
                 withAnimation(.spring(response: 0.45, dampingFraction: 0.95)) { cur = c; if !free { proxy.scrollTo(max(c, 0), anchor: spot) } }
             }
+            .onChange(of: tr.line(lines.first { !$0.text.isEmpty && tr.line($0.text) != nil }?.text ?? "") != nil) { _, _ in if !free { DispatchQueue.main.async { proxy.scrollTo(max(cur, 0), anchor: spot) } } }     // the lines grew or shrank
             .onChange(of: centred) { _, _ in if !free { proxy.scrollTo(max(cur, 0), anchor: spot) } }       // pinched: stay on the line being sung
             .onAppear { cur = Self.line(lines, Player.shared.time + LyricsStore.shared.shift); proxy.scrollTo(max(cur, 0), anchor: spot) }
         }
