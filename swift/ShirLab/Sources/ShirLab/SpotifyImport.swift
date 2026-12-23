@@ -1,0 +1,288 @@
+import SwiftUI
+import UniformTypeIdentifiers
+import ShirKosher
+
+/// Brings playlists, liked songs, singers and listening history over from Spotify's own files, once.
+/// Each kosher song is looked up on YouTube Music, gently (one request at a time); it carries on where it was after a restart.
+@MainActor final class SpotifyImport: ObservableObject {
+    static let shared = SpotifyImport()
+    enum Step: String, Codable { case none, ready, running, done }
+    struct State: Codable {
+        var step = Step.none
+        var data = SpotifyData()                 // kosher singers only, once read
+        var total = 0, dropped = 0               // songs in the files; those by singers Shir doesn't have
+        var years = 2                            // 0 = everything
+        var history = true
+        var found: [String: Track] = [:]
+        var missing: [SpotifyData.Song] = []
+        var tried = Set<String>()
+        var singers: [ArtistItem] = []
+        var triedSingers = Set<String>(), triedAlbums = Set<String>()
+    }
+    @Published private(set) var s = State()
+    @Published private(set) var reading = false
+    @Published private(set) var note: String?
+    @Published private(set) var left = 0
+    @Published private(set) var working = false
+    private var job: Task<Void, Never>?
+    private let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("spotifyImport.json")
+    private let k = Kosher.shared
+
+    private init() { if let d = try? Data(contentsOf: file), let x = try? JSONDecoder().decode(State.self, from: d) { s = x } }
+    private var saving: Task<Void, Never>?
+    /// Written in the background, one after another: with years of plays the file is a few MB.
+    private func save() {
+        let s = s, file = file, before = saving
+        saving = Task.detached(priority: .utility) { await before?.value; if let d = try? JSONEncoder().encode(s) { try? d.write(to: file, options: .atomic) } }
+    }
+    private static var keys: [SpotifyData.Song: String] = [:]
+    static func key(_ x: SpotifyData.Song) -> String { if let y = keys[x] { return y }; let y = makeKey(x); keys[x] = y; return y }
+    private static func makeKey(_ x: SpotifyData.Song) -> String { let p = SpotifyData.parts(x.title); return p.name + "|" + p.kind.sorted().joined(separator: ",") + "|" + SpotifyData.plain(x.artist) }
+
+    // MARK: Reading the files
+    func read(_ urls: [URL]) {
+        guard !reading, !working else { return }
+        reading = true; note = nil
+        Task {
+            let got = await Task.detached(priority: .userInitiated) { () -> SpotifyData in
+                let files = urls.compactMap { u -> (String, Data)? in
+                    let ok = u.startAccessingSecurityScopedResource(); defer { if ok { u.stopAccessingSecurityScopedResource() } }
+                    return (try? Data(contentsOf: u)).map { (u.lastPathComponent, $0) }
+                }
+                return SpotifyData.read(files) { d, _ in try? (d as NSData).decompressed(using: .zlib) as Data }
+            }.value
+            reading = false
+            guard !got.isEmpty else { note = "There's no Spotify music in that file. Choose the .zip exactly as Spotify sent it."; return }
+            take(got)
+        }
+    }
+    @Published private(set) var connecting: String?
+    /// Spotify's own sign-in page, then straight from your account.
+    func connect() {
+        guard connecting == nil, !reading, !working else { return }
+        connecting = "Opening Spotify…"; note = nil
+        Task {
+            do {
+                if let got = try await SpotifyConnect.shared.read({ self.connecting = $0 }) {
+                    if got.isEmpty { note = "There's no music in that Spotify account." } else { take(got) }
+                }
+            } catch { note = error.localizedDescription }
+            connecting = nil
+        }
+    }
+    private func take(_ got: SpotifyData) {
+            var x = State(); let all = Set(got.lists.flatMap(\.songs) + got.liked + got.plays.map(\.song))
+            var known: [String: Bool] = [:]
+            func kosher(_ a: String) -> Bool { if let y = known[a] { return y }; let y = k.whitelist.allowsArtistName(a); known[a] = y; return y }
+            x.data.lists = got.lists.map { .init(name: $0.name, songs: $0.songs.filter { kosher($0.artist) }) }.filter { !$0.songs.isEmpty }
+            x.data.liked = got.liked.filter { kosher($0.artist) }
+            x.data.artists = got.artists.filter(kosher)
+            x.data.closed = got.closed
+            x.data.plays = got.plays.filter { kosher($0.song.artist) }
+            x.total = all.count; x.dropped = all.filter { !kosher($0.artist) }.count
+            // Songs looked up last time (for example with the first of the two files) aren't looked up again.
+            x.found = s.found; x.years = s.years; x.history = s.history; x.singers = s.singers; x.triedSingers = s.triedSingers
+            x.step = .ready; s = x; save()
+    }
+    func set(years: Int) { s.years = years; save() }
+    func set(history: Bool) { s.history = history; save() }
+    var plays: [SpotifyData.Play] {
+        guard s.history else { return [] }
+        let from = s.years == 0 ? 0 : (Calendar.current.date(byAdding: .year, value: -s.years, to: Date()) ?? .distantPast).timeIntervalSince1970
+        return s.data.plays.filter { $0.at >= from }
+    }
+
+    // MARK: Looking the songs up
+    func start() { guard s.step != .none else { return }; s.step = .running; save(); run() }
+    /// At launch: carries on with an import that wasn't finished.
+    func resume() { if s.step == .running { run(after: 8) } }
+    func stop() { job?.cancel(); job = nil; working = false; if s.step == .running { s.step = .ready; save() } }
+    func forget() { stop(); s = State(); note = nil; save() }
+
+    private func run(after wait: Double = 0) {
+        guard job == nil else { return }
+        working = true; note = nil
+        job = Task {
+            if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
+            await Backend.shared.waitReady()
+            let ok = await work()
+            if Task.isCancelled { return }
+            working = false; job = nil
+            if ok { finish() }
+        }
+    }
+    /// What's left to find: your playlists and liked songs first, then what you played most.
+    private func todo() -> [SpotifyData.Song] {
+        var count: [String: (SpotifyData.Song, Int)] = [:]
+        for p in plays { let key = Self.key(p.song); count[key] = (p.song, (count[key]?.1 ?? 0) + 1) }
+        let played = count.values.sorted { $0.1 > $1.1 }.map(\.0)
+        var seen = Set<String>()
+        return (s.data.liked + s.data.lists.flatMap(\.songs) + played).filter { let key = Self.key($0); return s.found[key] == nil && !s.tried.contains(key) && seen.insert(key).inserted }
+    }
+    private func match(_ x: SpotifyData.Song, _ l: [Track]) -> Track? {
+        l.filter { $0.videoType != "video" && k.ok($0) }
+            .map { ($0, SpotifyData.score(x, title: $0.title, artists: $0.artists.map(\.name), album: $0.album?.name ?? "")) }
+            .filter { $0.1 > 0 }.reduce(nil as (Track, Int)?) { a, b in a == nil || b.1 > a!.1 ? b : a }?.0
+    }
+    /// One request to YouTube, with a pause after it. nil = it isn't answering now.
+    private func ask<T>(_ f: () async throws -> T) async -> T? {
+        for wait in [0.0, 20, 60] {
+            if wait > 0 { note = "YouTube is busy. Trying again in a moment…"; try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
+            if Task.isCancelled { return nil }
+            if let r = try? await f() { note = nil; try? await Task.sleep(nanoseconds: 1_200_000_000); return r }
+        }
+        note = "YouTube isn't answering right now. Everything found so far is kept: tap Carry On later."
+        return nil
+    }
+    private func work() async -> Bool {
+        var l = todo(); left = l.count
+        // Several songs from one album: the album has them all in one go.
+        var byAlbum: [String: [SpotifyData.Song]] = [:]
+        for x in l where !x.album.isEmpty { byAlbum[x.album + "|" + x.artist, default: []].append(x) }
+        for (key, songs) in byAlbum.sorted(by: { $0.value.count > $1.value.count }) where songs.count > 2 && !s.triedAlbums.contains(key) {
+            let x = songs[0]
+            guard let a = AlbumIndex.shared.find(x.album, 30, k.ok).first(where: { a in SpotifyData.plain(a.title) == SpotifyData.plain(x.album) && a.artists.contains { SpotifyData.plain($0.name) == SpotifyData.plain(x.artist) } }) else { continue }
+            guard let p = await ask({ try await Backend.shared.album(a.id) }) else { return false }
+            let tracks = p.songs.map { t in var t = t; if t.thumb.isEmpty { t.thumb = p.thumb }; if t.artists.isEmpty { t.artists = p.artists }; if t.album == nil { t.album = AlbumRef(id: a.id, name: p.title) }; return t }
+            for x in songs { if let t = match(x, tracks) { s.found[Self.key(x)] = t } }
+            s.triedAlbums.insert(key); left = todo().count; save()
+        }
+        l = todo()
+        for (i, x) in l.enumerated() {
+            left = l.count - i
+            guard let r = await ask({ try await Backend.shared.search(x.title + " " + x.artist, "song") }) else { save(); return false }
+            let key = Self.key(x)
+            if let t = match(x, r.songs) { s.found[key] = t } else { s.missing.append(x); s.tried.insert(key) }
+            if i % 15 == 14 { save() }
+        }
+        left = 0; save()
+        for n in s.data.artists where !s.triedSingers.contains(n) {
+            // Singers whose songs were just found need no search.
+            if let a = s.found.values.lazy.flatMap(\.artists).first(where: { !$0.id.isEmpty && SpotifyData.plain($0.name) == SpotifyData.plain(n) }), let p = try? await Backend.shared.artist(a.id) {
+                s.singers.append(ArtistItem(id: a.id, name: p.name.isEmpty ? a.name : p.name, thumb: p.thumb))
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+            } else {
+                guard let r = await ask({ try await Backend.shared.search(n, "artist") }) else { save(); return false }
+                if let a = r.artists.first(where: { SpotifyData.plain($0.name) == SpotifyData.plain(n) && k.ok($0) }) { s.singers.append(a) }
+            }
+            s.triedSingers.insert(n)
+        }
+        save()
+        return !Task.isCancelled
+    }
+
+    // MARK: Into your library
+    /// Adds to what's there and never removes anything. Doing it again adds only what's new.
+    private func finish() {
+        let lib = Library.shared
+        func tracks(_ l: [SpotifyData.Song]) -> [Track] { var ids = Set<String>(); return l.compactMap { s.found[Self.key($0)] }.filter { k.ok($0) && ids.insert($0.id).inserted } }
+        var lists = lib.playlists
+        for p in s.data.lists {
+            let new = tracks(p.songs), id = "spotify-" + (SpotifyData.plain(p.name).isEmpty ? p.name : SpotifyData.plain(p.name))
+            guard !new.isEmpty else { continue }
+            if let i = lists.firstIndex(where: { $0.id == id }) { let have = Set(lists[i].tracks.map(\.id)); lists[i].tracks += new.filter { !have.contains($0.id) } }
+            else { lists.append(Playlist(id: id, name: p.name, tracks: new)) }
+        }
+        lib.playlists = lists
+        let liked = Set(lib.liked.map(\.id)); lib.liked += tracks(s.data.liked).filter { !liked.contains($0.id) }
+        let have = Set(lib.followed.map(\.id)); var ids = Set<String>(); lib.followed += s.singers.filter { !have.contains($0.id) && k.ok($0) && ids.insert($0.id).inserted }
+        let events = plays.compactMap { p in s.found[Self.key(p.song)].map { PlayEvent(t: $0, at: p.at) } }.suffix(20_000)
+        if !events.isEmpty { PlayHistory.shared.setImported(Array(events)); Mixes.shared.refresh() }
+        s.step = .done; save()
+        Backend.shared.addLog("spotify: \(s.found.count) songs found, \(s.missing.count) not, \(s.data.lists.count) playlists, \(events.count) plays")
+    }
+}
+
+// MARK: - Screen
+
+struct SpotifyImportView: View {
+    @ObservedObject var im = SpotifyImport.shared
+    @LabState private var picking = false
+    @LabState private var asking = false
+    @Environment(\.openURL) private var openURL
+    private func n(_ c: Int, _ one: String) -> String { c.formatted() + " " + one + (c == 1 ? "" : "s") }
+    var body: some View {
+        Form {
+            switch im.s.step {
+            case .none: steps
+            case .ready: found
+            case .running: progress
+            case .done: done; missing
+            }
+            if let t = im.note, im.s.step != .running { Section { Text(t).foregroundStyle(.secondary) } }
+        }
+        .scrollContentBackground(.hidden).background(Theme.shared.surface)
+        .contentMargins(.bottom, 110, for: .scrollContent)
+        .navigationTitle("From Spotify").navigationBarTitleDisplayMode(.inline)
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.zip, .json], allowsMultipleSelection: true) { r in if case let .success(u) = r { im.read(u) } }
+        .confirmationDialog("Start again with another file?", isPresented: $asking, titleVisibility: .visible) {
+            Button("Choose Another File") { im.stop(); picking = true }
+        } message: { Text("What's already in your library stays there.") }
+    }
+    @ViewBuilder private var steps: some View {
+        Section(footer: Text("Your playlists, liked songs, singers and top songs, straight from Spotify. Spotify only lets a few chosen accounts connect; everyone else can use the files below. Your full listening history only comes in the files.")) { connect }
+        Section(header: Text("1. Ask Spotify for your music"), footer: Text("Sign in, scroll to Download your data, and tick two boxes: Account data (playlists and liked songs) and Extended streaming history (everything you've played). Spotify then sends an email you have to confirm.")) {
+            Button("Open Spotify's Privacy Page") { openURL(URL(string: "https://www.spotify.com/account/privacy/")!) }
+        }
+        Section(header: Text("2. Wait for their emails"), footer: Text("Account data usually takes a few days, the full history up to 30. They can come separately, and you can bring them in one at a time.")) {
+            Label("Save each .zip to Files", systemImage: "folder")
+        }
+        Section(header: Text("3. Bring it in"), footer: Text("The files are read on this phone and aren't sent anywhere. Only kosher music comes over.")) { choose }
+    }
+    private var connect: some View {
+        Button { im.connect() } label: { HStack { Text(im.connecting ?? "Connect Spotify").fontWeight(.semibold); if im.connecting != nil { Spacer(); ProgressView() } } }.disabled(im.connecting != nil || im.reading)
+    }
+    private var choose: some View {
+        Button { picking = true } label: { HStack { Text("Choose the File"); if im.reading { Spacer(); ProgressView() } } }.disabled(im.reading)
+    }
+    @ViewBuilder private var found: some View {
+        let d = im.s.data
+        Section(header: Text("In your file"), footer: Text(im.s.dropped > 0 ? "\(n(im.s.dropped, "song")) of \(im.s.total.formatted()) by singers Shir doesn't have \(im.s.dropped == 1 ? "is" : "are") left out." : "")) {
+            LabeledContent("Playlists", value: d.lists.count.formatted())
+            LabeledContent("Liked songs", value: d.liked.count.formatted())
+            LabeledContent("Singers", value: d.artists.count.formatted())
+        }
+        if !d.closed.isEmpty { Section(header: Text("Not opened by Spotify"), footer: Text("Usually playlists made by someone else.")) { ForEach(Array(d.closed.enumerated()), id: \.offset) { Text($1).foregroundStyle(.secondary) } } }
+        if !d.plays.isEmpty {
+            Section(header: Text("Listening history"), footer: Text("Used for your mixes: what you played lately counts far more than what you played long ago. It stays on this phone.")) {
+                Toggle("Bring over my history", isOn: Binding(get: { im.s.history }, set: { im.set(history: $0) }))
+                if im.s.history {
+                    Picker("How far back", selection: Binding(get: { im.s.years }, set: { im.set(years: $0) })) { Text("1 year").tag(1); Text("2 years").tag(2); Text("Everything").tag(0) }
+                    LabeledContent("Plays", value: im.plays.count.formatted())
+                }
+            }
+        }
+        Section(footer: Text("Shir looks each song up, about 40 a minute. Leave it open while it works. If you close it, it carries on next time.")) {
+            Button("Bring It Into Shir") { im.start() }.fontWeight(.semibold)
+            Button("Choose Another File") { picking = true }.disabled(im.reading)
+            connect
+        }
+    }
+    @ViewBuilder private var progress: some View {
+        Section(footer: Text(im.note ?? "You can keep using Shir while it works.")) {
+            VStack(alignment: .leading, spacing: 10) {
+                let got = im.s.found.count + im.s.tried.count
+                Text(im.left > 0 ? "\(n(im.left, "song")) to go" : im.working ? "Getting ready…" : "Paused").font(.headline)
+                ProgressView(value: Double(got), total: Double(max(1, got + im.left)))
+                Text("\(im.s.found.count.formatted()) found").font(.subheadline).foregroundStyle(.secondary)
+            }.padding(.vertical, 4)
+            if im.working { Button("Stop", role: .destructive) { im.stop() } } else { Button("Carry On") { im.start() } }
+        }
+    }
+    @ViewBuilder private var done: some View {
+        Section(footer: Text("They're in Your Library. Got Spotify's other file too? Bring it in the same way: it only adds what's new.")) {
+            Label("\(n(im.s.found.count, "song")) brought over", systemImage: "checkmark.circle.fill")
+            Button("Bring In Another File") { asking = true }
+            connect
+        }
+    }
+    @ViewBuilder private var missing: some View {
+        if !im.s.missing.isEmpty {
+            Section(header: Text("Not found on YouTube Music")) {
+                ForEach(Array(im.s.missing.prefix(300).enumerated()), id: \.offset) { _, x in
+                    VStack(alignment: .leading, spacing: 2) { Text(x.title); Text(x.artist).font(.caption).foregroundStyle(.secondary) }
+                }
+            }
+        }
+    }
+}

@@ -183,7 +183,9 @@ struct MadeShelf: Codable, Identifiable {
 
         // Whose: the artists you play most, then the ones you follow, then Home's.
         var plays: [String: Double] = [:], who: [String: ArtistItem] = [:]
-        for e in PlayHistory.shared.events where !e.skip { if let a = e.t.artists.first, !a.id.isEmpty { plays[a.id, default: 0] += 1; who[a.id] = ArtistItem(id: a.id, name: a.name, thumb: "") } }
+        // Lately counts far more: a play half a year ago is worth about a third of one today, two years ago next to nothing.
+        let now = Date().timeIntervalSince1970
+        for e in PlayHistory.shared.events where !e.skip { if let a = e.t.artists.first, !a.id.isEmpty { plays[a.id, default: 0] += exp(-max(0, now - e.at) / (180 * 86_400)); who[a.id] = ArtistItem(id: a.id, name: a.name, thumb: "") } }
         var artists = plays.sorted { $0.value > $1.value }.prefix(9).compactMap { who[$0.key] } + lib.followed.prefix(6)
         for case let .artist(a) in k.home?.speedDial ?? [] { artists.append(ArtistItem(id: a.id, name: a.title, thumb: a.thumbnail ?? "")) }
         var seen = Set<String>()

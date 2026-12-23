@@ -14,17 +14,36 @@ struct PlayEvent: Codable {
 /// straight away and offline. The first time you're signed in, plays already saved to your account are read back.
 @MainActor final class PlayHistory {
     static let shared = PlayHistory()
-    private(set) var events: [PlayEvent] = []
+    /// Everything there is to go on: what you played in Shir, and what was brought over from Spotify.
+    var events: [PlayEvent] { old.isEmpty ? own : old + own }
+    private var own: [PlayEvent] = []
+    // From Spotify: written once, not with every song you play.
+    private var old: [PlayEvent] = []
+    private let oldFile = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("spotifyPlays.json")
+    /// Each song once, then the plays: song number and time.
+    private struct Old: Codable { var songs: [Track]; var plays: [[Double]] }
+    func setImported(_ l: [PlayEvent]) {
+        // Joined with what an earlier file brought: the same play (song and minute) counts once.
+        var seen = Set<String>()
+        let l = Array((l + old).filter { seen.insert($0.t.id + "@" + String(Int($0.at) / 60)).inserted }.sorted { $0.at < $1.at }.suffix(20_000))
+        old = l
+        var at: [String: Int] = [:], o = Old(songs: [], plays: [])
+        for e in l { if at[e.t.id] == nil { at[e.t.id] = o.songs.count; o.songs.append(e.t) }; o.plays.append([Double(at[e.t.id]!), e.at]) }
+        if let d = try? JSONEncoder().encode(o) { try? d.write(to: oldFile, options: .atomic) }
+    }
     private let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("playHistory.json")
     private var saving: Task<Void, Never>?
 
     init() {
-        if let d = try? Data(contentsOf: file), let e = try? JSONDecoder().decode([PlayEvent].self, from: d) { events = e }
+        if let d = try? Data(contentsOf: file), let e = try? JSONDecoder().decode([PlayEvent].self, from: d) { own = e }
+        if let d = try? Data(contentsOf: oldFile), let o = try? JSONDecoder().decode(Old.self, from: d) {
+            old = o.plays.compactMap { p in p.count == 2 && o.songs.indices.contains(Int(p[0])) ? PlayEvent(t: o.songs[Int(p[0])], at: p[1]) : nil }
+        }
     }
 
     func add(_ t: Track, skip: Bool) {
-        events.append(PlayEvent(t: t, at: Date().timeIntervalSince1970, skip: skip))
-        if events.count > 6000 { events.removeFirst(events.count - 6000) }
+        own.append(PlayEvent(t: t, at: Date().timeIntervalSince1970, skip: skip))
+        if own.count > 6000 { own.removeFirst(own.count - 6000) }
         saveSoon()
         if !skip { Mixes.shared.played() }
     }
@@ -33,7 +52,7 @@ struct PlayEvent: Codable {
         saving?.cancel()
         saving = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard let self, !Task.isCancelled, let d = try? JSONEncoder().encode(self.events) else { return }
+            guard let self, !Task.isCancelled, let d = try? JSONEncoder().encode(self.own) else { return }
             try? d.write(to: self.file, options: .atomic)
         }
     }
@@ -74,10 +93,10 @@ struct PlayEvent: Codable {
             if page == nil { break }
         }
         // The same play on the phone and in the account counts once.
-        var seen = Set(events.map { $0.t.id + "@" + String(Int($0.at) / 60) })
+        var seen = Set(own.map { $0.t.id + "@" + String(Int($0.at) / 60) })
         let fresh = got.filter { seen.insert($0.t.id + "@" + String(Int($0.at) / 60)).inserted }
-        events = (events + fresh).sorted { $0.at < $1.at }
-        if events.count > 6000 { events.removeFirst(events.count - 6000) }
+        own = (own + fresh).sorted { $0.at < $1.at }
+        if own.count > 6000 { own.removeFirst(own.count - 6000) }
         UserDefaults.standard.set(true, forKey: "playHistoryFrom-" + uid)
         Backend.shared.addLog("play history: \(fresh.count) plays read back from your account")
         saveSoon()
@@ -205,7 +224,7 @@ struct PersonalMix: Codable, Identifiable, Hashable {
         let gap = max(14 * day, min(60 * day, (now - since) / 3))
         let minPlays = totalPlays < 300 ? 2 : 3
         let forgotten = good.filter { $0.value.plays >= minPlays && $0.value.last < now - gap }
-            .map { ($0.value.t, Double($0.value.plays) * boost($0.key) * (1 + log((now - $0.value.last) / gap))) }
+            .map { ($0.value.t, Double($0.value.plays) * boost($0.key) * (1 + log((now - $0.value.last) / gap)) * exp(-(now - $0.value.last) / (270 * day))) }
             .sorted { $0.1 > $1.1 }.prefix(30).map { $0.0 }
         if forgotten.count >= 4 { out.append(PersonalMix(id: "forgotten", title: "Forgotten Favourites", subtitle: "Songs you loved and haven't played in a while", songs: forgotten, hue: 0.08)) }
 

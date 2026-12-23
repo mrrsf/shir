@@ -5,7 +5,7 @@ struct ShirApp: App {
     init() {
         _ = Backend.shared
         _ = Player.shared
-        _ = Kosher.shared; _ = AlbumIndex.shared
+        _ = Kosher.shared; _ = AlbumIndex.shared; SpotifyImport.shared.resume()
         ShirActivity.shared.start()
         WatchLink.shared.start()
         Lab.start()

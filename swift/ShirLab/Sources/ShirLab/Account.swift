@@ -207,7 +207,13 @@ final class Account: ObservableObject {
         guard let u = docURL() else { return }
         syncing = true; defer { syncing = false }
         do {
-            let data = try JSONEncoder().encode(snapshot())
+            var snap = snapshot(), data = try JSONEncoder().encode(snap)
+            // The account holds 1 MB. A very big library goes without the cover addresses (the song's own picture is used instead).
+            if data.count > 900_000 {
+                func bare(_ l: [Track]) -> [Track] { l.map { t in var t = t; t.thumb = ""; return t } }
+                snap.liked = bare(snap.liked); snap.playlists = snap.playlists.map { p in var p = p; p.tracks = bare(p.tracks); return p }
+                data = try JSONEncoder().encode(snap)
+            }
             let stamp = Date().timeIntervalSince1970 * 1000
             let body: [String: Any] = ["fields": [
                 "library": ["stringValue": String(decoding: data, as: UTF8.self)],

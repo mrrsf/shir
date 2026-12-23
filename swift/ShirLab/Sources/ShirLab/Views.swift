@@ -542,6 +542,9 @@ struct SettingsView: View {
                 Toggle("Shir logo in the corner", isOn: $prefs.cornerLogo)
             }
             Section(header: Text("App icon")) { AppIconPicker() }
+            Section(footer: Text("Playlists, liked songs and listening history, once.")) {
+                NavigationLink("Bring your music from Spotify") { SpotifyImportView() }
+            }
             Section(footer: Text("Off by default. When on, songs by female vocalists are shown too.")) {
                 Toggle("Female Music", isOn: $k.femaleMusic)
             }
