@@ -466,12 +466,56 @@ async function betterLyricsServer(videoId, title, artist, dur, retried) {
   return found.length ? { source: 'Better Lyrics (extension)', synced: found.sort((a, b) => b.lrc.length - a.lrc.length)[0].lrc, plain: null } : null;
 }
 
+// The words as the artist wrote them under their own video on YouTube (many Jewish songs have them nowhere else).
+function wordsIn(text) {
+  const lines = (text || '').split(/\r?\n/).map(l => l.replace(/[\u200B-\u200F\u202A-\u202E\uFEFF]/g, '').trim());
+  const marker = /^[^\p{L}]*(?:(?:full |song |the )?lyrics|words|מילים(?: לשיר)?|מילות השיר|המילים|לשיר)[^\p{L}]*(?:(?:full )?lyrics|מילים|מילות השיר)?[^\p{L}]*$/iu;
+  // A credit, a link, an advert: the words have ended.
+  const over = /https?:|www\.|[@#©℗]|^[^\p{L}]*(?:spotify|itunes|apple music|instagram|facebook|youtube|subscribe|follow (?:us|zusha|on)|booking|for bookings|contact|credits?|all rights|copyright|published by|video by|directed by|produced by|composed by|lyrics by|music by|arranged by|mixed by|mastered by)(?!\p{L})|^[\p{L} ,&/'’.]{2,45}\s*:\s*\p{L}[\p{L}'’.]+ \p{L}|^(?:לחן|מילים|מילים ולחן|עיבוד|הפקה|הפקה מוזיקלית|מיקס|מאסטרינג|הקלטה|קולות|גיטר\p{L}*|תופים|פסנתר|בימוי|צילום|עריכה|ניהול|יח.?צ|להזמנ\p{L}*|הזמנות|קרדיטים)(?!\p{L})/iu;
+  const credit = /^\p{Lu}[\p{L} ,&/]{2,45}\s[-–]\s\p{Lu}[\p{L}.]+ \p{Lu}/u;
+  const idle = (l) => !/\p{L}/u.test(l) || /:$/.test(l);          // rules, bullets, the next heading
+  const tidy = (b) => { while (b.length && idle(b[0])) b.shift(); while (b.length && idle(b.at(-1))) b.pop(); return b; };
+  const good = (b, least) => { const w = b.filter(Boolean); return w.length >= least && w.reduce((n, l) => n + l.length, 0) / w.length <= 60; };
+  for (let i = 0; i < lines.length; i++) {
+    if (!marker.test(lines[i])) continue;
+    const b = [];
+    for (const l of lines.slice(i + 1)) { if (over.test(l) || credit.test(l) || l.length > 160) break; b.push(l); }
+    if (good(tidy(b), 6)) return b.join('\n');
+  }
+  // No heading: a long run of short lines with nothing else in it is a song.
+  let best = [], b = [];
+  for (const l of [...lines, 'http://end']) {
+    if (over.test(l) || credit.test(l) || l.length > 80 || /:\s*\S/.test(l) || /\d{1,2}:\d\d/.test(l)) { if (b.filter(Boolean).length > best.filter(Boolean).length) best = b; b = []; } else b.push(l);
+  }
+  return good(tidy(best), 14) && best.filter(l => l && !/\p{L}+\s+\p{L}+/u.test(l)).length < best.length * 0.3 ? best.join('\n') : null;
+}
+async function descriptionLyrics(videoId, title, artist, dur) {
+  const base = lnorm(cleanT(title).replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').replace(/\s+-\s+.*$/, '')), me = lnorm(artist);
+  if (base.length < 3 || me.length < 2) return null;
+  const has = (a, b) => (' ' + a + ' ').includes(' ' + b + ' ');
+  const other = /\b(remix|cover|karaoke|instrumental|reaction|acapella|a capella|slowed|sped up|lesson|tutorial|medley)\b|קאבר|קריוקי|רמיקס|מחרוזת/i;
+  const r = await yt.search(cleanT(title) + ' ' + artist, { type: 'video' });
+  const list = (r.videos || []).map(v => ({ id: v.video_id || v.id, title: v.title?.text || String(v.title || ''), by: v.author?.name || '', secs: Number(v.duration?.seconds || 0) }))
+    .filter(v => v.id && has(lnorm(v.title), base) && (has(lnorm(v.by), me) || has(lnorm(v.title), me)) && !(other.test(v.title) && !other.test(title)) && isLive(v.title) === isLive(title)
+      && (!dur || !v.secs || Math.abs(v.secs - dur) <= Math.max(45, dur * 0.35)))
+    .sort((a, b) => (has(lnorm(b.by), me) ? 1 : 0) - (has(lnorm(a.by), me) ? 1 : 0));       // the artist's own channel first
+  for (const id of [...new Set([videoId, ...list.slice(0, 3).map(v => v.id)].filter(Boolean))]) {
+    try {
+      const i = await yt.getBasicInfo(id, { client: 'ANDROID_VR' }), w = wordsIn(i.basic_info?.short_description);
+      if (w) { log('lyrics: found under the video ' + id); return { source: 'YouTube description', synced: null, plain: w }; }
+    } catch {}
+  }
+  return null;
+}
+
 async function lyrics(videoId, title, artist, dur) {
   const names = Object.keys(providers);
   const res = (await Promise.all(names.map(n => Promise.race([providers[n](videoId, title, artist, dur).catch(() => null), new Promise(r => setTimeout(() => r(null), 9000))])))).filter(Boolean);
   if (videoId && !res.some(x => x.synced)) {
+    const under = Promise.race([descriptionLyrics(videoId, title, artist, dur).catch(e => { log('video description: ' + errText(e)); return null; }), new Promise(r => setTimeout(() => r(null), 15000))]);
     const b = await Promise.race([betterLyricsServer(videoId, title, artist, dur).catch(e => { log('better lyrics server: ' + errText(e)); return null; }), new Promise(r => setTimeout(() => r(null), 40000))]);
     if (b) res.push(b);
+    const u = await under; if (u) res.push(u);
   }
   // Safety net for a kosher app: lyrics with crude words are never shown (a wrong match from any source).
   const clean = res.filter(x => !crude.test((x.synced || '') + ' ' + (x.plain || '')));

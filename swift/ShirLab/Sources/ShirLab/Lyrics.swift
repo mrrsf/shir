@@ -135,7 +135,7 @@ enum LRC {
             if picks[t.id] != nil, !c.contains(where: { $0.source.hasSuffix(Self.mine) }) { applyPick(t.id) }
             if optionsCache[t.id] == nil, t.videoType != "video" {
                 Task {
-                    let o = (try? await Backend.shared.call("lyricsOptions", [t.title, t.artists.first?.name ?? "", t.duration], as: [LyricsOption].self)) ?? []
+                    let o = Self.sameSinger((try? await Backend.shared.call("lyricsOptions", [t.title, t.artists.first?.name ?? "", t.duration], as: [LyricsOption].self)) ?? [], t)
                     optionsCache[t.id] = o
                     if forId == t.id { options = o }
                 }
@@ -148,7 +148,7 @@ enum LRC {
             if t.videoType == "video" { if let song = await Player.shared.song(for: t) { s = song } else { s.id = "" } }
             let artist = s.artists.first?.name ?? ""
             Task {
-                let o = (try? await Backend.shared.call("lyricsOptions", [s.title, artist, s.duration], as: [LyricsOption].self)) ?? []
+                let o = Self.sameSinger((try? await Backend.shared.call("lyricsOptions", [s.title, artist, s.duration], as: [LyricsOption].self)) ?? [], s)
                 optionsCache[t.id] = o
                 if forId == t.id { options = o }
             }
@@ -184,6 +184,18 @@ enum LRC {
             return Task {
                 do { return try await withTimeout(25) { await Musixmatch.lyrics(title: title, artist: artist, artists: artists, duration: dur, login: login) } }
                 catch { Backend.shared.addLog("musixmatch: no answer in 25 s"); return Musixmatch.Answer(why: "Musixmatch didn't answer", failed: true) }
+            }
+        }
+    }
+    /// Only versions by one of the song's own singers: a title alone ("Choose Life") also brings strangers' songs, not all of
+    /// them Jewish. Names in different alphabets that can't be compared need the same length to the second.
+    private static func sameSinger(_ list: [LyricsOption], _ t: Track) -> [LyricsOption] {
+        let ours = t.artists.map(\.name)
+        return list.filter { o in
+            switch SameArtist.any(ours, o.artist) {
+            case true?: return true
+            case false?: return false
+            case nil: return !o.artist.isEmpty && t.duration > 0 && abs((o.duration ?? 0) - Double(t.duration)) <= 1.5
             }
         }
     }
