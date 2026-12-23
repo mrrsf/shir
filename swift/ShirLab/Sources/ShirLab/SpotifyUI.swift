@@ -1000,13 +1000,14 @@ struct SpotifyLibrary: View {
                     Spacer()
                     Button { withAnimation { grid.toggle() } } label: { Image(systemName: grid ? "list.bullet" : "square.grid.2x2") }
                 }.foregroundStyle(.white).pageEdge()
+                SpotifyImportRow().pageEdge()
                 if grid {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 14, alignment: .top)], spacing: 18) {
-                        ForEach(entries) { e in NavigationLink(value: route(e)) { cell(e, big: true) }.buttonStyle(Press()) }
+                        ForEach(entries) { e in NavigationLink(value: route(e)) { cell(e, big: true) }.buttonStyle(Press()).holdPlaylist(own(e)) }
                     }.pageEdge()
                 } else {
                     LazyVStack(alignment: .leading, spacing: 12) {
-                        ForEach(entries) { e in NavigationLink(value: route(e)) { cell(e, big: false) }.buttonStyle(Press()) }
+                        ForEach(entries) { e in NavigationLink(value: route(e)) { cell(e, big: false) }.buttonStyle(Press()).holdPlaylist(own(e)) }
                     }.pageEdge()
                 }
             }.padding(.top, 14).padding(.bottom, 110).id("top")
@@ -1015,6 +1016,7 @@ struct SpotifyLibrary: View {
         .background(spBase)
         .toolbar(.hidden, for: .navigationBar)
     }
+    func own(_ e: Entry) -> Playlist? { if case let .playlist(p) = e { p } else { nil } }
     func route(_ e: Entry) -> Route {
         switch e { case .liked: return .liked; case .downloads: return .downloads; case let .playlist(p): return .playlist(p.id); case let .artist(a): Hints.note(a); return .artist(a.id, a.name); case let .album(a): Hints.note(a); return .album(a.id) }
     }

@@ -454,8 +454,9 @@ struct LibraryView: View {
                 }
             }
             Section("Playlists") {
+                SpotifyImportRow()
                 ForEach(lib.playlists) { p in
-                    NavigationLink(value: Route.playlist(p.id)) { Label("\(p.name) (\(p.tracks.count))", systemImage: "music.note.list") }
+                    NavigationLink(value: Route.playlist(p.id)) { Label("\(p.name) (\(p.tracks.count))", systemImage: "music.note.list") }.holdPlaylist(p)
                 }
                 .onDelete { idx in idx.map { lib.playlists[$0] }.forEach(lib.deletePlaylist) }
                 Button { newName = ""; askName = true } label: { Label("New playlist", systemImage: "plus") }

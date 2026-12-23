@@ -437,7 +437,7 @@ struct SearchView: View {
                     }
                     Spacer()
                 }.padding(.horizontal, 16).frame(height: 63).contentShape(Rectangle())
-            }.buttonStyle(Press()).simultaneousGesture(TapGesture().onEnded { focused = false })
+            }.buttonStyle(Press()).holdPlaylist(p).simultaneousGesture(TapGesture().onEnded { focused = false })
         }
         ForEach(artists) { a in SearchHitRow(h: .artist(a)) { focused = false } }
         ForEach(albums) { a in SearchHitRow(h: .album(a)) { focused = false } }

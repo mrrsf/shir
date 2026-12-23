@@ -308,6 +308,7 @@ struct AMLibrary: View {
                         row("Downloaded", "arrow.down.circle", "\(lib.downloads.count)", .downloads)
                         row("Recently Played", "clock", "", .recent, last: true)
                     }.pageEdge()
+                    SpotifyImportRow().padding(.top, 14).pageEdge()
                     if !items.isEmpty {
                         Text("Recently Added").font(.title3.bold()).foregroundStyle(.white).pageEdge().padding(.top, 26).padding(.bottom, 12)
                         LazyVGrid(columns: Array(repeating: GridItem(.fixed(w), spacing: 14, alignment: .top), count: cols), alignment: .leading, spacing: 20) {
@@ -348,7 +349,7 @@ struct AMLibrary: View {
                     Text(p.name).font(.subheadline.weight(.medium)).foregroundStyle(.white).lineLimit(1)
                     Text("Playlist · \(p.tracks.count) songs").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }.frame(width: w, alignment: .leading)
-            }.buttonStyle(Press())
+            }.buttonStyle(Press()).holdPlaylist(p)
         case let .album(a):
             let part = lib.partAlbums.first { $0.album.id == a.id }
             NavigationLink(value: Route.album(a.id)) {
