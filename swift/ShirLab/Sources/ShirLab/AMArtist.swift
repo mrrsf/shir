@@ -259,6 +259,7 @@ struct AMGuideCard: View {
             }
             .frame(width: width, height: width * 4 / 3)
             .background(LinearGradient(colors: [tint.opacity(0.9), tint.opacity(0.55)], startPoint: .top, endPoint: .bottom))
+            .overlay(alignment: .topTrailing) { ShirMark() }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(Press())

@@ -639,6 +639,18 @@ struct AMTile: View {
 
 // MARK: Home's Top Picks
 
+/// Shir's own mark and name in a Top Picks card's corner.
+struct ShirMark: View {
+    private static let mark = Data(base64Encoded: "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").flatMap { UIImage(data: $0) }?.withRenderingMode(.alwaysTemplate)
+    var body: some View {
+        HStack(spacing: 3) {
+            if let m = Self.mark { Image(uiImage: m).resizable().scaledToFit().frame(height: 14) }
+            Text("shir").font(.system(size: 15, weight: .heavy)).fontWidth(.expanded)
+        }
+        .foregroundStyle(.white).fixedSize().padding(.top, 11).padding(.trailing, 13).accessibilityHidden(true)
+    }
+}
+
 /// A tall Top Picks card for a mix: the moving artwork with the mix's name, and who's in it underneath.
 struct AMMixPickCard: View {
     let m: PersonalMix; let width: CGFloat
@@ -656,6 +668,7 @@ struct AMMixPickCard: View {
                 .foregroundStyle(.white.opacity(0.92)).padding(14)
             }
             .frame(width: width, height: width * 1.33)
+            .overlay(alignment: .topTrailing) { ShirMark() }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }.buttonStyle(Press())
         .contextMenu {
@@ -666,7 +679,7 @@ struct AMMixPickCard: View {
 }
 
 /// A tall "Featuring <artist>" card: a tap plays the station, as in the Music app; hold it to see its songs.
-/// The big circle is the artist, the other two are similar artists, who change every few seconds. All drift slowly.
+/// The big circle is the artist, the other two are similar artists. All drift slowly.
 struct AMStationCard: View {
     let artist: String; let photo: String?; let songs: [Track]; let width: CGFloat
     @LabState private var tint = Color(white: 0.25)
@@ -677,58 +690,38 @@ struct AMStationCard: View {
         return songs.map(\.art).filter { seen.insert(String($0.prefix { $0 != "=" })).inserted }
     }
     var body: some View {
-        let faces = stations.faces(artist), others = Array(faces.dropFirst())
+        let faces = stations.faces(artist)
+        let pics = faces.count > 1 ? faces.prefix(3).map(\.photo) : Array(([photo ?? ""].filter { !$0.isEmpty } + arts).prefix(3))
         Button { Haptics.tab(); play() } label: {
             ZStack(alignment: .bottomLeading) {
                 tint
+                // Three faces that stay: the artist and two similar ones (until they're found, the artist's photo and covers).
                 TimelineView(.animation(minimumInterval: 1.0 / 20)) { tl in
-                    let t = tl.date.timeIntervalSinceReferenceDate, arts = self.arts
-                    let step = Int(t / 4)       // a new cover every 4 seconds
-                    if let first = faces.first, !others.isEmpty {
-                        // One of the two small circles changes at a time.
-                        let evens = others.enumerated().filter { $0.offset % 2 == 0 }.map(\.element), odds = others.enumerated().filter { $0.offset % 2 == 1 }.map(\.element)
-                        let a = evens[(step / 2) % evens.count], b = odds.isEmpty ? a : odds[((step + 1) / 2) % odds.count]
-                        ZStack {
-                            Artwork(url: first.photo, size: width * 0.5, round: true)
-                                .offset(x: -width * 0.12 + CGFloat(sin(t / 3)) * 4, y: -width * 0.22 + CGFloat(cos(t / 3.5)) * 4)
-                            Artwork(url: a.photo, size: width * 0.32, round: true).id(a.name).transition(.opacity)
-                                .offset(x: width * 0.24 + CGFloat(cos(t / 2.7)) * 5, y: width * 0.08 + CGFloat(sin(t / 3.1)) * 5)
-                            if b != a {
-                                Artwork(url: b.photo, size: width * 0.25, round: true).id("b" + b.name).transition(.opacity)
-                                    .offset(x: -width * 0.06 + CGFloat(sin(t / 2.3)) * 5, y: width * 0.3 + CGFloat(cos(t / 2.9)) * 4)
-                            }
-                        }
-                        .animation(.easeInOut(duration: 0.8), value: step)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .offset(y: -width * 0.1)
-                    } else { ZStack {
-                        if !arts.isEmpty {
-                            let a = arts[step % arts.count]
-                            Artwork(url: a, size: width * 0.5).clipShape(Circle())
-                                .id(a).transition(.opacity)
+                    let t = tl.date.timeIntervalSinceReferenceDate
+                    ZStack {
+                        if pics.count > 0 {
+                            Artwork(url: pics[0], size: width * 0.5, round: true)
                                 .offset(x: -width * 0.12 + CGFloat(sin(t / 3)) * 4, y: -width * 0.22 + CGFloat(cos(t / 3.5)) * 4)
                         }
-                        if let photo, !photo.isEmpty {
-                            Artwork(url: photo, size: width * 0.3, round: true)
+                        if pics.count > 1 {
+                            Artwork(url: pics[1], size: width * 0.32, round: true)
                                 .offset(x: width * 0.24 + CGFloat(cos(t / 2.7)) * 5, y: width * 0.08 + CGFloat(sin(t / 3.1)) * 5)
                         }
-                        if arts.count > 1 {
-                            let b = arts[(step + 1) % arts.count]
-                            Artwork(url: b, size: width * 0.24).clipShape(Circle())
-                                .id(b).transition(.opacity)
-                                .offset(x: -width * 0.02 + CGFloat(sin(t / 2.3)) * 5, y: width * 0.3 + CGFloat(cos(t / 2.9)) * 4)
+                        if pics.count > 2 {
+                            Artwork(url: pics[2], size: width * 0.25, round: true)
+                                .offset(x: -width * 0.06 + CGFloat(sin(t / 2.3)) * 5, y: width * 0.3 + CGFloat(cos(t / 2.9)) * 4)
                         }
                     }
-                    .animation(.easeInOut(duration: 0.8), value: step)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .offset(y: -width * 0.1) }
+                    .offset(y: -width * 0.1)
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Featuring \(others.isEmpty ? artist : faces.prefix(3).map(\.name).joined(separator: ", "))").font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
+                    Text("Featuring \(artist)").font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
                     Text("\(artist) & Similar Artists").font(.footnote.bold()).foregroundStyle(.white).lineLimit(2)
                 }.padding(14)
             }
             .frame(width: width, height: width * 1.33)
+            .overlay(alignment: .topTrailing) { ShirMark() }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(Press())
@@ -779,6 +772,7 @@ struct AMMoodCard: View {
                 }.foregroundStyle(.white).padding(14)
             }
             .frame(width: width, height: width * 1.33)
+            .overlay(alignment: .topTrailing) { ShirMark() }
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }.buttonStyle(Press())
     }
