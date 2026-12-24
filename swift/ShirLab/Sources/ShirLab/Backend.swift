@@ -161,7 +161,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     func freshSession() {
         let old = session
         session = Backend.makeSession()
-        old.finishTasksAndInvalidate()
+        ImageStore.retire(old)
     }
     private var readyWaiters: [CheckedContinuation<Void, Never>] = []
 
