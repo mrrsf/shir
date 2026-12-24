@@ -55,7 +55,16 @@ import SwiftUI
                 await shot("2-off"); Sing.shared.toggle(); await shot("3-sing")
                 print("LAB DONE"); return
             }
-            if args.contains("-railStay") { Player.shared.play([song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)]); return }
+            if args.contains("-pages") {      // the playlist page with real songs; PagesTest.swift taps its buttons
+                var l: [Track] = []
+                for q in ["Zusha Evergreen", "Yaakov Shwekey I Can Be", "Benny Friedman", "Mordechai Shapiro", "Ishay Ribo"] { l += ((try? await Backend.shared.search(q, "song"))?.songs ?? []).filter(Kosher.shared.ok).prefix(2) }
+                Library.shared.playlists = []; let p = Library.shared.newPlaylist("Lab mix"); PlaylistActions.add(l, to: p.id)
+                Nav.shared.tab = AppTab.library.rawValue; NotificationCenter.default.post(name: .init("shirLabTab"), object: AppTab.library.rawValue)
+                try? await Task.sleep(nanoseconds: 1_500_000_000); Nav.shared.open(.playlist(p.id)); print("LAB PAGES", l.count)
+                try? await Task.sleep(nanoseconds: 100_000_000_000)
+                for (k, t) in l.enumerated() { let b = BeatStore.shared.info[t.id]; print("LAB BEAT", k, t.title, b?.bpm ?? 0, b?.camelot ?? "-") }
+                return
+            }
             if args.contains("-rail") {       // the bar at the side, on every tab, with the small player beside it
                 Player.shared.play([song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)])
                 for (i, t) in [AppTab.home, .search, .library, .settings].enumerated() {

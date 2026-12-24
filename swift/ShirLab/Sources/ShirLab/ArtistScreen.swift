@@ -147,6 +147,8 @@ struct ArtistView: View {
     @LabState private var side: CGFloat = 0
     /// The big name has scrolled away, so the bar says it.
     @LabState private var past = false
+    @LabState private var tab = "Music"
+    private var sp: Bool { th.style == .spotify }
 
     var body: some View {
         ScrollView {
@@ -185,7 +187,9 @@ struct ArtistView: View {
         let related = p.artists.filter { $0.id != id && k.ok($0) }
 
         VStack(alignment: .leading, spacing: 26) {
-            GeometryReader { g in
+            if sp { SpArtistHeader(name: me.name, thumb: p.thumb, height: headerH, side: side)
+                .onGeometryChange(for: Bool.self) { $0.frame(in: .named("artistScroll")).maxY < 90 } action: { past = $0 } }
+            else { GeometryReader { g in
                 let pull = max(0, g.frame(in: .named("artistScroll")).minY)
                 RemoteImage(url: artURL(p.thumb, 1080)) { img in
                     // Keep the top of the photo (where the face is) instead of the middle.
@@ -200,6 +204,7 @@ struct ArtistView: View {
                     .offset(y: -pull)
             }.frame(height: headerH)
             .onGeometryChange(for: Bool.self) { $0.frame(in: .named("artistScroll")).maxY < 90 } action: { past = $0 }
+            }
 
             HStack(spacing: 14) {
                 Button { lib.toggleFollow(me) } label: {
@@ -208,6 +213,13 @@ struct ArtistView: View {
                         .overlay(Capsule().stroke(lib.isFollowing(id) ? th.accent : .secondary, lineWidth: 1))
                         .foregroundStyle(lib.isFollowing(id) ? th.accent : .primary)
                 }.buttonStyle(Press())
+                if sp {
+                    Menu {
+                        Button { songs.prefix(20).forEach(Player.shared.addToQueue) } label: { Label("Add popular songs to queue", systemImage: "text.append") }
+                        Button { lib.toggleFollow(me) } label: { Label(lib.isFollowing(id) ? "Unfollow" : "Follow", systemImage: "person.badge.plus") }
+                        ShareLink(item: URL(string: "https://music.youtube.com/channel/\(id)")!) { Label("Share", systemImage: "square.and.arrow.up") }
+                    } label: { Image(systemName: "ellipsis").font(.system(size: 20)).foregroundStyle(.secondary).frame(width: 32, height: 32) }
+                }
                 Spacer()
                 Button { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) } label: {
                     Image(systemName: "shuffle").font(.title2.weight(.semibold)).foregroundStyle(Player.shared.shuffle ? th.accent : .secondary)
@@ -218,6 +230,31 @@ struct ArtistView: View {
                 }.buttonStyle(Press()).disabled(songs.isEmpty)
             }.pageEdge()
 
+            if sp, !loading {
+                HStack(spacing: 22) {
+                    ForEach(["Music"] + (videos.isEmpty ? [] : ["Video"]) + ((p.about ?? "").isEmpty ? [] : ["About"]), id: \.self) { t in
+                        Button { withAnimation(.easeOut(duration: 0.2)) { tab = t }; Haptics.tab() } label: {
+                            Text(t).font(.system(size: 16, weight: tab == t ? .bold : .regular)).foregroundStyle(tab == t ? .white : spGray).padding(.bottom, 6)
+                                .overlay(alignment: .bottom) { if tab == t { Rectangle().fill(spGreen).frame(height: 2) } }
+                        }.buttonStyle(Press())
+                    }
+                }.pageEdge().padding(.top, -10)
+                if tab == "Music" {
+                    let liked = lib.liked.filter { $0.artists.contains { $0.id == id || $0.name == me.name } }.filter(k.ok)
+                    if !liked.isEmpty {
+                        NavigationLink(value: Route.allSongs("You liked: " + me.name, liked)) {
+                            HStack(spacing: 14) {
+                                Artwork(url: p.thumb, size: 46, round: true).overlay(alignment: .bottomTrailing) { Image(systemName: "heart.fill").font(.system(size: 10)).foregroundStyle(.white).frame(width: 19, height: 19).background(spGreen, in: Circle()).overlay(Circle().stroke(spBase, lineWidth: 2)).offset(x: 3, y: 2) }
+                                VStack(alignment: .leading, spacing: 3) { Text("You liked").font(.system(size: 16)).foregroundStyle(.white); Text("\(liked.count) song\(liked.count == 1 ? "" : "s") • \(me.name)").font(.system(size: 13)).foregroundStyle(spGray) }
+                                Spacer()
+                            }.contentShape(Rectangle())
+                        }.buttonStyle(Press()).pageEdge()
+                    }
+                }
+            }
+            if sp, !loading, tab == "Video" { LazyVGrid(columns: [GridItem(.adaptive(minimum: 260), spacing: 16)], spacing: 20) { ForEach(Array(videos.enumerated()), id: \.offset) { i, v in VideoCard(t: v, list: videos, i: i) } }.pageEdge() }
+            if sp, !loading, tab == "About" { Text(p.about ?? "").font(.system(size: 16)).foregroundStyle(.white.opacity(0.85)).lineSpacing(4).pageEdge() }
+            if !sp || loading || tab == "Music" {
             if loading {
                 SkeletonRows(count: 5).pageEdge()
             } else if songs.isEmpty {
@@ -261,6 +298,7 @@ struct ArtistView: View {
                 Shelf(title: "Music videos") { ForEach(Array(videos.enumerated()), id: \.offset) { i, v in VideoCard(t: v, list: videos, i: i) } }
             }
             if !related.isEmpty { Shelf(title: "Fans also like") { ForEach(related.prefix(12)) { ArtistCard(a: $0) } } }
+            }
         }.padding(.bottom, 90)
     }
 }

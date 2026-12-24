@@ -1048,14 +1048,7 @@ struct SpotifyLibrary: View {
             LinearGradient(colors: [Color(red: 0.05, green: 0.45, blue: 0.3), spGreen], startPoint: .topLeading, endPoint: .bottomTrailing)
                 .overlay(Image(systemName: "arrow.down.circle.fill").font(.system(size: size * 0.32)).foregroundStyle(.white)).frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: 4))
         case let .playlist(p):
-            let arts = Array(p.tracks.map(\.thumb).prefix(4))
-            if arts.count >= 4 {
-                VStack(spacing: 0) {
-                    HStack(spacing: 0) { Artwork(url: arts[0], size: size / 2); Artwork(url: arts[1], size: size / 2) }
-                    HStack(spacing: 0) { Artwork(url: arts[2], size: size / 2); Artwork(url: arts[3], size: size / 2) }
-                }.frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: 4))
-            } else if let a = arts.first { Artwork(url: a, size: size).clipShape(RoundedRectangle(cornerRadius: 4)) }
-            else { spCard.overlay(Image(systemName: "music.note").font(.system(size: size * 0.3)).foregroundStyle(spGray)).frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: 4)) }
+            PlaylistCover(p: p, size: size).clipShape(RoundedRectangle(cornerRadius: 4))
         case let .artist(a): Artwork(url: a.thumb, size: size, round: true)
         case let .album(a): Artwork(url: a.thumb, size: size).clipShape(RoundedRectangle(cornerRadius: 4))
         }
@@ -1116,13 +1109,12 @@ struct SpotifyAlbum: View {
         return Hints.albums[id].map { AlbumPage(title: $0.title, artists: $0.artists, year: $0.year ?? "", thumb: $0.thumb, songs: [], kind: $0.kind) }
     }
     var body: some View {
-        ScrollView {
+        Group {
             if let p = ready { content(p) }
             else if let p = known { content(p, loading: true) }
-            else if failed { retry.padding(.top, 80).frame(maxWidth: .infinity) }
-            else { ProgressView().padding(.top, 120).frame(maxWidth: .infinity) }
+            else if failed { retry.frame(maxWidth: .infinity, maxHeight: .infinity) }
+            else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
         }
-        .background(LinearGradient(colors: [tint, tint.opacity(0.5), spBase, spBase], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .background(spBase)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
@@ -1154,61 +1146,33 @@ struct SpotifyAlbum: View {
     @ViewBuilder func content(_ p: AlbumPage, loading: Bool = false) -> some View {
         let id = self.id.isEmpty ? pageId : self.id
         let item = AlbumItem(id: id, title: p.title, artists: p.artists, year: p.year, thumb: p.thumb, kind: p.kind)
-        let songs = k.ok(item) ? p.songs.filter(k.ok) : []
-        let artSize: CGFloat = hsc == .regular ? 300 : 250
-        VStack(alignment: .leading, spacing: 14) {
-            Artwork(url: p.thumb, size: artSize).clipShape(RoundedRectangle(cornerRadius: 4))
-                .shadow(color: .black.opacity(0.55), radius: 22, y: 12)
-                .frame(maxWidth: .infinity).padding(.top, 10)
-            if p.title.isEmpty { RoundedRectangle(cornerRadius: 5).fill(.white.opacity(0.13)).frame(width: 200, height: 24).padding(.top, 12).padding(.bottom, 3) }
-            else { Text(p.title).font(.system(size: 24, weight: .bold)).foregroundStyle(.white).padding(.top, 10) }
+        let songs = k.ok(item) ? p.songs.filter(k.ok).map { t -> Track in var t = t; if t.thumb.isEmpty { t.thumb = p.thumb }; return t } : []
+        SpPage(title: p.title.isEmpty ? " " : p.title, meta: AnyView(meta(p, id, songs)), songs: songs, colour: p.thumb, cover: AnyView(Artwork(url: p.thumb, size: 220)), icons: AnyView(icons(item, songs)), pictures: false, sortKey: nil,
+               note: loading ? AnyView(Group { if failed { retry.frame(maxWidth: .infinity) } else { SkeletonRows() } }) : songs.isEmpty ? AnyView(Text("No kosher songs on this album.").foregroundStyle(spGray)) : nil)
+    }
+    private func meta(_ p: AlbumPage, _ id: String, _ songs: [Track]) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
             if let a = p.artists.first {
                 Button { if !a.id.isEmpty { Nav.shared.open(.artist(a.id, a.name)) } } label: {
-                    HStack(spacing: 8) {
-                        Artwork(url: p.thumb, size: 26, round: true)
-                        Text(p.artists.map(\.name).joined(separator: ", ")).font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
-                    }
+                    HStack(spacing: 8) { Artwork(url: p.thumb, size: 24, round: true); Text(p.artists.map(\.name).joined(separator: ", ")).font(.system(size: 14, weight: .bold)).foregroundStyle(.white) }
                 }.buttonStyle(Press())
             }
-            Text([p.label, dates.text(id, p)].filter { !$0.isEmpty }.joined(separator: " • ")).font(.system(size: 13)).foregroundStyle(spGray)
-            HStack(spacing: 22) {
-                Button { songs.forEach { if !lib.isLiked($0) { lib.toggleLike($0) } } } label: {
-                    let all = !songs.isEmpty && songs.allSatisfy(lib.isLiked)
-                    Image(systemName: all ? "checkmark.circle.fill" : "plus.circle").font(.system(size: 26)).foregroundStyle(all ? spGreen : spGray)
-                }
-                Button { lib.toggleDownload(album: item, songs: songs) } label: {
-                    let on = lib.isDownloaded(album: id)
-                    Image(systemName: on ? "arrow.down.circle.fill" : "arrow.down.circle").font(.system(size: 26)).foregroundStyle(on ? spGreen : spGray)
-                }
-                ShareLink(item: URL(string: "https://music.youtube.com/browse/\(id)")!) { Image(systemName: "square.and.arrow.up").font(.system(size: 22)).foregroundStyle(spGray) }
-                Spacer()
-                Button { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) } label: {
-                    Image(systemName: "shuffle").font(.system(size: 24)).foregroundStyle(Player.shared.shuffle ? spGreen : spGray)
-                }
-                Button { Player.shared.shuffle = false; Player.shared.play(songs) } label: {
-                    Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.black)
-                        .frame(width: 54, height: 54).background(spGreen, in: Circle())
-                }
-            }.buttonStyle(Press()).disabled(songs.isEmpty)
-            LazyVStack(alignment: .leading, spacing: 18) {
-                ForEach(Array(songs.enumerated()), id: \.offset) { i, t in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(t.title).font(.system(size: 16)).foregroundStyle(now.playing(t.id) ? spGreen : .white).lineLimit(1)
-                            Text(t.artistLine).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(1)
-                        }
-                        Spacer()
-                        Menu { TrackMenu(t: t) } label: { Image(systemName: "ellipsis").foregroundStyle(spGray).padding(8) }
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { Player.shared.play(songs, at: i) }
-                }
-                if loading { if failed { retry.frame(maxWidth: .infinity).padding(.top, 20) } else { SkeletonRows() } }
-                else if songs.isEmpty { Text("No kosher songs on this album.").foregroundStyle(spGray) }
-            }.padding(.top, 8)
+            Text([p.label, dates.text(id, p), songs.isEmpty ? "" : spLength(songs)].filter { !$0.isEmpty }.joined(separator: " • ")).font(.system(size: 13)).foregroundStyle(spGray)
         }
-        .pageEdge().padding(.bottom, 120)
-        .frame(maxWidth: 720).frame(maxWidth: .infinity)
+    }
+    private func icons(_ item: AlbumItem, _ songs: [Track]) -> some View {
+        let all = !songs.isEmpty && songs.allSatisfy(lib.isLiked), on = lib.isDownloaded(album: item.id)
+        return HStack(spacing: 22) {
+            SpIcon(icon: all ? "checkmark.circle.fill" : "plus.circle", on: all, label: all ? "Unlike all" : "Like all") { if all { lib.unlike(songs) } else { songs.reversed().forEach { if !lib.isLiked($0) { lib.toggleLike($0) } } } }
+            SpIcon(icon: on ? "arrow.down.circle.fill" : "arrow.down.circle", on: on, label: on ? "Remove download" : "Download") { lib.toggleDownload(album: item, songs: songs) }
+            ShareLink(item: URL(string: "https://music.youtube.com/browse/\(item.id)")!) { Image(systemName: "square.and.arrow.up").font(.system(size: 21)).foregroundStyle(spGray) }
+            Menu {
+                Button { songs.forEach(Player.shared.addToQueue) } label: { Label("Add to queue", systemImage: "text.append") }
+                Button { songs.reversed().forEach(Player.shared.playNext) } label: { Label("Play next", systemImage: "text.insert") }
+                Menu("Add to playlist") { ForEach(lib.playlists) { p in Button(p.name) { PlaylistActions.add(songs, to: p.id) } }; Button("New playlist") { let p = lib.newPlaylist(item.title); PlaylistActions.add(songs, to: p.id) } }
+                if let a = item.artists.first, !a.id.isEmpty { Button { Nav.shared.open(.artist(a.id, a.name)) } label: { Label("Go to artist", systemImage: "person.circle") } }
+            } label: { Image(systemName: "ellipsis").font(.system(size: 21)).foregroundStyle(spGray).frame(width: 30, height: 30) }
+        }
     }
 }
 
@@ -1294,96 +1258,28 @@ enum SongSort: String, CaseIterable {
     }
 }
 
-/// Header + actions shared by the list pages.
+/// Liked Songs, Downloaded, categories: the shared page with a drawn cover.
 struct SpotifyListShell<Art: View>: View {
     let title: String; let subtitle: String; let tint: Color; let songs: [Track]
     var playlist: Playlist? = nil
     var extra: AnyView? = nil
-    /// Set to let the page be sorted; the choice is saved under this name.
     var sortKey: String? = nil
-    /// Set to let several songs be picked and taken off the page at once.
     var removal: (label: String, run: @MainActor ([Track]) -> Void)? = nil
     @ViewBuilder let art: () -> Art
     @ObservedObject var lib = Library.shared
-    @Environment(\.horizontalSizeClass) private var hsc
-    @LabState private var sortChoice: SongSort?
-    @LabState private var picked: Set<String>?
-    @LabState private var confirming = false
-    var sort: SongSort {
-        sortChoice ?? sortKey.flatMap { UserDefaults.standard.string(forKey: "sort." + $0) }.flatMap(SongSort.init) ?? .added
+    private var icons: some View {
+        let all = !songs.isEmpty && songs.allSatisfy(lib.isDownloaded)
+        return HStack(spacing: 22) {
+            SpIcon(icon: all ? "arrow.down.circle.fill" : "arrow.down.circle", on: all, label: all ? "Remove downloads" : "Download") { if all { lib.removeDownloads(songs) } else { songs.forEach(lib.download) } }
+            if let extra { extra }
+            Menu {
+                Button { songs.forEach(Player.shared.addToQueue) } label: { Label("Add to queue", systemImage: "text.append") }
+                Button { let p = lib.newPlaylist(title); PlaylistActions.add(songs, to: p.id); Nav.shared.open(.playlist(p.id)) } label: { Label("Save as a playlist", systemImage: "plus.square.on.square") }
+            } label: { Image(systemName: "ellipsis").font(.system(size: 21)).foregroundStyle(spGray).frame(width: 30, height: 30) }
+        }
     }
-    var shown: [Track] { sort.apply(songs) }
     var body: some View {
-        let shown = shown
-        ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                art().frame(width: hsc == .regular ? 240 : 210, height: hsc == .regular ? 240 : 210)
-                    .clipShape(RoundedRectangle(cornerRadius: 4)).shadow(color: .black.opacity(0.5), radius: 20, y: 10)
-                    .frame(maxWidth: .infinity).padding(.top, 14)
-                Text(title).font(.system(size: 24, weight: .bold)).foregroundStyle(.white).padding(.top, 8)
-                Text(subtitle).font(.system(size: 13)).foregroundStyle(spGray)
-                HStack(spacing: 22) {
-                    Button { songs.forEach(lib.download) } label: {
-                        let all = !songs.isEmpty && songs.allSatisfy(lib.isDownloaded)
-                        Image(systemName: all ? "arrow.down.circle.fill" : "arrow.down.circle").font(.system(size: 26)).foregroundStyle(all ? spGreen : spGray)
-                    }
-                    if let extra { extra }
-                    if let key = sortKey {
-                        Menu {
-                            Picker("Sort by", selection: Binding(get: { sort }, set: { v in
-                                withAnimation(.easeOut(duration: 0.2)) { sortChoice = v }
-                                UserDefaults.standard.set(v.rawValue, forKey: "sort." + key)
-                            })) {
-                                ForEach(SongSort.allCases, id: \.self) { Text($0.label).tag($0) }
-                            }
-                        } label: { Image(systemName: "arrow.up.arrow.down").font(.system(size: 22)).foregroundStyle(sort == .added ? spGray : spGreen).frame(width: 30, height: 30) }
-                    }
-                    Spacer()
-                    Button { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) } label: {
-                        Image(systemName: "shuffle").font(.system(size: 24)).foregroundStyle(Player.shared.shuffle ? spGreen : spGray)
-                    }
-                    Button { Player.shared.shuffle = false; Player.shared.play(shown) } label: {
-                        Image(systemName: "play.fill").font(.system(size: 22)).foregroundStyle(.black)
-                            .frame(width: 54, height: 54).background(spGreen, in: Circle())
-                    }
-                }.buttonStyle(Press()).disabled(songs.isEmpty)
-                SpotifySongList(songs: shown, playlist: playlist, picked: picked == nil ? nil : Binding(get: { picked ?? [] }, set: { picked = $0 })).padding(.top, 6)
-                if songs.isEmpty { Text("Nothing here yet.").foregroundStyle(spGray).padding(.top, 20) }
-            }
-            .pageEdge().padding(.bottom, 120)
-            .frame(maxWidth: 720).frame(maxWidth: .infinity)
-        }
-        .background(LinearGradient(colors: [tint, tint.opacity(0.45), spBase, spBase], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
-        .background(spBase)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(.hidden, for: .navigationBar)
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if removal != nil, !songs.isEmpty {
-                    if let sel = picked {
-                        Button(sel.count == songs.count ? "None" : "All") { picked = sel.count == songs.count ? [] : Set(songs.map(\.id)) }
-                        Button(role: .destructive) { confirming = true } label: { Image(systemName: "trash") }
-                            .tint(.red).disabled(sel.isEmpty)
-                        Button("Done") { withAnimation { picked = nil } }.bold()
-                    } else {
-                        Button("Select") { withAnimation { picked = [] } }
-                    }
-                }
-            }
-        }
-        .confirmationDialog(removalTitle, isPresented: $confirming, titleVisibility: .visible) {
-            if let removal, let sel = picked {
-                Button(removal.label, role: .destructive) {
-                    removal.run(songs.filter { sel.contains($0.id) })
-                    withAnimation { picked = nil }
-                }
-            }
-        }
-        .onChange(of: songs.count) { if songs.isEmpty { picked = nil } }
-    }
-    var removalTitle: String {
-        let n = picked?.count ?? 0
-        return n == 1 ? "1 song selected" : "\(n) songs selected"
+        SpPage(title: title, meta: AnyView(Text(songs.isEmpty ? subtitle : subtitle + " • " + spLength(songs)).font(.system(size: 13)).foregroundStyle(spGray)), songs: songs, base: tint, cover: AnyView(art()), icons: AnyView(icons), playlist: playlist, sortKey: sortKey, removal: removal)
     }
 }
 
@@ -1409,46 +1305,6 @@ struct SpotifyListPage: View {
                 .overlay(Image(systemName: "arrow.down.circle.fill").font(.system(size: 70)).foregroundStyle(.white))
             case .recent: LinearGradient(colors: [Color(red: 0.35, green: 0.35, blue: 0.4), Color(red: 0.15, green: 0.15, blue: 0.18)], startPoint: .topLeading, endPoint: .bottomTrailing)
                 .overlay(Image(systemName: "clock.arrow.circlepath").font(.system(size: 64)).foregroundStyle(.white))
-            }
-        }
-    }
-}
-
-struct SpotifyPlaylistPage: View {
-    let id: String
-    @ObservedObject var lib = Library.shared
-    @LabState private var asking = false
-    @LabState private var adding = false
-    @LabState private var renaming = false
-    @LabState private var newName = ""
-    @Environment(\.dismiss) private var dismiss
-    var body: some View {
-        if let p = lib.playlists.first(where: { $0.id == id }) {
-            SpotifyListShell(title: p.name, subtitle: "Playlist • \(p.tracks.count) songs", tint: Color(red: 0.32, green: 0.3, blue: 0.36), songs: p.tracks, playlist: p,
-                             extra: AnyView(HStack(spacing: 22) {
-                                Button { adding = true } label: { Image(systemName: "plus.circle").font(.system(size: 26)).foregroundStyle(spGray) }
-                                Menu {
-                                    Button { newName = p.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
-                                    if !SpotifyImport.shared.missing(from: p.id).isEmpty { Button { asking = true } label: { Label("What's missing from Spotify", systemImage: "questionmark.circle") } }
-                                    Button(role: .destructive) { lib.deletePlaylist(p); dismiss() } label: { Label("Delete playlist", systemImage: "trash") }
-                                } label: { Image(systemName: "ellipsis").font(.system(size: 22)).foregroundStyle(spGray).frame(width: 30, height: 30) }
-                             }),
-                             sortKey: "playlist." + p.id, removal: ("Remove from this playlist", { lib.remove($0, from: p) })) {
-                let arts = Array(p.tracks.map(\.thumb).prefix(4))
-                if arts.count >= 4 {
-                    VStack(spacing: 0) {
-                        HStack(spacing: 0) { Artwork(url: arts[0], size: 105); Artwork(url: arts[1], size: 105) }
-                        HStack(spacing: 0) { Artwork(url: arts[2], size: 105); Artwork(url: arts[3], size: 105) }
-                    }.scaleEffect(1.15)
-                } else if let a = arts.first { Artwork(url: a, size: 240) }
-                else { spCard.overlay(Image(systemName: "music.note").font(.system(size: 60)).foregroundStyle(spGray)) }
-            }
-            .sheet(isPresented: $adding) { AddSongsSheet(playlistId: p.id) }
-            .sheet(isPresented: $asking) { NavigationStack { SpotifyMissingView(id: p.id, name: p.name) }.preferredColorScheme(.dark) }
-            .alert("Rename playlist", isPresented: $renaming) {
-                TextField("Name", text: $newName)
-                Button("Save") { if let i = lib.playlists.firstIndex(where: { $0.id == id }), !newName.isEmpty { lib.playlists[i].name = newName } }
-                Button("Cancel", role: .cancel) {}
             }
         }
     }

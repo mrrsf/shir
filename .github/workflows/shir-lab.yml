@@ -32,7 +32,7 @@ jobs:
           for W in $(seq 1 400); do grep -q "tapped home-again" "$O/test.txt" && break; grep -q FINISHED "$O/test.txt" && break; sleep 0.5; done
           for S in $(seq 10 40); do xcrun simctl io "$PH" screenshot --type=jpeg "$O/h$S.jpg" >/dev/null 2>&1; done
           wait; mkdir "$O/shots"; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/r.xcresult" --output-path "$O/shots"
-          grep -E "RAIL|error|passed|failed|crash" "$O/test.txt" | head -40
+          grep -E "RAIL|PAGES|LAB|error|passed|failed|crash" "$O/test.txt" | head -40
           cp ~/Library/Logs/DiagnosticReports/Shir* "$O/" 2>/dev/null; true
       - uses: actions/upload-artifact@v4
         if: always()

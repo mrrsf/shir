@@ -743,6 +743,7 @@ struct RootView: View {
     @ObservedObject var prefs = Prefs.shared
     @ObservedObject var nav = Nav.shared
     @ObservedObject var layout = PanelLayout.shared
+    @ObservedObject var jam = Jam.shared
     /// How the window is laid out. Read from the window itself, never from the space SwiftUI offers: that shrinks when
     /// the keyboard opens, which made a normal iPhone look like a Duo and switched the bar to the side pill.
     struct Shape: Equatable {
@@ -852,6 +853,8 @@ struct RootView: View {
         .onChange(of: now.id) { _, _ in th.update(for: player.current) }
         .background(HiddenWeb().frame(width: 1, height: 1).opacity(0.01))
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $jam.open) { JamSheet() }
+        .onOpenURL { jam.opened($0) }
     }
     @ViewBuilder var pages: some View {
         if #available(iOS 26.1, *), nativeTabs {
@@ -904,7 +907,7 @@ struct Chrome: View {
     @ObservedObject var rail = RailState.shared
     var body: some View {
         if native {
-            RemoteBar()
+            VStack(spacing: 8) { RemoteBar(); JamBar() }
                 .animation(.spring(response: 0.35, dampingFraction: 0.85), value: Connect.shared.remote?.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .padding(.bottom, now.id == nil ? 70 : 124)
@@ -943,6 +946,9 @@ struct Chrome: View {
                 RemoteBar()
                     .padding(shape.railLeft ? .leading : .trailing, side && !shape.wide ? 90 : 0)
                     .animation(.spring(response: 0.35, dampingFraction: 0.85), value: Connect.shared.remote?.id)
+                JamBar()
+                    .padding(shape.railLeft ? .leading : .trailing, side && !shape.wide ? 85 : 0)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.85), value: Jam.shared.code)
                 if now.id != nil {
                     mini
                         // Beside the pill on the Duo's outer screen it moves aside when the pill grows, like Spotify;

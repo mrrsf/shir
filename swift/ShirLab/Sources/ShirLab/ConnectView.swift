@@ -8,6 +8,11 @@ struct DevicesSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if Jam.shared.ready { Section(footer: Text("Friends add songs to your queue from their own phones.")) {
+                    Button { dismiss(); Task { try? await Task.sleep(nanoseconds: 450_000_000); Jam.shared.open = true } } label: {
+                        Label(Jam.shared.code == nil ? "Start or join a Jam" : "Open the Jam", systemImage: "dot.radiowaves.left.and.right").font(.body.weight(.semibold))
+                    }
+                } }
                 Section {
                     row(icon: "iphone", name: c.myName, detail: p.isPlaying ? (p.current?.title ?? "Playing") : "This device", on: c.remote == nil) {
                         if let r = c.remote { c.playHere(from: r) }
