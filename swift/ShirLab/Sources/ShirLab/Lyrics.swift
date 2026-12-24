@@ -137,7 +137,7 @@ enum LRC {
                 Task {
                     let o = Self.sameSinger((try? await Backend.shared.call("lyricsOptions", [t.title, t.artists.first?.name ?? "", t.duration], as: [LyricsOption].self)) ?? [], t)
                     optionsCache[t.id] = o
-                    if forId == t.id { options = o }
+                    if forId == t.id { options = o; preferSynced(t) }
                 }
             }
             lookAhead(); return
@@ -150,7 +150,7 @@ enum LRC {
             Task {
                 let o = Self.sameSinger((try? await Backend.shared.call("lyricsOptions", [s.title, artist, s.duration], as: [LyricsOption].self)) ?? [], s)
                 optionsCache[t.id] = o
-                if forId == t.id { options = o }
+                if forId == t.id { options = o; preferSynced(t) }
             }
             // Musixmatch runs in Swift alongside the other sources (it needs the user's login).
             let mxm = Self.askMusixmatch(s)
@@ -175,7 +175,24 @@ enum LRC {
                 }
             }
             if answer?.failed != true { cache[t.id] = r; Self.keep(r, t.id) }     // otherwise ask again next time
-            if forId == t.id { results = r; loading = false; applyPick(t.id); lookAhead() }
+            if forId == t.id { results = r; loading = false; applyPick(t.id); preferSynced(t); lookAhead() }
+        }
+    }
+    /// Synced lyrics are the default. When the sources only gave plain ones, a synced version of the same song (one of its
+    /// own singers, the same length to 2 seconds) from the list you can pick from is used by itself. What you picked stays.
+    private func preferSynced(_ t: Track) {
+        guard forId == t.id, !loading, picks[t.id] == nil, t.duration > 0, !results.contains(where: { $0.synced != nil }) else { return }
+        let fit = (optionsCache[t.id] ?? []).filter { $0.synced != false && abs(($0.duration ?? 0) - Double(t.duration)) <= 2 }.prefix(4)
+        guard !fit.isEmpty else { return }
+        Task {
+            for o in fit {
+                guard let r = try? await Backend.shared.call("lyricsOption", [o.source, o.id], as: LyricsResult?.self), let syn = r.synced, LRC.parse(syn).count > 3, Self.clean(r), !hidden(t.id, r) else { continue }
+                guard forId == t.id, picks[t.id] == nil, !results.contains(where: { $0.synced != nil }) else { return }
+                results.insert(r, at: 0); chosen = 0
+                cache[t.id] = results; Self.keep(results, t.id)
+                Backend.shared.addLog("lyrics: synced version from \(o.source)")
+                return
+            }
         }
     }
     private static func askMusixmatch(_ s: Track) -> Task<Musixmatch.Answer, Never>? {
