@@ -31,7 +31,10 @@ jobs:
           (xcodebuild test-without-building -project ShirSwift.xcodeproj -scheme Rail -destination "id=$PH" -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/r.xcresult" > "$O/test.txt" 2>&1; echo FINISHED >> "$O/test.txt") &
           for W in $(seq 1 400); do grep -q "tapped home-again" "$O/test.txt" && break; grep -q FINISHED "$O/test.txt" && break; sleep 0.5; done
           for S in $(seq 10 40); do xcrun simctl io "$PH" screenshot --type=jpeg "$O/h$S.jpg" >/dev/null 2>&1; done
-          wait; mkdir "$O/shots"; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/r.xcresult" --output-path "$O/shots"
+          wait
+          (xcrun simctl launch --console-pty --terminate-running-process "$PH" com.shirmusic.app -lab -pages -more > "$O/more.txt" 2>&1 &) ; sleep 75; xcrun simctl io "$PH" screenshot --type=jpeg "$O/more.jpg"; sleep 15
+          find ~/Library/Logs/DiagnosticReports -type f -name "*.ips" -exec cp {} "$O/" \;
+          mkdir "$O/shots"; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/r.xcresult" --output-path "$O/shots"
           grep -E "RAIL|PAGES|LAB|error|passed|failed|crash" "$O/test.txt" | head -40
           cp ~/Library/Logs/DiagnosticReports/Shir* "$O/" 2>/dev/null; true
       - uses: actions/upload-artifact@v4

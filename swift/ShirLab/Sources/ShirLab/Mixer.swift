@@ -36,9 +36,15 @@ enum MixJoin: String, Codable, CaseIterable, Identifiable {
         queue += new; left = queue.count
         guard job == nil else { return }
         job = Task {
-            while let t = queue.first {
-                if let b = await listen(t) { info[t.id] = b; save() }
-                tried.insert(t.id); queue.removeAll { $0.id == t.id }; left = queue.count
+            // Four at a time: nearly all of it is waiting for the sample to arrive.
+            while !queue.isEmpty {
+                let four = Array(queue.prefix(4))
+                let l = four.map { t in Task { await self.listen(t) } }
+                for (t, j) in zip(four, l) {
+                    if let b = await j.value { info[t.id] = b }
+                    tried.insert(t.id); queue.removeAll { $0.id == t.id }; left = queue.count
+                }
+                save()
             }
             job = nil
         }
@@ -46,8 +52,10 @@ enum MixJoin: String, Codable, CaseIterable, Identifiable {
     /// All of these known (or tried), for putting them in order.
     func all(_ l: [Track]) async {
         want(l); let ids = Set(l.map(\.id))
-        for _ in 0..<600 { if !queue.contains(where: { ids.contains($0.id) }) { return }; try? await Task.sleep(nanoseconds: 200_000_000) }
+        queue = queue.filter { ids.contains($0.id) } + queue.filter { !ids.contains($0.id) }      // these first
+        for _ in 0..<3000 { if !queue.contains(where: { ids.contains($0.id) }) { return }; try? await Task.sleep(nanoseconds: 200_000_000) }
     }
+    func left(of l: [Track]) -> Int { let ids = Set(l.map(\.id)); return queue.filter { ids.contains($0.id) }.count }
     /// The whole song, for lining up its beats. Quick once it's on the phone (under a second).
     func full(_ id: String) {
         guard info[id]?.whole != true, !whole.contains(id), Library.shared.hasAudio(id) else { return }

@@ -173,7 +173,7 @@ struct PlaylistActionsSheet: View {
         SpSheet(title: "Actions") {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
-                    if busy != nil, beats.left > 0 { Text("Listening to the songs: \(beats.left) to go").font(.subheadline).foregroundStyle(spGray) }
+                    if busy != nil, let n = lib.playlists.first(where: { $0.id == id }).map({ beats.left(of: $0.tracks) }), n > 0 { Text("Listening to the songs: \(n) to go").font(.subheadline).foregroundStyle(spGray) }
                     if let said { Text(said).font(.subheadline).foregroundStyle(spGreen) }
                     row("wand.and.stars", "Smart reorder: songs that mix well next to each other") { l in order(await PlaylistActions.smart(l)); return "Done. The order is by key and speed now." }
                     row("chart.line.uptrend.xyaxis", "Reorder by BPM so the energy builds") { l in order(await PlaylistActions.builds(l)); return "Done. Slowest first, fastest last." }
@@ -325,7 +325,7 @@ struct MixLabel: View {
             if let b {
                 Text("\(Int(b.bpm.rounded())) BPM").font(.system(size: 14)).foregroundStyle(.white)
                 HStack(spacing: 6) {
-                    Text(b.camelot).font(.system(size: 12, weight: .bold)).foregroundStyle(.black).padding(.horizontal, 5).padding(.vertical, 1).background(camelotColor(b), in: RoundedRectangle(cornerRadius: 4))
+                    Text(b.camelot).font(.system(size: 12, weight: .bold)).lineLimit(1).fixedSize().foregroundStyle(.black).padding(.horizontal, 5).padding(.vertical, 1).background(camelotColor(b), in: RoundedRectangle(cornerRadius: 4))
                     if let seconds, seconds > 0 { Text(spClock(seconds)).font(.system(size: 13)).foregroundStyle(spGray) }
                 }
             } else if let seconds, seconds > 0 { Text(spClock(seconds)).font(.system(size: 13)).foregroundStyle(spGray) }
@@ -364,7 +364,7 @@ struct EditPlaylistSheet: View {
             .listStyle(.plain).scrollContentBackground(.hidden).environment(\.editMode, .constant(picking ? .inactive : .active))
             .safeAreaInset(edge: .bottom) {
                 VStack(spacing: 8) {
-                    if busy { Text(beats.left > 0 ? "Listening to the songs: \(beats.left) to go" : "Putting them in order…").font(.footnote).foregroundStyle(spGray) }
+                    if busy { Text(beats.left(of: p.tracks) > 0 ? "Listening to the songs: \(beats.left(of: p.tracks)) to go" : "Putting them in order…").font(.footnote).foregroundStyle(spGray) }
                     HStack(spacing: 10) {
                         if picking {
                             Button { songs.removeAll { picked.contains($0.id) }; picked = []; picking = false } label: { big("Remove \(picked.count)", !picked.isEmpty) }.disabled(picked.isEmpty)
