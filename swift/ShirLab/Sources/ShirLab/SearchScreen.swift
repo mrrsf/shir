@@ -338,7 +338,7 @@ struct SearchView: View {
         .modifier(SystemSearch(on: !spotify && !am, q: $q) { submit() })
         .animation(.spring(response: 0.32, dampingFraction: 0.9), value: active)
         .onChange(of: focused) { _, f in if f { searchMode = true } }
-        .onChange(of: q) { _, v in m.update(v); UserDefaults.standard.set(v, forKey: "lastSearch") }
+        .onChange(of: q) { _, v in m.update(v); if !v.isEmpty { k.freshen() }; UserDefaults.standard.set(v, forKey: "lastSearch") }
         .onAppear {
             // Your last search is still there after a relaunch, looked up again with the newest kosher list.
             guard !restored else { return }
@@ -540,7 +540,7 @@ struct SearchView: View {
         }
     }
 
-    func submit() { m.update(q); m.submit(); focused = false }
+    func submit() { k.freshen(); m.update(q); m.submit(); focused = false }
     func cancel() { q = ""; m.update(""); focused = false; searchMode = false }
 
     @ViewBuilder var recentList: some View {
