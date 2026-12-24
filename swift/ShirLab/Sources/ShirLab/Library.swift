@@ -4,6 +4,11 @@ struct Playlist: Codable, Identifiable, Hashable {
     var id = UUID().uuidString
     var name: String
     var tracks: [Track] = []
+    var about: String? = nil            // the description
+    var mix: Bool? = nil                // Mix is on: songs run into each other on the beat
+    var joins: [String: String]? = nil  // a change you picked yourself, by the two songs around it
+    var weekly: Double? = nil           // adds 3 fitting songs every Friday; when it last did
+    var cover: Double? = nil            // your own picture, when it was set (the file is on this phone)
 }
 
 /// One tile in "Jump back in".
@@ -18,7 +23,7 @@ enum RecentPlay: Identifiable {
 final class Library: ObservableObject {
     static let shared = Library()
     @Published var liked: [Track] = [] { didSet { save() } }
-    @Published var playlists: [Playlist] = [] { didSet { save() } }
+    @Published var playlists: [Playlist] = [] { didSet { save(); if !loading { PlaylistHistory.shared.changed(from: oldValue, to: playlists) } } }
     @Published var downloads: [Track] = [] { didSet { save() } }   // kept offline
     @Published var recent: [Track] = [] { didSet { save() } }
     @Published var followed: [ArtistItem] = [] { didSet { save() } }

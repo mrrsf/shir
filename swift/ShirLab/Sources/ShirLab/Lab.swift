@@ -55,6 +55,23 @@ import SwiftUI
                 await shot("2-off"); Sing.shared.toggle(); await shot("3-sing")
                 print("LAB DONE"); return
             }
+            if args.contains("-pages") {      // the playlist page with real songs; PagesTest.swift taps its buttons
+                var l: [Track] = []
+                for q in ["Zusha Evergreen", "Yaakov Shwekey I Can Be", "Benny Friedman", "Mordechai Shapiro", "Ishay Ribo"] { l += ((try? await Backend.shared.search(q, "song"))?.songs ?? []).filter(Kosher.shared.ok).prefix(2) }
+                Library.shared.playlists = []; let p = Library.shared.newPlaylist("Lab mix"); PlaylistActions.add(l, to: p.id)
+                Nav.shared.tab = AppTab.library.rawValue; NotificationCenter.default.post(name: .init("shirLabTab"), object: AppTab.library.rawValue)
+                if args.contains("-more") {      // the library's Edit, a radio's page and the Home covers of lists played before
+                    Library.shared.followed = l.compactMap { $0.artists.first }.filter { !$0.id.isEmpty }.map { ArtistItem(id: $0.id, name: $0.name, thumb: "") }
+                    let who = l.first?.artists.first?.name ?? "Zusha", mine = l.filter { $0.artists.first?.name == who }
+                    for (t, f) in zip(l, [PlayedList(kind: "station", ref: who, title: "\(who) & Similar Artists", songs: mine), PlayedList(kind: "mix", ref: "none", title: "Daily Mix 2", hue: 0.6, songs: l), PlayedList(kind: "liked", ref: "", title: "Favourite Songs", songs: l)]) { Library.shared.played(t, from: f); Library.shared.addRecent(t) }
+                    print("LAB PAGES more"); try? await Task.sleep(nanoseconds: 45_000_000_000)
+                    Nav.shared.open(.station(who, mine)); print("LAB STATION"); try? await Task.sleep(nanoseconds: 45_000_000_000); Jam.shared.open = true; return
+                }
+                try? await Task.sleep(nanoseconds: 1_500_000_000); Nav.shared.open(.playlist(p.id)); print("LAB PAGES", l.count)
+                try? await Task.sleep(nanoseconds: 100_000_000_000)
+                for (k, t) in l.enumerated() { let b = BeatStore.shared.info[t.id]; print("LAB BEAT", k, t.title, b?.bpm ?? 0, b?.camelot ?? "-") }
+                return
+            }
             if args.contains("-rail") {       // the bar at the side, on every tab, with the small player beside it
                 Player.shared.play([song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)])
                 for (i, t) in [AppTab.home, .search, .library, .settings].enumerated() {

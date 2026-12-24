@@ -46,9 +46,14 @@ struct PlayedList: Codable, Hashable, Identifiable {
 struct ListCover: View {
     let l: PlayedList; let width: CGFloat
     @ObservedObject var made = Made.shared
+    private var sp: Bool { Theme.shared.style == .spotify }
     var body: some View {
         Group {
             switch l.kind {
+            case "station" where sp: SpStationArt(artist: l.ref, songs: l.songs, width: width)
+            case "mix" where sp: MixCover(m: Mixes.shared.mix(l.ref) ?? l.asMix, size: width)
+            case "theme" where sp: MixCover(m: l.asMix, size: width)
+            case "liked" where sp: SpHeartArt(size: width)
             case "station": StationArt(artist: l.ref, songs: l.songs, width: width)
             case "mix": AMMixArt(hue: l.hue, title: l.title).overlay(alignment: .topTrailing) { ShirMark(small: true) }
             case "theme": AMMixArt(hue: l.hue, title: l.title).overlay(alignment: .topTrailing) { ShirMark(small: true) }
@@ -110,8 +115,8 @@ struct SpListCard: View {
         NavigationLink(value: l.route) {
             VStack(alignment: .leading, spacing: 3) {
                 ListCover(l: l, width: 140).clipShape(RoundedRectangle(cornerRadius: 4))
-                Text(l.title).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(2).padding(.top, 6)
-                Text(l.by).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(1)
+                Text(l.spTitle).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white).lineLimit(2).padding(.top, 6)
+                Text(l.kind == "station" ? "Radio" : l.by).font(.system(size: 13)).foregroundStyle(spGray).lineLimit(1)
             }.frame(width: 140, alignment: .leading)
         }.buttonStyle(Press())
         .contextMenu { Button { l.play() } label: { Label("Play", systemImage: "play.fill") } }

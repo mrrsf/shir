@@ -371,9 +371,9 @@ struct SongCard: View {
         case let .album(id): AlbumView(id: id)
         case let .songAlbum(t): AlbumView(id: "", song: t)
         case let .discography(name, albums): DiscographyView(name: name, albums: albums)
-        case let .allSongs(name, songs): if Theme.shared.style == .appleMusic { AMSongsPage(title: name, songs: songs) } else { AllSongsView(name: name, songs: songs) }
+        case let .allSongs(name, songs): if Theme.shared.style == .appleMusic { AMSongsPage(title: name, songs: songs) } else if Theme.shared.style == .spotify { SpSongsPage(title: name, songs: songs) } else { AllSongsView(name: name, songs: songs) }
         case let .seeAll(title): AMSeeAllPage(title: title)
-        case let .station(artist, songs): AMStationPage(artist: artist, seeds: songs)
+        case let .station(artist, songs): if Theme.shared.style == .spotify { SpStationPage(artist: artist, seeds: songs) } else { AMStationPage(artist: artist, seeds: songs) }
         case let .made(id): MadePage(id: id)
         case let .mix(id): if Theme.shared.style == .appleMusic { AMMixPage(id: id) } else { MixPage(id: id) }
         case let .playlist(id): if Theme.shared.style == .appleMusic { AMPlaylistPage(id: id) } else if Theme.shared.style == .spotify { SpotifyPlaylistPage(id: id) } else { PlaylistView(id: id) }
@@ -465,6 +465,7 @@ struct LibraryView: View {
         .scrollContentBackground(.hidden).background(Theme.shared.surface)
         .safeAreaPadding(.bottom, 70)
         .navigationTitle("Library")
+        .toolbar { LibraryEditButton().font(.body) }
         .alert("New playlist", isPresented: $askName) {
             TextField("Name", text: $newName)
             Button("Create") { if !newName.isEmpty { _ = lib.newPlaylist(newName) } }
@@ -540,7 +541,7 @@ struct SettingsView: View {
                 }
             }
             Section(footer: Text("On Shir's own mixes, stations and playlists.")) {
-                Toggle("Shir logo in the corner", isOn: $prefs.cornerLogo)
+                if Theme.shared.style != .spotify { Toggle("Shir logo in the corner", isOn: $prefs.cornerLogo) }
             }
             Section(header: Text("App icon")) { AppIconPicker() }
             Section(footer: Text("Playlists, liked songs and listening history, once.")) {
@@ -743,6 +744,7 @@ struct RootView: View {
     @ObservedObject var prefs = Prefs.shared
     @ObservedObject var nav = Nav.shared
     @ObservedObject var layout = PanelLayout.shared
+    @ObservedObject var jam = Jam.shared
     /// How the window is laid out. Read from the window itself, never from the space SwiftUI offers: that shrinks when
     /// the keyboard opens, which made a normal iPhone look like a Duo and switched the bar to the side pill.
     struct Shape: Equatable {
@@ -852,6 +854,8 @@ struct RootView: View {
         .onChange(of: now.id) { _, _ in th.update(for: player.current) }
         .background(HiddenWeb().frame(width: 1, height: 1).opacity(0.01))
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $jam.open) { JamSheet() }
+        .onOpenURL { jam.opened($0) }
     }
     @ViewBuilder var pages: some View {
         if #available(iOS 26.1, *), nativeTabs {
@@ -904,7 +908,7 @@ struct Chrome: View {
     @ObservedObject var rail = RailState.shared
     var body: some View {
         if native {
-            RemoteBar()
+            VStack(spacing: 8) { RemoteBar(); JamBar() }
                 .animation(.spring(response: 0.35, dampingFraction: 0.85), value: Connect.shared.remote?.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .padding(.bottom, now.id == nil ? 70 : 124)
@@ -943,6 +947,9 @@ struct Chrome: View {
                 RemoteBar()
                     .padding(shape.railLeft ? .leading : .trailing, side && !shape.wide ? 90 : 0)
                     .animation(.spring(response: 0.35, dampingFraction: 0.85), value: Connect.shared.remote?.id)
+                JamBar()
+                    .padding(shape.railLeft ? .leading : .trailing, side && !shape.wide ? 85 : 0)
+                    .animation(.spring(response: 0.35, dampingFraction: 0.85), value: Jam.shared.code)
                 if now.id != nil {
                     mini
                         // Beside the pill on the Duo's outer screen it moves aside when the pill grows, like Spotify;

@@ -298,10 +298,11 @@ struct AMLibrary: View {
             let w = (g.size.width - 32 - CGFloat(cols - 1) * 14) / CGFloat(cols)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
-                    AMTitle(text: "Library", trailing: AnyView(
+                    AMTitle(text: "Library", trailing: AnyView(HStack(spacing: 20) {
+                        LibraryEditButton().font(.body.weight(.medium)).foregroundStyle(amAccent)
                         Button { let p = lib.newPlaylist("New Playlist \(lib.playlists.count + 1)"); Nav.shared.open(.playlist(p.id)) } label: {
                             Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(amAccent)
-                        }.accessibilityLabel("New playlist")))
+                        }.accessibilityLabel("New playlist") }))
                     .padding(.bottom, 10)
                     VStack(spacing: 0) {
                         row("Favourite Songs", "star", "\(lib.liked.count)", .liked)

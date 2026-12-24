@@ -203,7 +203,81 @@ final class Player: ObservableObject {
         if index + 1 < queue.count { return index + 1 }
         return repeatAll ? 0 : nil
     }
+    // MARK: Mix
+    /// The playlist being played; its songs are mixed into each other when it has Mix on.
+    private(set) var mixFrom: String? = UserDefaults.standard.string(forKey: "mixFrom") { didSet { UserDefaults.standard.set(mixFrom, forKey: "mixFrom") } }
+    var mixing: Playlist? { mixFrom.flatMap { id in Library.shared.playlists.first { $0.id == id && $0.mix == true } } }
+    private var mixTask: Task<Void, Never>?
+    private var mixWaiting: AVQueuePlayer?
+    /// The next song waits on a second player, its first beat ready, and is started by the clock the sound runs on:
+    /// the two songs' beats fall together to a few thousandths of a second.
+    private func startMix(_ p: Prepared, _ plan: MixPlan) {
+        guard mixTask == nil, let old = player.currentItem else { return }
+        prepared = nil
+        let next = AVQueuePlayer(playerItem: p.item)
+        next.automaticallyWaitsToMinimizeStalling = false; next.actionAtItemEnd = .pause; next.volume = 0
+        if plan.rate != 1 { p.item.audioTimePitchAlgorithm = .spectral }     // faster or slower, never higher or lower
+        mixWaiting = next
+        mixTask = Task { [weak self] in
+            for _ in 0..<40 where p.item.status == .unknown { try? await Task.sleep(nanoseconds: 50_000_000) }
+            guard let self, !Task.isCancelled, p.item.status == .readyToPlay else { self?.mixWaiting = nil; self?.mixTask = nil; return }
+            _ = await next.seek(to: CMTime(seconds: plan.inAt, preferredTimescale: 44100), toleranceBefore: .zero, toleranceAfter: .zero)
+            _ = await next.preroll(atRate: Float(plan.rate))
+            guard !Task.isCancelled, self.isPlaying, self.player.currentItem === old, let base = old.timebase else { self.mixWaiting = nil; self.mixTask = nil; return }
+            let clock = CMClockGetHostTimeClock(), now = CMClockGetTime(clock).seconds, at = CMTimebaseGetTime(base).seconds
+            var wait = plan.outAt - at
+            while wait < 0.08 { wait += max(0.05, plan.step) }          // too late for that beat: the next one
+            next.setRate(Float(plan.rate), time: .invalid, atHostTime: CMTime(seconds: now + wait, preferredTimescale: 1_000_000))
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1e9))
+            guard !Task.isCancelled, self.isPlaying, self.player.currentItem === old, self.queue.indices.contains(p.index), self.queue[p.index].id == p.id else { next.pause(); self.mixWaiting = nil; self.mixTask = nil; return }
+            let before = self.player
+            self.mixWaiting = nil; self.mixTask = nil
+            self.attach(next); self.fadingOut = before
+            self.moveTo(p.index); self.time = plan.inAt
+            Backend.shared.addLog("mix: \(plan.words) → \(p.id)")
+            let steps = max(2, Int(plan.secs * 25))
+            self.fadeTask = Task { [weak self] in
+                for i in 1...steps {
+                    try? await Task.sleep(nanoseconds: 40_000_000)
+                    guard let self, !Task.isCancelled else { return }
+                    let v = plan.levels(Double(i) / Double(steps)); before.volume = v.old; self.player.volume = v.new
+                }
+                self?.finishFade()
+            }
+            // Back to its own speed afterwards, too slowly to notice.
+            guard plan.rate != 1 else { return }
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64((plan.secs + 0.5) * 1e9))
+                for i in 1...12 {
+                    guard let self, self.player === next, self.isPlaying, next.rate > 0 else { return }
+                    next.rate = Float(plan.rate + (1 - plan.rate) * Double(i) / 12)
+                    try? await Task.sleep(nanoseconds: 900_000_000)
+                }
+            }
+        }
+    }
+    /// The playlist's Video button: every song with a music video shows it.
+    @Published var wantVideos = false
+    /// Plays the end of one song into the start of the next, to hear the change.
+    func hear(_ tracks: [Track], change i: Int, in list: String) {
+        guard tracks.indices.contains(i + 1) else { return }
+        play(tracks, at: i); mixFrom = list
+        Task {
+            for _ in 0..<80 { if Library.shared.hasAudio(tracks[i].id), !loading { break }; try? await Task.sleep(nanoseconds: 250_000_000) }
+            BeatStore.shared.full(tracks[i].id)
+            _ = Library.shared.hasAudio(tracks[i + 1].id) ? nil : Library.shared.job(for: tracks[i + 1].id)
+            for _ in 0..<60 { if BeatStore.shared.info[tracks[i].id]?.whole == true { break }; try? await Task.sleep(nanoseconds: 250_000_000) }
+            guard current?.id == tracks[i].id, let a = BeatStore.shared.info[tracks[i].id], a.whole else { return }
+            for _ in 0..<60 { BeatStore.shared.full(tracks[i + 1].id); if BeatStore.shared.info[tracks[i + 1].id]?.whole == true { break }; try? await Task.sleep(nanoseconds: 250_000_000) }
+            let j = Library.shared.playlists.first { $0.id == list }?.join(tracks[i].id, tracks[i + 1].id) ?? .auto
+            let at = BeatStore.shared.info[tracks[i + 1].id].flatMap { MixPlan.make(a, $0, j)?.outAt } ?? a.last - 2
+            guard current?.id == tracks[i].id else { return }
+            seek(max(0, at - 9))
+        }
+    }
+
     private func checkTransition() {
+        guard mixTask == nil else { return }
         guard isPlaying, !loading, !videoOn, let cur = player.currentItem, let t = current else { return }
         // Once the lined-up song has taken over, the player pauses at the end of a song again (our own end handling).
         if prepared == nil, player.actionAtItemEnd == .advance, player.items().count <= 1, time > 0.5 { player.actionAtItemEnd = .pause }
@@ -216,8 +290,19 @@ final class Player: ObservableObject {
         guard end > 20 else { return }
         let left = end - time
         // Crossfade between every two songs, albums too (as Spotify does); off = gapless.
-        func fadeFor(_ n: Int) -> Double { Prefs.shared.crossfade }
-        if prepared == nil, left > 0.3, left < max(20, Prefs.shared.crossfade + 8), !sleepAtSongEnd, let n = upcoming(), queue.indices.contains(n) {
+        // A playlist with Mix on goes by its own plan; without one (a song not listened to yet) it fades.
+        let mixed = mixing
+        var plan: MixPlan?, plain = false
+        if let mixed, let n = upcoming(), queue.indices.contains(n) {
+            BeatStore.shared.full(t.id); BeatStore.shared.full(queue[n].id)
+            let j = mixed.join(t.id, queue[n].id)
+            plain = j == .none
+            if let a = BeatStore.shared.info[t.id], let b = BeatStore.shared.info[queue[n].id] { plan = MixPlan.make(a, b, j) }
+            if let p = plan, p.outAt > end - 0.2 || p.outAt < time - 1 { plan = nil }
+        }
+        func fadeFor(_ n: Int) -> Double { plain ? 0 : plan != nil ? 1 : mixed != nil ? max(4, Prefs.shared.crossfade) : Prefs.shared.crossfade }
+        let early = plan.map { end - $0.outAt + 10 } ?? 0
+        if prepared == nil, left > 0.3, left < max(20, Prefs.shared.crossfade + 8, early), !sleepAtSongEnd, let n = upcoming(), queue.indices.contains(n) {
             let next = queue[n]
             guard next.videoType != "video", Library.shared.hasAudio(next.id) else {
                 if fadeFor(n) > 0, left <= fadeFor(n) + 1, fadeNote != t.id {
@@ -233,6 +318,7 @@ final class Player: ObservableObject {
             }
             prepared = Prepared(index: n, id: next.id, item: item, after: cur)
         }
+        if let p = prepared, let plan { if time >= plan.outAt - 1.6 { startMix(p, plan) }; return }
         if let p = prepared, fadeFor(p.index) > 0, left <= fadeFor(p.index) { startCrossfade(p, over: max(1, left)) }
     }
     private var fadeNote: String?
@@ -293,6 +379,7 @@ final class Player: ObservableObject {
         Backend.shared.addLog(String(format: "crossfade %.0fs → %@", secs, p.id))
     }
     private func finishFade() {
+        mixTask?.cancel(); mixTask = nil; mixWaiting?.pause(); mixWaiting = nil
         fadeTask?.cancel(); fadeTask = nil
         if let o = fadingOut { o.pause(); o.removeAllItems(); fadingOut = nil }
         player.volume = 1
@@ -423,7 +510,7 @@ final class Player: ObservableObject {
 
     // MARK: Queue control
     /// The station or playlist being played, for Recently Played.
-    private var source: PlayedList?, sourceIds = Set<String>()
+    private(set) var source: PlayedList?, sourceIds = Set<String>()
     private func remember(_ t: Track) {
         let l = source.flatMap { $0.kind == "station" || sourceIds.contains(t.id) ? $0 : nil }
         Library.shared.played(t, from: l)
@@ -431,22 +518,24 @@ final class Player: ObservableObject {
     }
     func play(_ tracks: [Track], at i: Int = 0, from list: PlayedList? = nil) {
         guard !tracks.isEmpty else { return }
+        if Jam.shared.takes(tracks[max(0, min(i, tracks.count - 1))]) { return }      // a guest in a Jam: it goes to the Jam's queue
         source = list ?? PlayedList.of(tracks); sourceIds = source == nil ? [] : Set(tracks.map(\.id))
         queue = tracks; index = max(0, min(i, tracks.count - 1)); radioFor = nil
+        mixFrom = source?.kind == "playlist" ? source?.ref : nil
         start()
     }
     func play(_ t: Track) { play([t]) }
     /// Start a queue at a given song and position (used when playback moves here from another device).
     func play(_ tracks: [Track], at i: Int, from t: Double, playing: Bool) {
         guard !tracks.isEmpty else { return }
-        source = nil
+        source = nil; mixFrom = nil
         queue = tracks; index = max(0, min(i, tracks.count - 1)); radioFor = nil
         if t > 1, let c = current { resumeAt = (c.id, t) }
         start()
         if !playing { Task { try? await Task.sleep(nanoseconds: 1_500_000_000); self.pause() } }
     }
-    func playNext(_ t: Track) { if queue.isEmpty { play(t) } else { queue.insert(t, at: index + 1) } }
-    func addToQueue(_ t: Track) { if queue.isEmpty { play(t) } else { queue.append(t) } }
+    func playNext(_ t: Track) { if Jam.shared.takes(t, next: true) { return }; if queue.isEmpty { play(t) } else { queue.insert(t, at: index + 1) } }
+    func addToQueue(_ t: Track) { if Jam.shared.takes(t) { return }; if queue.isEmpty { play(t) } else { queue.append(t) } }
     func jump(to i: Int) { guard queue.indices.contains(i) else { return }; index = i; start() }
     /// Drag to reorder (indices as in `queue`); the playing song keeps playing.
     func moveInQueue(from: IndexSet, to: Int) {
@@ -588,6 +677,7 @@ final class Player: ObservableObject {
     func seek(_ s: Double, exact: Bool = false) {
         let to = CMTime(seconds: s, preferredTimescale: 600)
         if exact { player.seek(to: to, toleranceBefore: .zero, toleranceAfter: .zero) } else { player.seek(to: to) }
+        if mixTask != nil { mixTask?.cancel(); mixTask = nil; mixWaiting?.pause(); mixWaiting = nil }      // the next song was about to come in: not any more
         time = s; updateNowPlaying(); ShirActivity.shared.onPlayback() }
 
     private func trackEnded() {
@@ -665,6 +755,7 @@ final class Player: ObservableObject {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 guard let self, self.current?.id == t.id, await self.video(for: t) != nil, self.current?.id == t.id else { return }
                 self.videoFor = t.id
+                if self.wantVideos, !self.videoOn { self.switchToVideo() }      // the playlist's Video button is on
             }
         }
     }

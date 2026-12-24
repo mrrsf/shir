@@ -35,6 +35,9 @@ targets:
         CADisableMinimumFrameDurationOnPhone: true      # 120 fps on ProMotion iPhones, as in Info.plist
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes: [{ CFBundleURLName: com.shirmusic.app, CFBundleURLSchemes: [shir] }]     # a Jam's QR code opens shir://jam?c=…
+        NSBonjourServices: [_shir-jam._tcp, _shir-jam._udp]
+        NSLocalNetworkUsageDescription: "Shir looks for Jams on phones close to you, so you can join without a code."
         UIBackgroundModes: [audio]
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
