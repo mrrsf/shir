@@ -73,6 +73,7 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
             // Nothing quick matched: what's on screen belongs to the previous words, so replace it.
             hits = merged(quick.isEmpty && !submitted ? local : hits, ranked(more + known, qn))
             if !submitted { waiting = false }
+            await findVideos(g)
             await prepareTop(g)
             if !submitted { await findAlbums(g) }
             if !submitted && hits.isEmpty { await findVersions(g) }
@@ -94,6 +95,7 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
             let fits = hits.filter { matches($0, qn) }
             hits = merged(fits, ranked(more + indexed(q), qn))
             waiting = false
+            await findVideos(g)
             await prepareTop(g)
             await findAlbums(g)
             await findVersions(g)
@@ -150,6 +152,30 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
         guard !new.isEmpty else { return }
         // Next to the albums already shown, so they aren't lost under a long list of songs.
         let at = (hits.lastIndex { if case let .album(a) = $0 { (AlbumIndex.rank(a, q) ?? 9) < 2 } else { false } }).map { $0 + 1 } ?? hits.count
+        hits = merged(Array(hits[..<at]) + new, Array(hits[at...]))
+    }
+
+    /// Songs a singer only has as a video on his own channel ("Roof Over My Head" by Zusha): YouTube's usual search leaves them
+    /// out. Only what fits every typed word, and only when the song itself isn't there.
+    private func findVideos(_ g: Int) async {
+        let q = query, qn = KosherWhitelist.normalize(q)
+        guard g == gen, Prefs.shared.musicVideos, qn.count >= 3, let r = await fetch("video", q), g == gen else { return }
+        func name(_ t: Track) -> String {
+            var x = t.title
+            for a in t.artists { if let c = x.range(of: a.name + " - ", options: [.caseInsensitive, .anchored]) { x.removeSubrange(c) } }
+            return SpotifyData.parts(x).name
+        }
+        let who = { (t: Track) in Set(t.artists.map { KosherWhitelist.normalize($0.name) }) }
+        var have = hits.compactMap { h -> (String, Set<String>)? in if case let .song(t) = h { (name(t), who(t)) } else { nil } }
+        var new: [SearchHit] = []
+        for t in r.songs where new.count < 3 && t.videoType == "video" && k.ok(t) && matches(.song(t), qn) {
+            let n = name(t), w = who(t)
+            guard !have.contains(where: { $0.0 == n && !$0.1.isDisjoint(with: w) }) else { continue }
+            have.append((n, w)); new.append(.song(t))
+        }
+        guard !new.isEmpty else { return }
+        // After everything that fits what's typed, before what's only related.
+        let at = hits.firstIndex { !matches($0, qn) } ?? hits.count
         hits = merged(Array(hits[..<at]) + new, Array(hits[at...]))
     }
 
