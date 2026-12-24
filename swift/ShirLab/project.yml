@@ -30,6 +30,7 @@ targets:
     info:
       path: build/Info.plist
       properties:
+        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
         CFBundleDisplayName: Shir
         ITSAppUsesNonExemptEncryption: false   # only HTTPS, so TestFlight needs no export-compliance answer
         CADisableMinimumFrameDurationOnPhone: true      # 120 fps on ProMotion iPhones, as in Info.plist
