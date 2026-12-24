@@ -13,7 +13,7 @@ final class Kosher: ObservableObject {
     @Published var femaleMusic: Bool { didSet { settings.kosherFemaleMusic = femaleMusic; objectWillChange.send() } }
     @Published var filterEnabled: Bool { didSet { settings.kosherFilterEnabled = filterEnabled } }
     @Published var adminUnlocked = false
-    @Published var rulesVersion = 0   // bumps when rules change, so screens re-filter
+    @Published var rulesVersion = 0 { didSet { SpotifyImport.shared.rulesChanged() } }   // bumps when rules change, so screens re-filter
 
     init() {
         whitelist = KosherWhitelist(settings: settings)
