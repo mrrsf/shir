@@ -33,6 +33,6 @@ final class Pages: XCTestCase {
         app.buttons["Remove"].firstMatch.tap(); sleep(2); shot("24-removed"); app.buttons["Done"].firstMatch.tap(); sleep(2); shot("25-library"); say("edited")
         XCTAssertFalse(app.staticTexts["Lab mix"].exists)
         sleep(28); shot("26-radio"); app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.675)).tap(); sleep(4)
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.75)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4))); sleep(3); shot("27-home"); say("done more")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.75)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4))); sleep(3); shot("27-home"); let j = app.buttons["Start a Jam"].firstMatch; _ = j.waitForExistence(timeout: 60); sleep(2); shot("28-jam"); say("done more")
     }
 }

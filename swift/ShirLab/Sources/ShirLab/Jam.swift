@@ -103,7 +103,7 @@ import MultipeerConnectivity
     }
     func ask(_ cmd: String, _ t: Track? = nil, id: String? = nil, time: Double? = nil) {
         guard let c = code, let uid = Account.shared.uid else { return }
-        let a = Ask(uid: uid, name: Account.shared.name ?? "Guest", cmd: cmd, at: now, track: t, id: id, time: time)
+        let a = Ask(uid: uid, name: Account.shared.name ?? "Guest", cmd: cmd, at: now, track: t.map(Self.whole), id: id, time: time)
         Task { if await write("POST", "jams/\(c)/asks", dict(a) ?? [:]) == nil { note = "That didn't reach the Jam. Try again." } }
     }
     func add(_ t: Track) { if hosting { Player.shared.addToQueue(t); credit[t.id] = Account.shared.name ?? ""; changed() } else { ask("add", t) }; Haptics.tab() }
@@ -153,7 +153,7 @@ import MultipeerConnectivity
         guard hosting, let c = code else { return }
         let p = Player.shared, lo = max(0, p.index - 3), hi = min(p.queue.count, p.index + 40)
         guard lo < hi else { return }
-        let s = State(queue: Array(p.queue[lo..<hi]), index: p.index - lo, time: p.time, at: now, isPlaying: p.isPlaying && !p.loading, duration: p.duration)
+        let s = State(queue: p.queue[lo..<hi].map(Self.whole), index: p.index - lo, time: p.time, at: now, isPlaying: p.isPlaying && !p.loading, duration: p.duration)
         // Only when something other than the clock moved on.
         let start = s.isPlaying ? Int((s.at / 1000 - s.time) * 2) : Int(s.time * 2)
         let sig = s.queue.map(\.id).joined() + "\(s.index)\(s.isPlaying)", key = sig + "|\(start)"
@@ -225,6 +225,8 @@ import MultipeerConnectivity
             if let s = decode(tree["state"], State.self), s != state { state = s; follow() }
         }
     }
+    /// The database drops empty lists, and a song without its artists couldn't be read again.
+    private static func whole(_ t: Track) -> Track { var t = t; if t.artists.isEmpty { t.artists = [ArtistRef(name: "", id: "")] }; return t }
     private static func setting(_ t: [String: Any], _ path: [String], _ v: Any?) -> [String: Any] {
         guard let f = path.first else { return v as? [String: Any] ?? [:] }
         var t = t
