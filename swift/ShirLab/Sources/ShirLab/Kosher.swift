@@ -12,7 +12,13 @@ final class Kosher: ObservableObject {
     @Published var pendingHome: KosherHomeFeed.Content?   // fresh feed waiting; never swapped in under the user's finger
     @Published var femaleMusic: Bool { didSet { settings.kosherFemaleMusic = femaleMusic; objectWillChange.send() } }
     @Published var filterEnabled: Bool { didSet { settings.kosherFilterEnabled = filterEnabled } }
-    @Published var adminUnlocked = false
+    /// Stays unlocked on this phone after the password was entered once, until "Lock admin" or a new admin password.
+    @Published var adminUnlocked = UserDefaults.standard.bool(forKey: "adminDevice")
+    private func checkAdmin() {
+        guard adminUnlocked else { return }
+        let now = whitelist.rules.current().adminPasswordHash, was = UserDefaults.standard.string(forKey: "adminHash")
+        if was == nil { UserDefaults.standard.set(now, forKey: "adminHash") } else if was != now { lock() }
+    }
     @Published var rulesVersion = 0 { didSet { SpotifyImport.shared.rulesChanged() } }   // bumps when rules change, so screens re-filter
 
     init() {
@@ -31,7 +37,7 @@ final class Kosher: ObservableObject {
         feed.onChanged = { [weak self] in Task { @MainActor in self?.offer(self?.feedNow()) } }
         // Admin rules (blocked / trusted / extra artists) first, then the store catalogue; re-filter everything after each.
         Task {
-            await whitelist.rules.refresh(); _ = await loadAllowed()
+            await whitelist.rules.refresh(); _ = await loadAllowed(); checkAdmin()
             whitelist.rulesChanged(); rulesVersion += 1
             await whitelist.refresh()
             rulesVersion += 1
@@ -115,7 +121,7 @@ final class Kosher: ObservableObject {
         await rules
     }
     func refreshRules() async {
-        await whitelist.rules.refresh(); _ = await loadAllowed()
+        await whitelist.rules.refresh(); _ = await loadAllowed(); checkAdmin()
         whitelist.rulesChanged(); rulesVersion += 1
     }
 
@@ -161,10 +167,10 @@ final class Kosher: ObservableObject {
 
     func unlock(_ pw: String) -> Bool {
         let ok = whitelist.rules.tryUnlock(pw); adminUnlocked = ok
-        if ok { UserDefaults.standard.set(true, forKey: "adminDevice") }
+        if ok { UserDefaults.standard.set(true, forKey: "adminDevice"); UserDefaults.standard.set(whitelist.rules.current().adminPasswordHash, forKey: "adminHash") }
         return ok
     }
-    func lock() { whitelist.rules.lockAdmin(); adminUnlocked = false; filterEnabled = true; UserDefaults.standard.removeObject(forKey: "adminDevice") }
+    func lock() { whitelist.rules.lockAdmin(); adminUnlocked = false; filterEnabled = true; ["adminDevice", "adminHash"].forEach(UserDefaults.standard.removeObject) }
     /// The admin's own phone: unlocked with the admin password once (Settings), until locked again. Only it gets the
     /// "No singing" and "Wrong lyrics" tools; friends never see them.
     var isAdminDevice: Bool { adminUnlocked || UserDefaults.standard.bool(forKey: "adminDevice") }
