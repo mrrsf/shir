@@ -29,6 +29,7 @@ import ShirKosher
         var check: [Check]? = nil                // probably right, but not certain: you decide
         var refused: Set<String>? = nil          // in YouTube Music, but the kosher filter says no
         var empty: [String]? = nil               // playlists with nothing Shir has: you decide
+        var filter: Int? = nil                   // which kosher filter refused songs were judged by
     }
     struct Check: Codable, Identifiable { var song: SpotifyData.Song; var track: Track; var id: String }
     @Published private(set) var s = State()
@@ -118,7 +119,18 @@ import ShirKosher
     // MARK: Looking the songs up
     func start() { guard s.step != .none else { return }; s.step = .running; save(); run() }
     /// At launch: carries on with an import that wasn't finished.
-    func resume() { if s.step == .running { run(after: 4) } else if s.step == .ready, s.made == nil { s.made = []; start() } }
+    func resume() { recheck(); if s.step == .running { run(after: 4) } else if s.step == .ready, s.made == nil { s.made = []; start() } }
+    /// Raised when the filter gets better at recognising singers: songs it refused before are looked up once more.
+    private static let filter = 1
+    private func recheck() {
+        guard (s.filter ?? 0) < Self.filter else { return }
+        s.filter = Self.filter
+        if s.refused?.isEmpty == false || s.notOnList?.isEmpty == false {
+            s.tried.subtract(s.refused ?? []); s.refused = nil; s.notOnList = nil
+            if s.step == .done { s.step = .running }
+        }
+        save()
+    }
     func stop() { job?.cancel(); job = nil; working = false; if s.step == .running { s.step = .ready; save() } }
     func forget() { stop(); s = State(); note = nil; save() }
 

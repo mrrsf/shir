@@ -216,7 +216,15 @@ public final class KosherWhitelist: @unchecked Sendable {
     /// A name alone isn't enough when other singers share it (every "Akiva" on YouTube): one-word names, and longer
     /// names known to be shared, only count for the artist IDs checked by hand (kosher_ids.json). `ids` nil = only the
     /// name is known and being asked about (search suggestions); "" = YouTube gave no ID for that credit.
-    private func namesAllowed(_ names: [String], ids: [String]? = nil) -> Bool {
+    private func namesAllowed(_ credits: [String], ids creditIDs: [String]? = nil) -> Bool {
+        // YouTube joins one singer's two spellings into one name ("ישי ריבו - Ishay Ribo"): each is checked, with his ID.
+        var names: [String] = [], ids: [String]? = creditIDs == nil ? nil : []
+        for (i, raw) in credits.enumerated() {
+            for part in Self.spellings(raw) {
+                names.append(part)
+                ids?.append(creditIDs!.indices.contains(i) ? creditIDs![i] : "")
+            }
+        }
         var norm: [String] = []
         var byID = Set<String>(), other = Set<String>()     // names proven by ID / names that are somebody else
         for (i, raw) in names.enumerated() {
@@ -239,6 +247,17 @@ public final class KosherWhitelist: @unchecked Sendable {
         if !femaleOn && norm.contains(where: isFemale) { return false }
         if norm.contains(where: isTrusted) { return true }
         return norm.allSatisfy { isListed($0) || (femaleOn && isFemale($0)) }
+    }
+
+    /// "איתי דוד - Itay David" -> both names. Only a Hebrew half joined to a non-Hebrew one counts, so other names with a
+    /// dash stay whole. Both halves go through every rule, so a joined name never lets in more than its parts would.
+    static func spellings(_ name: String) -> [String] {
+        func hebrew(_ s: String) -> Bool { s.unicodeScalars.contains { (0x5D0 ... 0x5EA).contains($0.value) } }
+        for sep in [" - ", " – ", " | ", " / ", "-"] {
+            let p = name.components(separatedBy: sep).map(KotlinString.trim)
+            if p.count == 2, !normalize(p[0]).isEmpty, !normalize(p[1]).isEmpty, hebrew(p[0]) != hebrew(p[1]) { return p }
+        }
+        return [name]
     }
 
     /// The rule applied to a list of credited artist names (no enabled check), for callers with raw names.
