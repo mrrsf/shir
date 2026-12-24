@@ -101,7 +101,7 @@ import ShirKosher
     // MARK: Looking the songs up
     func start() { guard s.step != .none else { return }; s.step = .running; save(); run() }
     /// At launch: carries on with an import that wasn't finished.
-    func resume() { if s.step == .running { run(after: 8) } else if s.step == .ready, s.made == nil { s.made = []; start() } }
+    func resume() { if s.step == .running { run(after: 4) } else if s.step == .ready, s.made == nil { s.made = []; start() } }
     func stop() { job?.cancel(); job = nil; working = false; if s.step == .running { s.step = .ready; save() } }
     func forget() { stop(); s = State(); note = nil; save() }
 
@@ -135,13 +135,16 @@ import ShirKosher
         for wait in [0.0, 20, 60] {
             if wait > 0 { note = "YouTube is busy. Trying again in a moment…"; try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
             if Task.isCancelled { return nil }
-            if let r = try? await f() { note = nil; try? await Task.sleep(nanoseconds: 1_200_000_000); return r }
+            if let r = try? await f() { note = nil; try? await Task.sleep(nanoseconds: slow ? 1_200_000_000 : 250_000_000); return r }
+            slow = true          // refused once: one at a time with a pause for the rest of this run
         }
         Backend.shared.addLog("spotify: paused, YouTube isn't answering"); place()
         note = "YouTube isn't answering right now. Everything found so far is kept: tap Carry On later."
         return nil
     }
+    private var slow = false
     private func work() async -> Bool {
+        slow = false
         var l = todo(); left = l.count
         // Several songs from one album: the album has them all in one go.
         var byAlbum: [String: [SpotifyData.Song]] = [:]
@@ -155,13 +158,29 @@ import ShirKosher
             s.triedAlbums.insert(key); left = todo().count; place(); save()
         }
         l = todo()
-        for (i, x) in l.enumerated() {
-            left = l.count - i
-            guard let r = await ask({ try await Backend.shared.search(x.title + " " + x.artist, "song") }) else { save(); return false }
-            let key = Self.key(x)
-            if let t = match(x, r.songs) { s.found[key] = t } else { s.missing.append(x); s.tried.insert(key) }
-            if i % 10 == 9 { place(); save() }
+        // Songs still wanted, by name: one search often brings up others from the list too.
+        var byName: [String: [SpotifyData.Song]] = [:]
+        for x in l { byName[SpotifyData.parts(x.title).name, default: []].append(x) }
+        var at = 0, since = 0, failed = false
+        func next() -> SpotifyData.Song? {
+            while at < l.count { at += 1; if s.found[Self.key(l[at - 1])] == nil { return l[at - 1] } }
+            return nil
         }
+        func one(_ me: Int) async {
+            // Three at a time; if YouTube refuses, only the first carries on, slowly.
+            while !failed, !Task.isCancelled, me == 0 || !slow, let x = next() {
+                guard let r = await ask({ try await Backend.shared.search(x.title + " " + x.artist, "song") }) else { failed = true; return }
+                let key = Self.key(x)
+                if let t = match(x, r.songs) { s.found[key] = t } else { s.missing.append(x); s.tried.insert(key) }
+                for t in r.songs { for y in byName[SpotifyData.parts(t.title).name] ?? [] where s.found[Self.key(y)] == nil && !s.tried.contains(Self.key(y)) { if let m = match(y, [t]) { s.found[Self.key(y)] = m } } }
+                left = l.count { s.found[Self.key($0)] == nil && !s.tried.contains(Self.key($0)) }
+                since += 1; if since >= 15 { since = 0; place(); save() }
+            }
+        }
+        let began = Date(), before = left
+        await withTaskGroup(of: Void.self) { g in for me in 0..<3 { g.addTask { await one(me) } } }
+        Backend.shared.addLog("spotify: \(before - left) songs looked up in \(Int(-began.timeIntervalSinceNow)) s\(slow ? ", slowed down by YouTube" : "")")
+        if failed || Task.isCancelled { place(); save(); return false }
         left = 0; save()
         for n in s.data.artists where !s.triedSingers.contains(n) {
             // Singers whose songs were just found need no search.
@@ -248,6 +267,9 @@ struct SpotifyImportView: View {
         }
         .scrollContentBackground(.hidden).background(Theme.shared.surface)
         .contentMargins(.bottom, 110, for: .scrollContent)
+        .onAppear { UIApplication.shared.isIdleTimerDisabled = im.working }
+        .onChange(of: im.working) { _, w in UIApplication.shared.isIdleTimerDisabled = w }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
         .navigationTitle("From Spotify").navigationBarTitleDisplayMode(.inline)
         .fileImporter(isPresented: $picking, allowedContentTypes: [.zip, .json], allowsMultipleSelection: true) { r in if case let .success(u) = r { im.read(u) } }
         .confirmationDialog("Start again with another file?", isPresented: $asking, titleVisibility: .visible) {
@@ -287,14 +309,14 @@ struct SpotifyImportView: View {
                 }
             }
         }
-        Section(footer: Text("Shir looks each song up, about 40 a minute. Leave it open while it works. If you close it, it carries on next time.")) {
+        Section(footer: Text("Shir looks each song up, a few hundred every few minutes. Leave it open while it works. If you close it, it carries on next time.")) {
             Button("Bring It Into Shir") { im.start() }.fontWeight(.semibold)
             Button("Choose Another File") { picking = true }.disabled(im.reading)
             connect
         }
     }
     @ViewBuilder private var progress: some View {
-        Section(footer: Text(im.note ?? "Playlists show up in Your Library as their songs are found. You can keep using Shir while it works.")) {
+        Section(footer: Text(im.note ?? "Keep Shir open: iPhones pause it when you leave, and it carries on when you come back. The screen stays on while this page is open. Playlists show up in Your Library as their songs are found.")) {
             VStack(alignment: .leading, spacing: 10) {
                 let got = im.s.found.count + im.s.tried.count
                 Text(im.left > 0 ? "\(n(im.left, "song")) to go" : im.working ? "Getting ready…" : "Paused").font(.headline)
