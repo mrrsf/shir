@@ -185,9 +185,18 @@ struct SpPage: View {
                 ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 8) { ForEach(allChips) { SpChipView(c: $0, tint: tone) } }.pageEdge().padding(.vertical, 7) }
             }
         }
-        .background { if scroll.past { LinearGradient(stops: [.init(color: tone, location: 0), .init(color: tone.opacity(0.0), location: 1)], startPoint: .top, endPoint: .bottom).background(LinearGradient(stops: [.init(color: spBase, location: 0.72), .init(color: spBase.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom)).ignoresSafeArea(edges: .top).allowsHitTesting(false) } }
+        .background { if scroll.past { barBack } }
         .padding(.top, -50)
         .padding(.top, 0)
+    }
+    /// Reaches past every edge, so nothing shows beside or above it.
+    private var barBack: some View {
+        ZStack {
+            spBase
+            LinearGradient(colors: [tone.opacity(0.9), tone.opacity(0.3)], startPoint: .top, endPoint: .bottom)
+        }
+        .mask { LinearGradient(stops: [.init(color: .black, location: 0.86), .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom) }
+        .padding(.top, -160).padding(.horizontal, -400).allowsHitTesting(false)
     }
     private var allChips: [SpChip] {
         var c = chips
