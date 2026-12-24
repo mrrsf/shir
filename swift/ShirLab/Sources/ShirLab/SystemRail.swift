@@ -20,13 +20,15 @@ final class RailHolder: UIViewController, UITabBarControllerDelegate, UIGestureR
     /// Lets every touch that isn't on the bar through.
     private final class Through: UIView {
         weak var bar: RailHolder?
-        override func hitTest(_ p: CGPoint, with e: UIEvent?) -> UIView? {
-            guard let hit = super.hitTest(p, with: e), hit !== self, let bar, bar.isBar(hit) else { return nil }
+        // Asks the bar only. (Not super.hitTest here: that asks point(inside:) of this very view, which would go round for ever.)
+        private func found(_ p: CGPoint, _ e: UIEvent?) -> UIView? {
+            guard let bar, let b = bar.bars.view, !isHidden, let hit = b.hitTest(convert(p, to: b), with: e), bar.isBar(hit) else { return nil }
             return hit
         }
-        override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { hitTest(p, with: e) != nil }
+        override func hitTest(_ p: CGPoint, with e: UIEvent?) -> UIView? { found(p, e) }
+        override func point(inside p: CGPoint, with e: UIEvent?) -> Bool { found(p, e) != nil }
     }
-    private let bars = UITabBarController()
+    fileprivate let bars = UITabBarController()
     var pick: (AppTab) -> Void = { _ in }
     private var shown = AppTab.home, told = "", settings: UITab?
 
