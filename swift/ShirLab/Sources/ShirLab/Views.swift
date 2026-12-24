@@ -547,6 +547,11 @@ struct SettingsView: View {
             Section(footer: Text("Playlists, liked songs and listening history, once.")) {
                 NavigationLink("Bring your music from Spotify") { SpotifyImportView() }
             }
+            if k.isAdminDevice {
+                Section(footer: Text("Only on this phone: songs from Files that YouTube Music doesn't have.")) {
+                    NavigationLink("Add your own songs") { OwnSongsView() }
+                }
+            }
             Section(footer: Text("Off by default. When on, songs by female vocalists are shown too.")) {
                 Toggle("Female Music", isOn: $k.femaleMusic)
             }

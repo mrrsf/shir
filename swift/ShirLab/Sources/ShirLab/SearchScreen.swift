@@ -116,6 +116,19 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
     }
     /// The kosher rules or switches changed: drop what's no longer allowed.
     func refilter() { hits = hits.filter(ok); versions = versions.map { Section(title: $0.title, songs: $0.songs.filter(k.ok)) }; suggestions = [] }
+    /// New rules or switches: drops what's no longer allowed, and brings in what has just become allowed.
+    func recheck() {
+        refilter()
+        guard !query.isEmpty else { return }
+        let g = gen, q = query
+        Task {
+            async let a = fetch("", q)
+            async let b = fetch("song", q)
+            let full = await [a, b]
+            guard g == gen else { return }
+            hits = merged(hits, ranked(full.compactMap { $0 }.flatMap(allowed) + indexed(q), KosherWhitelist.normalize(q)))
+        }
+    }
 
     // MARK: Albums YouTube's search leaves out
     /// From Shir's own list of every kosher singer's albums: at once, and also when YouTube ranks them too low to show.
@@ -285,6 +298,7 @@ struct SearchView: View {
     @StateObject private var m = SearchModel()
     @LabState private var q = ""
     @LabState private var searchMode = false
+    @LabState private var restored = false
     @FocusState private var focused: Bool
     var spotify: Bool { th.style == .spotify }
     var am: Bool { th.style == .appleMusic }
@@ -324,10 +338,16 @@ struct SearchView: View {
         .modifier(SystemSearch(on: !spotify && !am, q: $q) { submit() })
         .animation(.spring(response: 0.32, dampingFraction: 0.9), value: active)
         .onChange(of: focused) { _, f in if f { searchMode = true } }
-        .onChange(of: q) { _, v in m.update(v) }
-        .onChange(of: k.rulesVersion) { _, _ in m.refilter() }
-        .onChange(of: k.femaleMusic) { _, _ in m.refilter() }
-        .onChange(of: k.filterEnabled) { _, _ in m.refilter() }
+        .onChange(of: q) { _, v in m.update(v); if !v.isEmpty { k.freshen() }; UserDefaults.standard.set(v, forKey: "lastSearch") }
+        .onAppear {
+            // Your last search is still there after a relaunch, looked up again with the newest kosher list.
+            guard !restored else { return }
+            restored = true
+            if q.isEmpty, let last = UserDefaults.standard.string(forKey: "lastSearch"), !last.trimmingCharacters(in: .whitespaces).isEmpty { q = last; m.update(last); m.submit() }
+        }
+        .onChange(of: k.rulesVersion) { _, _ in m.recheck() }
+        .onChange(of: k.femaleMusic) { _, _ in m.recheck() }
+        .onChange(of: k.filterEnabled) { _, _ in m.recheck() }
     }
 
     // MARK: Apple Music theme
@@ -520,7 +540,7 @@ struct SearchView: View {
         }
     }
 
-    func submit() { m.update(q); m.submit(); focused = false }
+    func submit() { k.freshen(); m.update(q); m.submit(); focused = false }
     func cancel() { q = ""; m.update(""); focused = false; searchMode = false }
 
     @ViewBuilder var recentList: some View {

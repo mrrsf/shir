@@ -115,6 +115,19 @@ final class Kosher: ObservableObject {
         whitelist.rulesChanged(); rulesVersion += 1
     }
 
+    /// While you search: the newest kosher list, at most every 30 seconds, so a singer who was just added is found
+    /// without a relaunch. Screens only change when the list did.
+    func freshen() {
+        guard Date().timeIntervalSince(freshened) > 30 else { return }
+        freshened = Date()
+        Task {
+            let before = whitelist.rules.current()
+            await whitelist.rules.refresh()
+            if whitelist.rules.current() != before { whitelist.rulesChanged(); rulesVersion += 1 }
+        }
+    }
+    private var freshened = Date.distantPast
+
     /// Kosher artist names for what's typed. The list of names is prepared once, and again when the rules or switches change.
     func suggestions(_ q: String) -> [String] {
         let key = "\(rulesVersion) \(femaleMusic) \(filterEnabled)"

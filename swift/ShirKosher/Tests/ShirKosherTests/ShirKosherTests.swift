@@ -162,6 +162,24 @@ final class ShirKosherTests: XCTestCase {
         XCTAssertFalse(b.allows(.artist(name: "Akiva", id: akiva)))
     }
 
+    func testJoinedSpellings() {
+        var r = KosherRemoteRules.defaults
+        r.extraArtists = ["איתי דוד", "ישי ריבו", "Akiva"]; r.blocked.append("זמר חסום"); r.extraFemale.append("זמרת אחת")
+        let w = whitelist(r, female: false); w.checkIdentity = true
+        func song(_ n: String, _ id: String = "") -> Bool { w.allowsSong(KosherSong(id: "s", title: "t", artists: [n], artistIds: [id])) }
+        XCTAssertTrue(song("ישי ריבו - Ishay Ribo", "UCVYVQD6Qpuvo-Zg_jmjTrkw"))
+        XCTAssertTrue(song("איתי דוד - Itay David")); XCTAssertTrue(song("Itay David-איתי דוד")); XCTAssertTrue(song("Itay David | איתי דוד"))
+        XCTAssertTrue(w.allows(.album(KosherAlbum(id: "a", title: "לצלול", artists: ["איתי דוד - Itay David"], artistIds: [""]))))
+        // Both halves have to be allowed.
+        XCTAssertFalse(song("איתי דוד - Somebody Else")); XCTAssertFalse(song("מישהו אחר - Itay David"))
+        XCTAssertFalse(song("זמר חסום - Itay David")); XCTAssertFalse(song("זמרת אחת - Itay David"))
+        // A shared one-word name still needs its own ID.
+        XCTAssertTrue(song("עקיבא - Akiva", "UCjgCYlDrW4KfazEah3uT5cA")); XCTAssertFalse(song("עקיבא - Akiva", "UCsomebodyelse"))
+        // The same script on both sides, or a dash inside a name: left whole.
+        XCTAssertEqual(KosherWhitelist.spellings("Itay David - Topic"), ["Itay David - Topic"])
+        XCTAssertEqual(KosherWhitelist.spellings("בן-ארי"), ["בן-ארי"])
+    }
+
     func testHomeFeedAssembly() throws {
         func song(_ id: String, _ a: String) -> KosherSong { KosherSong(id: id, title: id, artists: [a]) }
         let results: [(name: String, artist: KosherArtist?, songs: [KosherSong])] = (0 ..< 5).map { i in
