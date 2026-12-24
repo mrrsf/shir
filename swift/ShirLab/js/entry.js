@@ -1,6 +1,6 @@
 // Shir lab: YouTube backend running inside a hidden WKWebView.
 // All network goes through Swift (window.webkit.messageHandlers.net) so there are no CORS limits.
-import { Innertube, UniversalCache, Platform, Constants, YT, Utils } from 'youtubei.js/web';
+import { Innertube, UniversalCache, Platform, Constants, YT, Utils, Parser } from 'youtubei.js/web';
 import { SabrStream } from 'googlevideo/sabr-stream';
 import { buildSabrFormat, EnabledTrackTypes, Logger, LogLevel } from 'googlevideo/utils';
 import { BotGuardClient, parseChallengeData } from 'bgutils-js/botguard';
@@ -12,6 +12,12 @@ const errText = (e) => (e && (e.name + ': ' + e.message + (e.cause ? ' | cause: 
 const log = (...a) => post('log', { text: a.map(x => x instanceof Error ? errText(x) : typeof x === 'object' ? (()=>{ try { return JSON.stringify(x).slice(0, 300); } catch { return String(x); } })() : String(x)).join(' ').slice(0, 400) });
 for (const k of ['log', 'info', 'warn', 'error', 'debug']) { const o = console[k]; console[k] = (...a) => { try { log('[' + k + ']', ...a); } catch {} o && o.apply(console, a); }; }
 try { Logger.getInstance().setLogLevels(LogLevel.ERROR, LogLevel.WARN); } catch (e) {}
+Parser.setParserErrorHandler((e) => {
+  if (e.error_type === 'class_not_found') {
+    const words = [...(e.key_info || [])].map(([k, v]) => v?.text ? k + '="' + v.text + '"' : k).join(', ');
+    log('new YouTube item: ' + e.classname + ' (' + words.slice(0, 200) + ')');
+  } else log('parser ' + e.error_type + ': ' + e.classname + ' ' + (e.error?.message || ''));
+});
 
 const b64 = (u8) => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); };
 const unb64 = (s) => { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
@@ -68,7 +74,7 @@ async function initBotguard(page) {
 async function init() {
   const page = await loadWatchPage();
   log('visitor ' + (pageVisitor ? pageVisitor.slice(0, 12) + '…' : 'none'));
-  yt = await Innertube.create({ cache: new UniversalCache(false), fetch: netFetch, client_type: 'WEB', visitor_data: pageVisitor });
+  yt = await Innertube.create({ cache: new UniversalCache(false), fetch: netFetch, client_type: 'WEB', visitor_data: pageVisitor, retrieve_innertube_config: false });
   log('innertube ready');
   initBotguard(page).catch(e => log('botguard failed: ' + errText(e)));
 }
