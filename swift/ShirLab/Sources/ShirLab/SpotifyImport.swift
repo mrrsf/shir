@@ -139,9 +139,12 @@ import ShirKosher
         return (s.data.lists.flatMap(\.songs) + s.data.liked + played).filter { !left.contains(Self.key($0)) }.filter { let key = Self.key($0); return s.found[key] == nil && !s.tried.contains(key) && seen.insert(key).inserted }
     }
     private func match(_ x: SpotifyData.Song, _ l: [Track], sure: Bool = false) -> Track? {
-        l.filter { $0.videoType != "video" && k.ok($0) }
-            .map { ($0, SpotifyData.score(x, title: $0.title, artists: $0.artists.map(\.name), album: $0.album?.name ?? "", seconds: $0.duration)) }
-            .filter { sure ? $0.1 > 0 : $0.1 != 0 }.reduce(nil as (Track, Int)?) { a, b in a == nil || b.1 > a!.1 ? b : a }?.0
+        var best: Track?, top = Int.min
+        for t in l where t.videoType != "video" && k.ok(t) {
+            let n = SpotifyData.score(x, title: t.title, artists: t.artists.map(\.name), album: t.album?.name ?? "", seconds: t.duration)
+            if n != 0, !sure || n > 0, n > top { best = t; top = n }
+        }
+        return best
     }
     /// One request to YouTube, with a pause after it. nil = it isn't answering now.
     private func ask<T>(_ f: () async throws -> T) async -> T? {
@@ -207,7 +210,11 @@ import ShirKosher
             else {
                 s.tried.insert(Self.key(x))
                 // The song is there, but the filter says no: that goes for the singer.
-                if r.songs.contains(where: { !k.ok($0) && SpotifyData.score(x, title: $0.title, artists: $0.artists.map(\.name), album: $0.album?.name ?? "", seconds: $0.duration) != 0 }) { s.notOnList = (s.notOnList ?? []).union([x.artist]) }
+                let refused = r.songs.contains { (t: Track) -> Bool in
+                    let names = t.artists.map(\.name), album = t.album?.name ?? ""
+                    return !k.ok(t) && SpotifyData.score(x, title: t.title, artists: names, album: album, seconds: t.duration) != 0
+                }
+                if refused { s.notOnList = (s.notOnList ?? []).union([x.artist]) }
             }
         }
         place(); save()
