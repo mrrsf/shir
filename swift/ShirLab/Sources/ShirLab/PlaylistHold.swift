@@ -5,6 +5,7 @@ struct PlaylistHold: ViewModifier {
     let p: Playlist
     @LabState private var renaming = false
     @LabState private var deleting = false
+    @LabState private var asking = false
     @LabState private var name = ""
     func body(content: Content) -> some View {
         content
@@ -15,8 +16,10 @@ struct PlaylistHold: ViewModifier {
                     Button { p.tracks.forEach(Library.shared.download) } label: { Label("Download", systemImage: "arrow.down.circle") }
                 }
                 Button { name = p.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                if !SpotifyImport.shared.missing(from: p.id).isEmpty { Button { asking = true } label: { Label("What's Missing from Spotify", systemImage: "questionmark.circle") } }
                 Button(role: .destructive) { deleting = true } label: { Label("Delete Playlist", systemImage: "trash") }
             }
+            .sheet(isPresented: $asking) { NavigationStack { SpotifyMissingView(id: p.id, name: p.name) }.preferredColorScheme(.dark) }
             .confirmationDialog("Delete “\(p.name)”?", isPresented: $deleting, titleVisibility: .visible) {
                 Button("Delete Playlist", role: .destructive) { withAnimation { Library.shared.deletePlaylist(p) } }
             } message: { Text("The songs stay in Shir. Only this playlist goes.") }

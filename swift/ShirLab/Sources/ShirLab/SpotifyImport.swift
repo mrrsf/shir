@@ -21,6 +21,10 @@ import ShirKosher
         // Optional, so an import begun in 10.46 can still be read.
         var made: Set<String>? = nil             // playlists already added
         var placed: Set<String>? = nil           // songs already added to them
+        var was: Set<String>? = nil              // what an earlier import put in them
+        var other: [SpotifyData.Song]? = nil     // in your playlists, by singers not on the list under Spotify's spelling
+        var notOnList: Set<String>? = nil        // of those, singers YouTube's spelling didn't allow either
+        var lists: [SpotifyData.List]? = nil     // the playlists as they are on Spotify, to say what's missing
         var empty: [String]? = nil               // playlists with nothing Shir has: you decide
     }
     @Published private(set) var s = State()
@@ -78,17 +82,25 @@ import ShirKosher
             var x = State(); let all = Set(got.lists.flatMap(\.songs) + got.liked + got.plays.map(\.song))
             var known: [String: Bool] = [:]
             func kosher(_ a: String) -> Bool { if let y = known[a] { return y }; let y = k.whitelist.allowsArtistName(a); known[a] = y; return y }
-            x.data.lists = got.lists.map { .init(name: $0.name, songs: $0.songs.filter { kosher($0.artist) }) }.filter { !$0.songs.isEmpty }
-            let with = Set(x.data.lists.map(\.name)); var asked = Set(Library.shared.playlists.map(\.id)); x.empty = got.lists.map(\.name).filter { !with.contains($0) && asked.insert(Self.listId($0)).inserted }; x.made = []; x.placed = []
+            // Two playlists with the same name stay two playlists.
+            var names: [String: Int] = [:]
+            let full = got.lists.map { l -> SpotifyData.List in names[l.name, default: 0] += 1; let n = names[l.name]!; return .init(name: l.name, songs: l.songs, key: n == 1 ? nil : l.name + " #\(n)") }
+            x.lists = full; x.data.lists = full
+            var once = Set<String>()
+            x.other = (full.flatMap(\.songs) + got.liked).filter { !kosher($0.artist) && once.insert(Self.key($0)).inserted }
+            x.was = (s.was ?? []).union(s.placed ?? []); x.made = []; x.placed = []
             x.data.liked = got.liked.filter { kosher($0.artist) }
             x.data.artists = got.artists.filter(kosher)
             x.data.closed = got.closed
             x.data.plays = got.plays.filter { kosher($0.song.artist) }
             x.total = all.count; x.dropped = all.filter { !kosher($0.artist) }.count
             // Songs looked up last time (for example with the first of the two files) aren't looked up again.
-            x.found = s.found; x.years = s.years; x.history = s.history; x.singers = s.singers; x.triedSingers = s.triedSingers
+            // Unless the length shows it was another version.
+            let long = Dictionary(all.compactMap { a in a.seconds.map { (Self.key(a), $0) } }, uniquingKeysWith: { a, _ in a })
+            x.found = s.found.filter { k, t in guard let n = long[k], t.duration > 0 else { return true }; return abs(n - t.duration) <= 15 }
+            x.years = s.years; x.history = s.history; x.singers = s.singers; x.triedSingers = s.triedSingers
             x.step = .ready; s = x; save()
-            Backend.shared.addLog("spotify: read \(got.lists.count) playlists (\(x.empty?.count ?? 0) with nothing kosher, \(got.closed.count) closed), \(got.liked.count) liked, \(got.plays.count) plays; \(all.count) songs, \(x.dropped) not kosher")
+            Backend.shared.addLog("spotify: read \(got.lists.count) playlists (\(got.closed.count) closed), \(got.liked.count) liked, \(got.plays.count) plays; \(all.count) songs, \(x.dropped) not kosher")
     }
     func set(years: Int) { s.years = years; save() }
     func set(history: Bool) { s.history = history; save() }
@@ -123,12 +135,13 @@ import ShirKosher
         for p in plays { let key = Self.key(p.song); count[key] = (p.song, (count[key]?.1 ?? 0) + 1) }
         let played = count.values.sorted { $0.1 > $1.1 }.map(\.0)
         var seen = Set<String>()
-        return (s.data.lists.flatMap(\.songs) + s.data.liked + played).filter { let key = Self.key($0); return s.found[key] == nil && !s.tried.contains(key) && seen.insert(key).inserted }
+        let left = Set((s.other ?? []).map(Self.key))       // those are looked at afterwards, singer by singer
+        return (s.data.lists.flatMap(\.songs) + s.data.liked + played).filter { !left.contains(Self.key($0)) }.filter { let key = Self.key($0); return s.found[key] == nil && !s.tried.contains(key) && seen.insert(key).inserted }
     }
-    private func match(_ x: SpotifyData.Song, _ l: [Track]) -> Track? {
+    private func match(_ x: SpotifyData.Song, _ l: [Track], sure: Bool = false) -> Track? {
         l.filter { $0.videoType != "video" && k.ok($0) }
-            .map { ($0, SpotifyData.score(x, title: $0.title, artists: $0.artists.map(\.name), album: $0.album?.name ?? "")) }
-            .filter { $0.1 > 0 }.reduce(nil as (Track, Int)?) { a, b in a == nil || b.1 > a!.1 ? b : a }?.0
+            .map { ($0, SpotifyData.score(x, title: $0.title, artists: $0.artists.map(\.name), album: $0.album?.name ?? "", seconds: $0.duration)) }
+            .filter { sure ? $0.1 > 0 : $0.1 != 0 }.reduce(nil as (Track, Int)?) { a, b in a == nil || b.1 > a!.1 ? b : a }?.0
     }
     /// One request to YouTube, with a pause after it. nil = it isn't answering now.
     private func ask<T>(_ f: () async throws -> T) async -> T? {
@@ -154,7 +167,7 @@ import ShirKosher
             guard let a = AlbumIndex.shared.find(x.album, 30, k.ok).first(where: { a in SpotifyData.plain(a.title) == SpotifyData.plain(x.album) && a.artists.contains { SpotifyData.plain($0.name) == SpotifyData.plain(x.artist) } }) else { continue }
             guard let p = await ask({ try await Backend.shared.album(a.id) }) else { return false }
             let tracks = p.songs.map { t in var t = t; if t.thumb.isEmpty { t.thumb = p.thumb }; if t.artists.isEmpty { t.artists = p.artists }; if t.album == nil { t.album = AlbumRef(id: a.id, name: p.title) }; return t }
-            for x in songs { if let t = match(x, tracks) { s.found[Self.key(x)] = t } }
+            for x in songs { if let t = match(x, tracks, sure: true) { s.found[Self.key(x)] = t } }
             s.triedAlbums.insert(key); left = todo().count; place(); save()
         }
         l = todo()
@@ -171,8 +184,11 @@ import ShirKosher
             while !failed, !Task.isCancelled, me == 0 || !slow, let x = next() {
                 guard let r = await ask({ try await Backend.shared.search(x.title + " " + x.artist, "song") }) else { failed = true; return }
                 let key = Self.key(x)
-                if let t = match(x, r.songs) { s.found[key] = t } else { s.missing.append(x); s.tried.insert(key) }
-                for t in r.songs { for y in byName[SpotifyData.parts(t.title).name] ?? [] where s.found[Self.key(y)] == nil && !s.tried.contains(Self.key(y)) { if let m = match(y, [t]) { s.found[Self.key(y)] = m } } }
+                var t = match(x, r.songs)
+                // Not there: once more by the title alone, and with the album.
+                if t == nil, let r2 = await ask({ try await Backend.shared.search(x.title + " " + (x.album.isEmpty || x.album == x.title ? (x.others?.first ?? "") : x.album), "song") }) { t = match(x, r2.songs) }
+                if let t { s.found[key] = t } else { s.missing.append(x); s.tried.insert(key) }
+                for t in r.songs { for y in byName[SpotifyData.parts(t.title).name] ?? [] where s.found[Self.key(y)] == nil && !s.tried.contains(Self.key(y)) { if let m = match(y, [t], sure: true) { s.found[Self.key(y)] = m } } }
                 left = l.count { s.found[Self.key($0)] == nil && !s.tried.contains(Self.key($0)) }
                 since += 1; if since >= 15 { since = 0; place(); save() }
             }
@@ -181,7 +197,20 @@ import ShirKosher
         await withTaskGroup(of: Void.self) { g in for me in 0..<3 { g.addTask { await one(me) } } }
         Backend.shared.addLog("spotify: \(before - left) songs looked up in \(Int(-began.timeIntervalSinceNow)) s\(slow ? ", slowed down by YouTube" : "")")
         if failed || Task.isCancelled { place(); save(); return false }
-        left = 0; save()
+        left = 0; place(); save()
+        // Singers Shir doesn't know by Spotify's spelling (Akiva / עקיבא): one of their songs is looked up, and the kosher
+        // filter decides by how YouTube spells them, exactly as anywhere else in Shir. Not allowed: the rest is skipped.
+        for x in s.other ?? [] where s.found[Self.key(x)] == nil && !(s.notOnList ?? []).contains(x.artist) && !s.tried.contains(Self.key(x)) {
+            if Task.isCancelled { save(); return false }
+            guard let r = await ask({ try await Backend.shared.search(x.title + " " + x.artist, "song") }) else { save(); return false }
+            if let t = match(x, r.songs) { s.found[Self.key(x)] = t }
+            else {
+                s.tried.insert(Self.key(x))
+                // The song is there, but the filter says no: that goes for the singer.
+                if r.songs.contains(where: { !k.ok($0) && SpotifyData.score(x, title: $0.title, artists: $0.artists.map(\.name), album: $0.album?.name ?? "", seconds: $0.duration) != 0 }) { s.notOnList = (s.notOnList ?? []).union([x.artist]) }
+            }
+        }
+        place(); save()
         for n in s.data.artists where !s.triedSingers.contains(n) {
             // Singers whose songs were just found need no search.
             if let a = s.found.values.lazy.flatMap(\.artists).first(where: { !$0.id.isEmpty && SpotifyData.plain($0.name) == SpotifyData.plain(n) }), let p = try? await Backend.shared.artist(a.id) {
@@ -198,6 +227,7 @@ import ShirKosher
     }
 
     // MARK: Into your library
+    static func id(_ l: SpotifyData.List) -> String { listId(l.id) }
     private static func listId(_ name: String) -> String { let p = SpotifyData.plain(name); return "spotify-" + (p.isEmpty ? name : p) }
     private func tracks(_ l: [SpotifyData.Song]) -> [Track] { var ids = Set<String>(); return l.compactMap { s.found[Self.key($0)] }.filter { k.ok($0) && ids.insert($0.id).inserted } }
     /// Puts what's been found so far in your library, so playlists show up while the rest is still being looked for.
@@ -206,7 +236,7 @@ import ShirKosher
         let lib = Library.shared
         var lists = lib.playlists, made = s.made ?? [], placed = s.placed ?? []
         for p in s.data.lists {
-            let all = tracks(p.songs), id = Self.listId(p.name), new = all.filter { !placed.contains(id + "|" + $0.id) }
+            let all = tracks(p.songs), id = Self.listId(p.id), new = all.filter { !placed.contains(id + "|" + $0.id) }
             guard !new.isEmpty else { continue }
             placed.formUnion(new.map { id + "|" + $0.id })
             if let i = lists.firstIndex(where: { $0.id == id }) {
@@ -232,11 +262,31 @@ import ShirKosher
     }
     func decideAll(create: Bool) { for n in s.empty ?? [] { decide(n, create: create) } }
 
+    /// Songs of a Spotify playlist that aren't in Shir, and why.
+    func missing(from listId: String) -> [(song: SpotifyData.Song, why: String)] {
+        guard let l = s.lists?.first(where: { Self.listId($0.id) == listId }) else { return [] }
+        let other = Set((s.other ?? []).map(Self.key))
+        return l.songs.compactMap { x in
+            if s.found[Self.key(x)].map(k.ok) == true { return nil }
+            if s.step == .running, !s.tried.contains(Self.key(x)), !(s.notOnList ?? []).contains(x.artist) { return (x, "Still being looked for") }
+            return (x, other.contains(Self.key(x)) ? "Singer isn't on Shir's kosher list" : "Not found on YouTube Music, or with a singer who isn't on the list")
+        }
+    }
     private func finish() {
         let lib = Library.shared
         place()
+        // Songs an earlier import put in the wrong version of go out again; what you added yourself stays.
+        if let was = s.was, !was.isEmpty {
+            for l in s.data.lists {
+                let id = Self.listId(l.id), right = Set(tracks(l.songs).map(\.id))
+                guard let i = lib.playlists.firstIndex(where: { $0.id == id }) else { continue }
+                let keep = lib.playlists[i].tracks.filter { right.contains($0.id) || !was.contains(id + "|" + $0.id) }
+                if keep.count != lib.playlists[i].tracks.count { lib.playlists[i].tracks = keep }
+            }
+            s.was = nil
+        }
         // Songs by kosher singers, but not one of them is on YouTube Music.
-        s.empty = (s.empty ?? []) + s.data.lists.filter { tracks($0.songs).isEmpty }.map(\.name).filter { !(s.empty ?? []).contains($0) }
+        s.empty = (s.empty ?? []) + s.data.lists.filter { l in tracks(l.songs).isEmpty && !lib.playlists.contains { $0.id == Self.listId(l.id) } }.map(\.id).filter { !(s.empty ?? []).contains($0) }
         let have = Set(lib.followed.map(\.id)); var ids = Set<String>(); lib.followed += s.singers.filter { !have.contains($0.id) && k.ok($0) && ids.insert($0.id).inserted }
         let events = plays.compactMap { p in s.found[Self.key(p.song)].map { PlayEvent(t: $0, at: p.at) } }.suffix(20_000)
         if !events.isEmpty { PlayHistory.shared.setImported(Array(events)); Mixes.shared.refresh() }
@@ -262,7 +312,7 @@ struct SpotifyImportView: View {
             case .done: done
             }
             empties
-            if im.s.step == .done { missing }
+            if im.s.step == .done { if im.s.lists == nil { missing } else { perList } }
             if let t = im.note, im.s.step != .running { Section { Text(t).foregroundStyle(.secondary) } }
         }
         .scrollContentBackground(.hidden).background(Theme.shared.surface)
@@ -352,6 +402,15 @@ struct SpotifyImportView: View {
             }
         }
     }
+    /// Which songs of each playlist aren't in Shir.
+    @ViewBuilder private var perList: some View {
+        let l = (im.s.lists ?? []).map { ($0, im.missing(from: SpotifyImport.id($0)).count) }.filter { $0.1 > 0 }
+        if !l.isEmpty {
+            Section(header: Text("What didn't come over"), footer: Text("Tap a playlist to see each song and why.")) {
+                ForEach(l, id: \.0.id) { x, n in NavigationLink { SpotifyMissingView(id: SpotifyImport.id(x), name: x.name) } label: { LabeledContent(x.name, value: "\(x.songs.count - n) of \(x.songs.count)") } }
+            }
+        }
+    }
     @ViewBuilder private var missing: some View {
         if !im.s.missing.isEmpty {
             Section(header: Text("Not found on YouTube Music")) {
@@ -360,5 +419,24 @@ struct SpotifyImportView: View {
                 }
             }
         }
+    }
+}
+
+/// The songs of one Spotify playlist that aren't in Shir, with the reason.
+struct SpotifyMissingView: View {
+    let id: String, name: String
+    @ObservedObject var im = SpotifyImport.shared
+    var body: some View {
+        let l = im.missing(from: id)
+        List(Array(l.enumerated()), id: \.offset) { _, x in
+            VStack(alignment: .leading, spacing: 3) {
+                Text(x.song.title)
+                Text(([x.song.artist] + (x.song.others ?? [])).joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary)
+                Text(x.why).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .scrollContentBackground(.hidden).background(Theme.shared.surface)
+        .contentMargins(.bottom, 110, for: .scrollContent)
+        .navigationTitle(name).navigationBarTitleDisplayMode(.inline)
     }
 }

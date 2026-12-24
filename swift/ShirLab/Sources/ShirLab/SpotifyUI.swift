@@ -1417,6 +1417,7 @@ struct SpotifyListPage: View {
 struct SpotifyPlaylistPage: View {
     let id: String
     @ObservedObject var lib = Library.shared
+    @LabState private var asking = false
     @LabState private var adding = false
     @LabState private var renaming = false
     @LabState private var newName = ""
@@ -1428,6 +1429,7 @@ struct SpotifyPlaylistPage: View {
                                 Button { adding = true } label: { Image(systemName: "plus.circle").font(.system(size: 26)).foregroundStyle(spGray) }
                                 Menu {
                                     Button { newName = p.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }
+                                    if !SpotifyImport.shared.missing(from: p.id).isEmpty { Button { asking = true } label: { Label("What's missing from Spotify", systemImage: "questionmark.circle") } }
                                     Button(role: .destructive) { lib.deletePlaylist(p); dismiss() } label: { Label("Delete playlist", systemImage: "trash") }
                                 } label: { Image(systemName: "ellipsis").font(.system(size: 22)).foregroundStyle(spGray).frame(width: 30, height: 30) }
                              }),
@@ -1442,6 +1444,7 @@ struct SpotifyPlaylistPage: View {
                 else { spCard.overlay(Image(systemName: "music.note").font(.system(size: 60)).foregroundStyle(spGray)) }
             }
             .sheet(isPresented: $adding) { AddSongsSheet(playlistId: p.id) }
+            .sheet(isPresented: $asking) { NavigationStack { SpotifyMissingView(id: p.id, name: p.name) }.preferredColorScheme(.dark) }
             .alert("Rename playlist", isPresented: $renaming) {
                 TextField("Name", text: $newName)
                 Button("Save") { if let i = lib.playlists.firstIndex(where: { $0.id == id }), !newName.isEmpty { lib.playlists[i].name = newName } }
