@@ -750,7 +750,8 @@ struct RootView: View {
         var wide = false          // the player opens beside the page
         var roomy = false         // a big screen either way up: wider margins
         var rail = false          // tab pill at the side
-        var railLeft = false      // Shir is in the left part of a split screen: pill on the left, like Spotify
+        var railLeft = false      // the pill goes on the left: the system's own side for bars in split screen, like Spotify
+        var system = false        // the system keeps a side for bars here: its own tab bar goes there (SystemRail)
         var bottom: CGFloat = 0   // home indicator
     }
     @LabState private var shape = Shape()
@@ -790,6 +791,12 @@ struct RootView: View {
         n.rail = usable >= 450 || i.right >= 40 || (usable >= 340 && s.height / s.width < 1.6)
         let f = w.convert(w.bounds, to: w.screen.coordinateSpace)
         n.railLeft = f.minX < 2 && f.width < w.screen.bounds.width - 20
+        // iOS says itself which side the bar goes, the outer edge of either half in split screen. A window's position
+        // can't tell: the right half also reports starting at 0, which put the pill on the inner side there.
+        if let left = VerticalEdge.of(w.traitCollection), i.left >= 30 || i.right >= 30 || f.width < w.screen.bounds.width - 20 {
+            n.railLeft = left; n.rail = true
+            if #available(iOS 26.1, *) { n.system = true }
+        } else if abs(i.left - i.right) >= 30, f.width < w.screen.bounds.width - 20 { n.railLeft = i.left > i.right }
         guard n != shape else { return }
         shape = n
         PanelMotion.shared.shift = shift
@@ -835,6 +842,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .init("shirClosePlayer"))) { _ in if !sidePanel { showPlayer = false } }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenPlayer"))) { _ in showPlayer = true }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenSettings"))) { _ in withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) { tab = .settings } }
+        .onReceive(NotificationCenter.default.publisher(for: .init("shirLabTab"))) { n in if Lab.on, let i = n.object as? Int, let t = AppTab(rawValue: i) { tab = t } }
         // Split screen: the window can move sides without changing size, so check where it sits once a second
         // (only changes state when something actually changed, so it costs nothing otherwise).
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in updateShape() }
@@ -939,7 +947,7 @@ struct Chrome: View {
                     mini
                         // Beside the pill on the Duo's outer screen it moves aside when the pill grows, like Spotify;
                         // on a normal iPhone it lifts a little to make room for the glass.
-                        .padding(shape.railLeft ? .leading : .trailing, side && !shape.wide ? (rail.held ? 118 : 90) : amSide && !shape.wide ? 72 : 0)
+                        .padding(shape.railLeft ? .leading : .trailing, side && !shape.wide ? (shape.system ? (rail.held ? 110 : 85) : rail.held ? 118 : 90) : amSide && !shape.wide ? 72 : 0)
                         .offset(y: spotify && !side && rail.held ? -14 : 0)
                         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: rail.held)
                         .ignoresSafeArea(.container, edges: .trailing)
@@ -951,7 +959,7 @@ struct Chrome: View {
                 else if !side { SpotifyTabBar(tab: $tab) }      // normal iPhone: Spotify's own bar; the Duo keeps the glass pill
             }
             .frame(maxWidth: .infinity)
-            .padding(.bottom, spotify ? (side ? 6 : shape.bottom >= 30 ? -8 : 8) : am ? (shape.bottom >= 30 ? 0 : 8) : 0)
+            .padding(.bottom, spotify ? (side ? (shape.system ? 20 - shape.bottom : 6) : shape.bottom >= 30 ? -8 : 8) : am ? (shape.bottom >= 30 ? 0 : 8) : 0)
             .background(GeometryReader { g in Color.clear.onAppear { height = g.size.height }.onChange(of: g.size.height) { _, h in height = h } }.allowsHitTesting(false))
             .animation(.spring(response: 0.4, dampingFraction: 0.85), value: now.id == nil)
         }
@@ -960,6 +968,8 @@ struct Chrome: View {
             if amSide {
                 AMTabBar(tab: $tab, upright: true).padding(shape.railLeft ? .leading : .trailing, 8).padding(.bottom, 8)
                     .ignoresSafeArea(.container, edges: shape.railLeft ? .leading : .trailing)
+            } else if side, shape.system, #available(iOS 26.1, *) {
+                SystemRail(tab: $tab).ignoresSafeArea()
             } else if side {
                 // A fixed-width slot, so the pill grows equally to both sides; sits a little in from the edge
                 SpotifyRail(tab: $tab).frame(width: 90).padding(shape.railLeft ? .leading : .trailing, 4).padding(.bottom, 4)

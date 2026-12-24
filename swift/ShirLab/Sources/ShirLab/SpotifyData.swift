@@ -3,8 +3,8 @@ import Foundation
 /// Reads the files Spotify sends you ("Download your data" on its website): the account data (playlists, liked songs, the last
 /// year) and the extended streaming history (everything you ever played). No Spotify sign-in, so it works for anyone with Shir.
 struct SpotifyData: Codable, Sendable {
-    struct Song: Codable, Hashable, Sendable { var title: String; var artist: String; var album: String }
-    struct List: Codable, Sendable { var name: String; var songs: [Song] }
+    struct Song: Codable, Hashable, Sendable { var title: String; var artist: String; var album: String; var seconds: Int? = nil; var others: [String]? = nil }   // others: the guests
+    struct List: Codable, Sendable { var name: String; var songs: [Song]; var key: String? = nil; var id: String { key ?? name } }   // key: two playlists with one name stay apart
     struct Play: Codable, Sendable { var song: Song; var at: Double }
     var lists: [List] = []
     var liked: [Song] = []
@@ -95,15 +95,20 @@ struct SpotifyData: Codable, Sendable {
     }
     private static func script(_ s: String) -> Bool { s.unicodeScalars.contains { (0x05D0...0x05EA).contains($0.value) } }
     /// 0 = not the same song; higher = surer.
-    static func score(_ s: Song, title: String, artists: [String], album: String) -> Int {
+    static func score(_ s: Song, title: String, artists: [String], album: String, seconds: Int = 0) -> Int {
         let a = parts(s.title), b = parts(title)
-        guard a.name == b.name, a.kind == b.kind else { return 0 }
+        let apart = s.seconds.map { $0 > 0 && seconds > 0 ? abs($0 - seconds) : -1 } ?? -1      // -1: not known
+        // Spotify has it in English letters and YouTube in Hebrew ones (or the other way round): the singer and the exact length tell.
+        let spelled = a.name != b.name && a.kind == b.kind && script(s.title) != script(title) && apart >= 0 && apart <= 1
+        guard (a.name == b.name && a.kind == b.kind) || spelled else { return 0 }
         let want = plain(s.artist)
         let have = artists.flatMap { [$0] + $0.components(separatedBy: " - ") }.map(plain).filter { !$0.isEmpty }
         let same = have.contains { $0 == want || ($0.count > 5 && want.count > 5 && ($0.contains(want) || want.contains($0))) }
         // One of them in Hebrew letters, the other in English: the names can't be compared, so the album has to agree.
         let other = !same && artists.allSatisfy { script($0) != script(s.artist) } && !s.album.isEmpty && plain(s.album) == plain(album)
         guard same || other else { return 0 }
-        return (same ? 2 : 1) + (!s.album.isEmpty && plain(s.album) == plain(album) ? 1 : 0)
+        if spelled { return same ? 2 : 0 }
+        // The same recording has the same length. Far off is another version: only if there's nothing better.
+        return 1 + (same ? 2 : 1) + (!s.album.isEmpty && plain(s.album) == plain(album) ? 1 : 0) + (apart < 0 ? 0 : apart <= 3 ? 4 : apart > 15 ? -10 : 0)
     }
 }

@@ -80,7 +80,8 @@ import CryptoKit
     }
     private func song(_ d: [String: Any]?) -> SpotifyData.Song? {
         guard let d, d["type"] as? String != "episode", let t = d["name"] as? String, let a = (d["artists"] as? [[String: Any]])?.first?["name"] as? String, !t.isEmpty, !a.isEmpty else { return nil }
-        return .init(title: t, artist: a, album: (d["album"] as? [String: Any])?["name"] as? String ?? "")
+        return .init(title: t, artist: a, album: (d["album"] as? [String: Any])?["name"] as? String ?? "", seconds: (d["duration_ms"] as? Double).map { Int(($0 / 1000).rounded()) },
+                     others: ((d["artists"] as? [[String: Any]])?.dropFirst().compactMap { $0["name"] as? String }).flatMap { $0.isEmpty ? nil : $0 })
     }
     private func library(_ token: String, _ progress: (String) -> Void) async throws -> SpotifyData {
         var out = SpotifyData()
