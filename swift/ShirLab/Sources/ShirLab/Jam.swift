@@ -82,6 +82,7 @@ import MultipeerConnectivity
         if host { UserDefaults.standard.removeObject(forKey: "jamHosted"); _ = await write("DELETE", "jams/\(c)") } else { _ = await write("DELETE", "jams/\(c)/members/\(uid)") }
     }
     private func close(_ why: String? = nil) {
+        if guest, info?.together == true { Player.shared.radio = true }      // it was off so the phone kept to the Jam's queue
         stream?.cancel(); stream = nil; beat?.cancel(); beat = nil; pushing?.cancel()
         ad?.stopAdvertisingPeer(); ad = nil
         code = nil; info = nil; members = [:]; state = nil; tree = [:]; note = why

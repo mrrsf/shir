@@ -60,7 +60,7 @@ struct SpTrackSheet: View {
     func close(then f: @escaping () -> Void) { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: f) }
 
     @ViewBuilder var mainRows: some View {
-        ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) {
+        ShareLink(item: songLink(t.id)) {
             HStack(spacing: 18) {
                 Image(systemName: "square.and.arrow.up").font(.system(size: 22)).frame(width: 30)
                 Text("Share").font(.system(size: 17)); Spacer()

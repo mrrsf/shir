@@ -45,7 +45,7 @@ struct SpPlayButton: View {
     }
 }
 
-@MainActor final class SpScroll: ObservableObject { @Published var up: CGFloat = 0; @Published var past = false }
+@MainActor final class SpScroll: ObservableObject { @Published var up: CGFloat = 0; @Published var past = false; @Published var bare = false; var top: CGFloat = 0 }
 
 /// Album, playlist, Liked Songs and the like, as Spotify lays them out: the cover shrinks and fades into its own colour as
 /// you scroll, the title and play button stay at the top, the row of buttons sticks under them, and pulling down shows
@@ -105,7 +105,9 @@ struct SpPage: View {
             }
             .frame(maxWidth: 760).frame(maxWidth: .infinity).padding(.bottom, 130)
         }
-        .coordinateSpace(name: "spPage")
+        // Without a bar along the top (the bars at the side), the page itself keeps room for the name that sticks there.
+        .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: scroll.bare ? 50 : 0) }
+        .background { Color.clear.onGeometryChange(for: [CGFloat].self) { [$0.frame(in: .global).minY, $0.safeAreaInsets.top] } action: { v in scroll.top = v[0]; let b = v[1] < 44; if scroll.bare != b { scroll.bare = b } } }
         .scrollDismissesKeyboard(.immediately)
         .background { glow }
         .background(spBase)
@@ -143,7 +145,7 @@ struct SpPage: View {
             let x = max(0, scroll.up)
             cover.frame(width: side, height: side).clipShape(RoundedRectangle(cornerRadius: 4)).shadow(color: .black.opacity(0.5), radius: 22, y: 10)
                 .scaleEffect(max(0.72, 1 - x / 900) + max(0, -scroll.up) / 900, anchor: .bottom).opacity(1 - min(1, max(0, x - 20) / Double(side * 0.95)))
-                .frame(maxWidth: .infinity).padding(.top, 16).padding(.bottom, 10)
+                .frame(maxWidth: .infinity).padding(.top, scroll.bare ? -34 : 16).padding(.bottom, 10)
             Text(title).font(.system(size: 26, weight: .bold)).foregroundStyle(.white).opacity(1 - min(1, max(0, x - side) / 60))
             meta.opacity(1 - min(1, max(0, x - side - 40) / 60))
             HStack(spacing: 22) {
@@ -157,12 +159,12 @@ struct SpPage: View {
             }.disabled(songs.isEmpty).padding(.top, 2)
         }
         .pageEdge()
-        .onGeometryChange(for: CGFloat.self) { ($0.frame(in: .named("spPage")).minY).rounded() } action: { y in
-            let up = -y
+        .onGeometryChange(for: CGFloat.self) { ($0.frame(in: .global).minY).rounded() } action: { y in
+            let up = scroll.top + (scroll.bare ? 50 : 0) - y
             if abs(scroll.up - up) > 0.5, up < 460 || scroll.up < 460 { scroll.up = min(460, up) }
             if up < -70, !finding, !songs.isEmpty { withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { finding = true }; Haptics.tab() }
         }
-        .onGeometryChange(for: Bool.self) { $0.frame(in: .named("spPage")).maxY < 58 } action: { p in withAnimation(.easeOut(duration: 0.18)) { scroll.past = p } }
+        .onGeometryChange(for: CGFloat.self) { ($0.frame(in: .global).maxY).rounded() } action: { y in let p = y < scroll.top + 58; if scroll.past != p { withAnimation(.easeOut(duration: 0.18)) { scroll.past = p } } }
     }
     private var find: some View {
         HStack(spacing: 10) {

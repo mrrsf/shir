@@ -17,6 +17,8 @@ import UIKit
         c.urlCache = URLCache(memoryCapacity: 20 << 20, diskCapacity: 200 << 20)
         return URLSession(configuration: c)
     }
+    /// Closes a session once nothing can still be about to use it: starting a download in a closed one ends the app.
+    nonisolated static func retire(_ old: URLSession) { DispatchQueue.global().asyncAfter(deadline: .now() + 30) { old.finishTasksAndInvalidate() } }
     init() {
         cache.countLimit = 400
         cache.totalCostLimit = 110 << 20
@@ -24,7 +26,7 @@ import UIKit
             MainActor.assumeIsolated {
                 let old = ImageStore.shared.session
                 ImageStore.shared.session = ImageStore.makeSession()
-                old.finishTasksAndInvalidate()
+                ImageStore.retire(old)
             }
         }
     }
@@ -32,6 +34,10 @@ import UIKit
     func load(_ url: URL) async -> UIImage? {
         if let i = cached(url) { return i }
         if let t = inflight[url] { return await t.value }
+        if let f = OwnSongs.cover(url) {
+            guard let i = UIImage(contentsOfFile: f.path) else { return nil }
+            cache.setObject(i, forKey: url as NSURL); return i
+        }
         let t = Task { @MainActor () -> UIImage? in
             for attempt in 0 ..< 2 {
                 if let (d, r) = try? await session.data(from: url), (r as? HTTPURLResponse)?.statusCode ?? 200 < 400,
@@ -39,7 +45,7 @@ import UIKit
                     cache.setObject(img, forKey: url as NSURL, cost: Int(img.size.width * img.scale * img.size.height * img.scale) * 4); return img
                 }
                 if url.lastPathComponent == "hq720.jpg" { return await load(url.deletingLastPathComponent().appendingPathComponent("mqdefault.jpg")) }   // older videos have no sharp one
-                if attempt == 0 { let old = session; session = ImageStore.makeSession(); old.finishTasksAndInvalidate() }
+                if attempt == 0 { let old = session; session = ImageStore.makeSession(); ImageStore.retire(old) }
             }
             return nil
         }

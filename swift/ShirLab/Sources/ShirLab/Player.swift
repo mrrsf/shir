@@ -738,7 +738,7 @@ final class Player: ObservableObject {
 
     /// Things looked up once a song is under way: its full album's cover, its music video.
     private func songStarted(_ t: Track) {
-        if FullAlbums.known[t.id] == nil, !FullAlbums.checked.contains(t.id), FullAlbums.maybeSingle(t) {
+        if FullAlbums.known[t.id] == nil, !Uploads.isUpload(t.id), !FullAlbums.checked.contains(t.id), FullAlbums.maybeSingle(t) {
             FullAlbums.checked.insert(t.id)
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 2_500_000_000)

@@ -547,6 +547,11 @@ struct SettingsView: View {
             Section(footer: Text("Playlists, liked songs and listening history, once.")) {
                 NavigationLink("Bring your music from Spotify") { SpotifyImportView() }
             }
+            if k.isAdminDevice {
+                Section(footer: Text("Only on this phone: songs from Files that YouTube Music doesn't have.")) {
+                    NavigationLink("Add your own songs") { OwnSongsView() }
+                }
+            }
             Section(footer: Text("Off by default. When on, songs by female vocalists are shown too.")) {
                 Toggle("Female Music", isOn: $k.femaleMusic)
             }
@@ -644,7 +649,7 @@ struct PlayerView: View {
                                 .onTapGesture { Nav.shared.openArtist(of: t) }
                         }
                         Spacer()
-                        ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) {
+                        ShareLink(item: songLink(t.id)) {
                             Image(systemName: "square.and.arrow.up").font(.system(size: 20, weight: .semibold))
                                 .frame(width: c ? 44 : 52, height: c ? 44 : 52).background(th.container, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                                 .foregroundStyle(th.accent)
