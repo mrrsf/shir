@@ -31,7 +31,7 @@ final class Kosher: ObservableObject {
         feed.onChanged = { [weak self] in Task { @MainActor in self?.offer(self?.feedNow()) } }
         // Admin rules (blocked / trusted / extra artists) first, then the store catalogue; re-filter everything after each.
         Task {
-            await whitelist.rules.refresh()
+            await whitelist.rules.refresh(); _ = await loadAllowed()
             whitelist.rulesChanged(); rulesVersion += 1
             await whitelist.refresh()
             rulesVersion += 1
@@ -78,12 +78,12 @@ final class Kosher: ObservableObject {
     func ok(_ t: Track) -> Bool {
         if t.videoType == "video" && !Prefs.shared.musicVideos { return false }
         guard singing(t.id, t.title, t.album?.name) else { return false }
-        if whitelist.allowsSong(Kosher.ks(t)) { return true }
+        if approved(t.id) || whitelist.allowsSong(Kosher.ks(t)) { return true }
         // Saved by an older Shir, which didn't keep the artist's ID: your own liked and downloaded songs go by name.
         return t.artists.contains { $0.id.isEmpty } && (Library.shared.isLiked(t) || Library.shared.isDownloaded(t))
             && !whitelist.isBlockedSong(t.id) && whitelist.artistsAllowed(t.artists.map(\.name))
     }
-    func okSong(_ s: KosherSong) -> Bool { (s.musicVideoType != "video" || Prefs.shared.musicVideos) && singing(s.id, s.title, s.album) && whitelist.allowsSong(s) }
+    func okSong(_ s: KosherSong) -> Bool { (s.musicVideoType != "video" || Prefs.shared.musicVideos) && singing(s.id, s.title, s.album) && (approved(s.id) || whitelist.allowsSong(s)) }
     func okAlbum(_ a: KosherAlbum) -> Bool { !Kosher.noVocals(a.title, nil) && whitelist.allows(.album(a)) }
     func okItem(_ i: KosherFeedItem) -> Bool {
         switch i { case let .song(s): return okSong(s); case let .album(a): return okAlbum(a); case let .artist(a): return whitelist.allows(.artist(name: a.title, id: a.id)) }
@@ -115,7 +115,7 @@ final class Kosher: ObservableObject {
         await rules
     }
     func refreshRules() async {
-        await whitelist.rules.refresh()
+        await whitelist.rules.refresh(); _ = await loadAllowed()
         whitelist.rulesChanged(); rulesVersion += 1
     }
 
@@ -128,10 +128,27 @@ final class Kosher: ObservableObject {
         Task {
             let before = whitelist.rules.current()
             await whitelist.rules.refresh()
-            if whitelist.rules.current() != before { whitelist.rulesChanged(); rulesVersion += 1 }
+            let more = await loadAllowed()
+            if more || whitelist.rules.current() != before { whitelist.rulesChanged(); rulesVersion += 1 }
         }
     }
     private var freshened = Date.distantPast
+
+    // MARK: Single songs the admin approved
+    // For when YouTube leaves out the trusted singer who's on a song, so its credits alone would keep it out.
+    private(set) var allowedSongs = Set(UserDefaults.standard.stringArray(forKey: "allowedSongs") ?? [])
+    private func approved(_ id: String) -> Bool { allowedSongs.contains(id) && !whitelist.isBlockedSong(id) }
+    /// Reads the list; if that fails the last one stays in use. True if it changed.
+    private func loadAllowed() async -> Bool {
+        var r = URLRequest(url: URL(string: KosherRemoteRules.rulesURL.absoluteString + "?mask.fieldPaths=allowedSongs")!)
+        r.cachePolicy = .reloadIgnoringLocalCacheData; r.timeoutInterval = 12
+        guard let (d, h) = try? await URLSession.shared.data(for: r), (h as? HTTPURLResponse)?.statusCode == 200,
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], j["name"] != nil else { return false }
+        let f = (j["fields"] as? [String: Any])?["allowedSongs"] as? [String: Any], v = (f?["arrayValue"] as? [String: Any])?["values"] as? [[String: Any]] ?? []
+        let new = Set(v.compactMap { $0["stringValue"] as? String })
+        guard new != allowedSongs else { return false }
+        allowedSongs = new; UserDefaults.standard.set(new.sorted(), forKey: "allowedSongs"); return true
+    }
 
     /// Kosher artist names for what's typed. The list of names is prepared once, and again when the rules or switches change.
     func suggestions(_ q: String) -> [String] {

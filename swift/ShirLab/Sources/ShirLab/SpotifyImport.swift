@@ -170,7 +170,7 @@ import ShirKosher
     /// The kosher list as it is now, in a few letters.
     private var rulesNow: String {
         let r = k.whitelist.rules.current()
-        let t = [r.trusted, r.blocked, r.extraArtists, r.extraFemale, r.blockedSongs].map { $0.sorted().joined(separator: "\n") }.joined(separator: "\n\n")
+        let t = [r.trusted, r.blocked, r.extraArtists, r.extraFemale, r.blockedSongs, Array(k.allowedSongs)].map { $0.sorted().joined(separator: "\n") }.joined(separator: "\n\n")
         return SHA256.hash(data: Data(t.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
     }
     /// The kosher list changed (or this is a newer Shir): songs it kept out are looked at again, and nothing else.
