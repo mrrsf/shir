@@ -655,7 +655,7 @@ async function videoVersion(songId, title, artist, artistId, dur) {
   const fits = (v) => !dur || !v.duration || (v.duration >= dur - 15 && v.duration <= dur + Math.max(45, dur * 0.35));
   try {
     const u = await yt.music.getUpNext(songId, false);
-    for (const x of u.contents || []) { const p = queuePair(x); if (p.some(t => t.id === songId)) { const v = p.find(t => t.id !== songId && t.videoType === 'video'); if (v && fits(v)) return v; if (v) log('video for ' + songId + ': paired ' + v.id + ' is ' + v.duration + 's, song ' + dur + 's: skipped'); } }
+    for (const x of u.contents || []) { const p = queuePair(x); if (p.some(t => t.id === songId)) { const v = p.find(t => t.id !== songId && t.videoType === 'video'); if (v && fits(v)) return { track: v, paired: true }; if (v) log('video for ' + songId + ': paired ' + v.id + ' is ' + v.duration + 's, song ' + dur + 's: skipped'); } }
   } catch {}
   try {
     const r = await yt.music.search(cleanT(title) + ' ' + artist, { type: 'video' });
@@ -665,16 +665,18 @@ async function videoVersion(songId, title, artist, artistId, dur) {
     const flat = (t) => (t || '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
     const base = flat((title || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').replace(/\s+-\s+.*$/, ''));
     const first = a.split(/\s+/)[0] || '';
-    const other = /\b(remix|cover|karaoke|instrumental|reaction|live|acapella|a capella|slowed|sped up|lesson|tutorial)\b/;
+    const other = /\b(remix|cover|karaoke|instrumental|reaction|live|acapella|a capella|slowed|sped up|lesson|tutorial)\b|רמיקס|קאבר|קריוקי|לייב|הופעה/;
     if (base.length < 3) return null;
-    return o.songs.find(v => {
+    const hit = o.songs.find(v => {
       if (v.id === songId || v.videoType !== 'video' || !fits(v)) return false;
       const vt = flat(v.title);
       if (!(' ' + vt + ' ').includes(' ' + base + ' ')) return false;
       if (other.test(vt) && !other.test(flat(title))) return false;
       return (v.artists || []).some(x => (artistId && x.id === artistId) || flat(x.name) === flat(a) || (first.length >= 3 && flat(x.name).split(' ')[0] === first))
         || (a.length >= 3 && vt.includes(flat(a)));
-    }) || null;
+    });
+    // Found by its title, not paired by YouTube: the app asks the kosher filter about whoever uploaded it.
+    return hit ? { track: hit, paired: false } : null;
   } catch { return null; }
 }
 // A song released as a single that is also on a full album (YouTube sometimes only has the album's copy as a video):

@@ -37,6 +37,8 @@ final class Player: ObservableObject {
     /// Watch a music video (tapped on an artist page, in search or on Home).
     func watch(_ t: Track) {
         guard Kosher.shared.ok(t) else { return }
+        // "Official Audio": there's nothing to watch, so it plays as the song it is.
+        if t.isAudioUpload { play([t.asSong]); NotificationCenter.default.post(name: .init("shirOpenPlayer"), object: nil); return }
         if current?.id == t.id, videoOn { if !isPlaying { resume() } }
         else { watching = t.id; queue = [t]; index = 0; radioFor = nil; videoAspect = 16 / 9; start() }
         NotificationCenter.default.post(name: .init("shirOpenPlayer"), object: nil)
@@ -56,10 +58,17 @@ final class Player: ObservableObject {
     private var videos: [String: Track?] = [:]
     /// A song's music video, under the song's own name and artists (it's the same track, already through the filter).
     func video(for t: Track) async -> Track? {
+        // The song is the sound of a video itself: that's the video.
+        if t.videoType == "sound" { var v = t; v.videoType = "video"; return Kosher.shared.ok(v) ? v : nil }
         if let known = videos[t.id] { return known }
-        var v: Track?
-        do { v = try await Backend.shared.call("videoVersion", [t.id, t.title, t.artists.first?.name ?? "", t.artists.first?.id ?? "", Double(t.duration)], as: Track?.self) }
+        struct Found: Codable { var track: Track; var paired: Bool }
+        let found: Found?
+        do { found = try await Backend.shared.call("videoVersion", [t.id, t.title, t.artists.first?.name ?? "", t.artists.first?.id ?? "", Double(t.duration)], as: Found?.self) }
         catch { return nil }       // no answer this time: ask again next time
+        // YouTube's own pairing is the same recording. One found by its title can be anybody's (a DJ's remix once played as
+        // Zusha's song): whoever uploaded it has to be on the kosher list himself.
+        var v = found?.track
+        if let x = v, found?.paired == false, !Kosher.shared.ok(x) { v = nil }
         if var x = v { x.title = t.title; x.artists = t.artists; x.album = t.album; v = Kosher.shared.ok(x) ? x : nil }
         if videos.count > 300 { videos = [:] }
         videos[t.id] = .some(v)
