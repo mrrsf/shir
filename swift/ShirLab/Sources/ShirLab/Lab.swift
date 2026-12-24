@@ -41,7 +41,7 @@ import SwiftUI
             }
             if args.contains("-newTour") {     // the first screen, and Sing beside the lyrics, at the Duo's sizes on an iPad
                 Player.shared.play([song("B-t99D-2Lmo", "I Can Be", "Yaakov Shwekey", 272)]); try? await Task.sleep(nanoseconds: 12_000_000_000); Player.shared.seek(66)
-                func show(_ v: [(CGRect, AnyView)]) {
+                @MainActor func show(_ v: [(CGRect, AnyView)]) {
                     windows.forEach { $0.isHidden = true }; windows = []
                     guard let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
                     for (f, x) in v { let h = UIHostingController(rootView: x), w = UIWindow(windowScene: scene); w.frame = f; w.clipsToBounds = true; w.windowLevel = .normal + 1; w.rootViewController = h; w.isHidden = false; windows.append(w) }
@@ -53,6 +53,14 @@ import SwiftUI
                 let lyrics = AnyView(LyricsView { }.padding(16).foregroundStyle(.white).background(Theme.shared.artColor))
                 show([(big, AnyView(LyricsFull())), (small, lyrics), (other, AnyView(PlayerView()))])
                 await shot("2-off"); Sing.shared.toggle(); await shot("3-sing")
+                print("LAB DONE"); return
+            }
+            if args.contains("-rail") {       // the bar at the side, on every tab, with the small player beside it
+                Player.shared.play([song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)])
+                for (i, t) in [AppTab.home, .search, .library, .settings].enumerated() {
+                    Nav.shared.tab = t.rawValue; NotificationCenter.default.post(name: .init("shirLabTab"), object: t.rawValue)
+                    try? await Task.sleep(nanoseconds: 4_000_000_000); print("SHOT", i + 1); fflush(stdout); try? await Task.sleep(nanoseconds: 8_000_000_000)
+                }
                 print("LAB DONE"); return
             }
             Player.shared.play([song("ZiOdNZtu6gE", "Second Dance I", "Meilech Halpern", 632), song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)])

@@ -842,6 +842,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .init("shirClosePlayer"))) { _ in if !sidePanel { showPlayer = false } }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenPlayer"))) { _ in showPlayer = true }
         .onReceive(NotificationCenter.default.publisher(for: .init("shirOpenSettings"))) { _ in withAnimation(.spring(response: 0.36, dampingFraction: 0.9)) { tab = .settings } }
+        .onReceive(NotificationCenter.default.publisher(for: .init("shirLabTab"))) { n in if Lab.on, let i = n.object as? Int, let t = AppTab(rawValue: i) { tab = t } }
         // Split screen: the window can move sides without changing size, so check where it sits once a second
         // (only changes state when something actually changed, so it costs nothing otherwise).
         .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in updateShape() }
