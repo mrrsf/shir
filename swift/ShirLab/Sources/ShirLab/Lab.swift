@@ -55,6 +55,7 @@ import SwiftUI
                 await shot("2-off"); Sing.shared.toggle(); await shot("3-sing")
                 print("LAB DONE"); return
             }
+            if args.contains("-railStay") { Player.shared.play([song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)]); return }
             if args.contains("-rail") {       // the bar at the side, on every tab, with the small player beside it
                 Player.shared.play([song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)])
                 for (i, t) in [AppTab.home, .search, .library, .settings].enumerated() {

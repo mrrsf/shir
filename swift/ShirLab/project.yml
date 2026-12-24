@@ -112,3 +112,14 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         SKIP_INSTALL: YES
         ARCHS: arm64
+  ShirUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies: [{ target: Shir }]
+    settings:
+      base: { PRODUCT_BUNDLE_IDENTIFIER: com.shirmusic.app.uitests, GENERATE_INFOPLIST_FILE: YES, SWIFT_VERSION: "5.0", TEST_TARGET_NAME: Shir }
+schemes:
+  Rail:
+    build: { targets: { Shir: all, ShirUITests: [test] } }
+    test: { config: Debug, targets: [ShirUITests] }
