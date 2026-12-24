@@ -38,10 +38,10 @@ final class RailHolder: UIViewController, UITabBarControllerDelegate, UIGestureR
             let i = UITab(title: name, image: SpGlyph.image(t, filled: false), identifier: String(t.rawValue), viewControllerProvider: blank)
             i.selectedImage = SpGlyph.image(t, filled: true); return i
         }
-        // The round button by itself, where Spotify has its plus.
-        let s = UISearchTab(viewControllerProvider: blank), size = UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)
-        s.title = "Settings"; s.image = UIImage(systemName: "gearshape", withConfiguration: size); s.selectedImage = UIImage(systemName: "gearshape.fill", withConfiguration: size)
-        s.automaticallyActivatesSearch = false; settings = s
+        let size = UIImage.SymbolConfiguration(pointSize: 19, weight: .regular)
+        func gear(_ n: String) -> UIImage? { UIImage(systemName: n, withConfiguration: size)?.withTintColor(.white, renderingMode: .alwaysOriginal) }
+        let s = UITab(title: "Settings", image: gear("gearshape"), identifier: String(AppTab.settings.rawValue), viewControllerProvider: blank)
+        s.selectedImage = gear("gearshape.fill"); settings = s
         bars.overrideUserInterfaceStyle = .dark
         addChild(bars); bars.view.frame = view.bounds; bars.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         bars.view.backgroundColor = .clear; bars.view.isOpaque = false; bars.view.tintColor = .white
@@ -49,6 +49,8 @@ final class RailHolder: UIViewController, UITabBarControllerDelegate, UIGestureR
         bars.tabBar.tintColor = .white; bars.tabBar.unselectedItemTintColor = .white
         bars.tabs = [item(.home, "Home"), item(.search, "Search"), item(.library, "Library"), s]
         bars.tabBarMinimizeBehavior = .never
+        // In a round button of its own, where Spotify has its plus.
+        if #available(iOS 27.0, *) { bars.prominentTabIdentifier = s.identifier }
         bars.delegate = self
         // Only watches how long the bar is held, so the small player can move aside; the bar still gets every touch.
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(held(_:)))
@@ -103,7 +105,7 @@ final class RailHolder: UIViewController, UITabBarControllerDelegate, UIGestureR
 @MainActor enum SpGlyph {
     static func image(_ t: AppTab, filled: Bool) -> UIImage {
         UIGraphicsImageRenderer(size: CGSize(width: 24, height: 24)).image { r in
-            let c = r.cgContext; UIColor.black.set(); c.setLineWidth(2); c.setLineJoin(.round); c.setLineCap(.round)
+            let c = r.cgContext; UIColor.white.set(); c.setLineWidth(2); c.setLineJoin(.round); c.setLineCap(.round)
             switch t {
             case .home:
                 let p = CGMutablePath(), i: CGFloat = filled ? 0.8 : 1
@@ -124,7 +126,7 @@ final class RailHolder: UIViewController, UITabBarControllerDelegate, UIGestureR
                 if filled { c.addPath(p); c.fillPath() }
                 c.addPath(p); c.strokePath()
             }
-        }.withRenderingMode(.alwaysTemplate)
+        }.withRenderingMode(.alwaysOriginal)
     }
 }
 

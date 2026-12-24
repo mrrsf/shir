@@ -29,7 +29,7 @@ jobs:
           xcrun simctl boot "$PH"; xcrun simctl bootstatus "$PH" -b >/dev/null
           xcrun simctl install "$PH" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Shir.app"
           (xcrun simctl launch --console-pty "$PH" com.shirmusic.app -lab -rail > "$O/log.txt" 2>&1 &)
-          for S in 1 2 3 4; do for W in $(seq 1 60); do grep -q "SHOT $S" "$O/log.txt" && break; sleep 1; done; for D in 1 3; do xcrun simctl io "$PH" screenshot --display=$D "$O/$S-$D.png"; done; done
+          for S in 1 2 3 4; do for W in $(seq 1 60); do grep -q "SHOT $S" "$O/log.txt" && break; sleep 1; done; for D in 1; do xcrun simctl io "$PH" screenshot --display=$D "$O/$S-$D.png"; done; done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: look, path: "${{ runner.temp }}/out" }

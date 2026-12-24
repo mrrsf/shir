@@ -59,7 +59,7 @@ import SwiftUI
                 Player.shared.play([song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)])
                 for (i, t) in [AppTab.home, .search, .library, .settings].enumerated() {
                     Nav.shared.tab = t.rawValue; NotificationCenter.default.post(name: .init("shirLabTab"), object: t.rawValue)
-                    try? await Task.sleep(nanoseconds: 4_000_000_000); print("SHOT", i + 1); fflush(stdout); try? await Task.sleep(nanoseconds: 8_000_000_000)
+                    try? await Task.sleep(nanoseconds: 5_000_000_000); print("SHOT", i + 1); fflush(stdout); try? await Task.sleep(nanoseconds: 20_000_000_000)
                 }
                 print("LAB DONE"); return
             }
