@@ -22,6 +22,19 @@ import UniformTypeIdentifiers
     /// Covers are saved by name, because the app's folder moves with every update.
     nonisolated static func cover(_ url: URL) -> URL? { url.scheme == "shirown" ? url.host.map { covers.appendingPathComponent($0) } : nil }
 
+    /// The albums these songs make, for search and the singers' pages.
+    var albums: [Uploads.Album] {
+        var order: [String] = [], by: [String: [Track]] = [:]
+        for t in Library.shared.downloads where Self.isOwn(t.id) { if let a = t.album { if by[a.id] == nil { order.append(a.id) }; by[a.id, default: []].append(t) } }
+        return order.map { id in
+            let l = by[id]!.sorted { $0.id < $1.id }, a = Library.shared.albums.first { $0.id == id }
+            // The album's singer: known, else whoever is on every song.
+            let who = l[0].artists.filter { x in l.allSatisfy { $0.artists.contains { $0.name == x.name } } }
+            return Uploads.Album(id: id, title: l[0].album?.name ?? "", artists: a?.artists ?? (who.isEmpty ? Array(l[0].artists.prefix(1)) : who), year: a?.year ?? "",
+                                 kind: l.count <= 3 ? "Single" : l.count <= 6 ? "EP" : "Album", thumb: l[0].thumb,
+                                 songs: l.map { Uploads.Song(id: $0.id, title: $0.title, artists: $0.artists, duration: $0.duration, size: 0) })
+        }
+    }
     /// The album's page, from the songs on this phone.
     func page(_ id: String) -> AlbumPage? {
         let l = Library.shared.downloads.filter { $0.album?.id == id }.sorted { $0.id < $1.id }
@@ -45,6 +58,7 @@ import UniformTypeIdentifiers
             }
             note = added == 0 ? "No songs were added." : added == 1 ? "1 song is in Your Library." : "\(added) songs are in Your Library."
             working = false
+            if added > 0 { Kosher.shared.uploadsChanged() }
         }
     }
 
@@ -136,7 +150,7 @@ struct OwnSongsView: View {
     @LabState private var picking = false
     var body: some View {
         Form {
-            Section(footer: Text("For music YouTube Music doesn't have. Pick all the songs of an album together. They stay on this phone: removing the download removes the song.")) {
+            Section(footer: Text("For music YouTube Music doesn't have. Pick all the songs of an album together. They show in search, on the singer's page, in Your Library and in playlists from Spotify, on this phone only: removing the download removes the song. To have music on every phone, add it on the Shir admin page.")) {
                 Button { picking = true } label: { Label("Choose Files", systemImage: "folder") }.disabled(own.working)
             }
             if let n = own.note { Section { HStack(spacing: 10) { if own.working { ProgressView() }; Text(n) } } }

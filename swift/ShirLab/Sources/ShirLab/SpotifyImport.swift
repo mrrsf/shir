@@ -119,7 +119,33 @@ import ShirKosher
     // MARK: Looking the songs up
     func start() { guard s.step != .none else { return }; s.step = .running; save(); run() }
     /// At launch: carries on with an import that wasn't finished.
-    func resume() { recheck(); if s.step == .running { run(after: 4) } else if s.step == .ready, s.made == nil { s.made = []; start() } }
+    func resume() {
+        recheck()
+        Task { try? await Task.sleep(nanoseconds: 2_000_000_000); useAdded() }
+        if s.step == .running { run(after: 4) } else if s.step == .ready, s.made == nil { s.made = []; start() }
+    }
+    /// Songs you added yourself (from Files, or on the admin page) count as Shir's own: what Spotify has and YouTube Music
+    /// doesn't is taken from there. Same name and singer, and the same album or the same length.
+    func useAdded() {
+        guard s.step != .none else { return }
+        var mine: [String: [Track]] = [:]
+        for t in Uploads.shared.tracks where k.ok(t) { mine[SpotifyData.parts(t.title).name, default: []].append(t) }
+        guard !mine.isEmpty else { return }
+        var seen = Set<String>(), got = Set<String>()
+        for x in s.data.lists.flatMap(\.songs) + s.data.liked + (s.other ?? []) + (s.check ?? []).map(\.song) + s.missing + s.data.plays.map(\.song) {
+            let key = Self.key(x)
+            guard seen.insert(key).inserted, s.found[key] == nil, let l = mine[SpotifyData.parts(x.title).name] else { continue }
+            let best = l.map { t in (t, SpotifyData.score(x, title: t.title, artists: t.artists.map(\.name), album: t.album?.name ?? "", seconds: t.duration)) }.max { $0.1 < $1.1 }
+            if let (t, n) = best, n >= 4 { s.found[key] = t; got.insert(key) }
+        }
+        guard !got.isEmpty else { return }
+        s.check?.removeAll { got.contains($0.id) }; s.missing.removeAll { got.contains(Self.key($0)) }
+        s.refused?.subtract(got); s.tried.subtract(got)
+        place()
+        s.empty?.removeAll { n in Library.shared.playlists.contains { $0.id == Self.listId(n) } }
+        save()
+        Backend.shared.addLog("spotify: \(got.count) songs taken from the ones you added")
+    }
     /// Raised when the filter gets better at recognising singers: songs it refused before are looked up once more.
     private static let filter = 1
     private func recheck() {
@@ -233,6 +259,7 @@ import ShirKosher
     private var slow = false
     private func work() async -> Bool {
         slow = false
+        useAdded()
         var l = todo(); left = l.count
         // Several songs from one album: the album has them all in one go.
         var byAlbum: [String: [SpotifyData.Song]] = [:]

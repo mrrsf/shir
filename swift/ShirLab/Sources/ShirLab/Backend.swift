@@ -331,7 +331,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         if let real { return (real, try await album(real)) }
         return ("", AlbumPage(title: t.title, artists: t.artists, year: "", thumb: t.art, songs: [t]))
     }
-    func upNext(_ id: String) async throws -> [Track] { if OwnSongs.isOwn(id) { return [] }; if Uploads.isUpload(id) { return await Uploads.shared.upNext(id) }; return try await call("upNext", [id], as: [Track].self) }
+    func upNext(_ id: String) async throws -> [Track] { if Uploads.isUpload(id) || OwnSongs.isOwn(id) { return await Uploads.shared.upNext(id) }; return try await call("upNext", [id], as: [Track].self) }
     /// Gets streaming details for songs the user is likely to tap next (skips ones already cached).
     func prepare(_ tracks: [Track]) {
         let ids = tracks.prefix(6).map(\.id).filter { !Library.shared.hasAudio($0) && !Uploads.isUpload($0) && !OwnSongs.isOwn($0) }

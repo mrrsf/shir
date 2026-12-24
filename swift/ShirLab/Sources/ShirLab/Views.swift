@@ -547,11 +547,6 @@ struct SettingsView: View {
             Section(footer: Text("Playlists, liked songs and listening history, once.")) {
                 NavigationLink("Bring your music from Spotify") { SpotifyImportView() }
             }
-            if k.isAdminDevice {
-                Section(footer: Text("Only on this phone: songs from Files that YouTube Music doesn't have.")) {
-                    NavigationLink("Add your own songs") { OwnSongsView() }
-                }
-            }
             Section(footer: Text("Off by default. When on, songs by female vocalists are shown too.")) {
                 Toggle("Female Music", isOn: $k.femaleMusic)
             }
@@ -580,6 +575,8 @@ struct SettingsView: View {
             Section("Admin") {
                 if k.adminUnlocked {
                     Toggle("Kosher filter", isOn: $k.filterEnabled)
+                    NavigationLink("Add your own songs") { OwnSongsView() }
+                    NavigationLink("Diagnostics log") { LogView() }
                     Button("Lock admin") { k.lock() }
                 } else {
                     SecureField("Admin password", text: $pw)
@@ -596,7 +593,6 @@ struct SettingsView: View {
                 LabeledContent("Version", value: "Shir \(version)")
                 LabeledContent("Karaoke voice model", value: "Ultimate Vocal Remover")
                 Text("All-Swift Shir, built on a Raspberry Pi 400.").font(.caption).foregroundStyle(.secondary)
-                NavigationLink("Diagnostics log") { LogView() }
             }
         }
         .scrollContentBackground(.hidden).background(Theme.shared.surface)

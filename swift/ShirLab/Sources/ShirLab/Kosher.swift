@@ -97,7 +97,7 @@ final class Kosher: ObservableObject {
     /// Home as YouTube has it, plus what was added on the admin page.
     private func feedNow() -> KosherHomeFeed.Content? { feed.content().map(Uploads.shared.onHome) }
     /// Music was added or taken away: open searches look again, and Home has it next time.
-    func uploadsChanged() { rulesVersion += 1; offer(feedNow()) }
+    func uploadsChanged() { rulesVersion += 1; offer(feedNow()); SpotifyImport.shared.useAdded() }
     func loadHome() {
         home = feedNow()
         Task { await feed.load(startedAt: nowMillis()); offer(feedNow()) }
