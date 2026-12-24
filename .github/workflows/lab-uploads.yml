@@ -1,0 +1,40 @@
+name: Uploads test
+on:
+  push:
+    branches: [lab-uploads]
+permissions:
+  contents: read
+concurrency: { group: lab-uploads, cancel-in-progress: true }
+jobs:
+  look:
+    if: github.repository_owner == github.actor
+    runs-on: xcode-27
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@v1
+        with: { xcode-version: "27.2" }
+      - run: brew install xcodegen
+      - name: Build
+        run: |
+          set -o pipefail
+          cd swift/ShirLab && xcodegen generate --spec project.yml
+          xcodebuild build -project ShirSwift.xcodeproj -scheme Shir -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO MARKETING_VERSION=0.1 CURRENT_PROJECT_VERSION=1 2>&1 | tee "$RUNNER_TEMP/build.txt" | grep -E "error:|BUILD" | sort -u | head -40
+      - name: Run
+        run: |
+          set +e
+          O="$RUNNER_TEMP/out"; mkdir -p "$O"; (cd swift/ShirLab/LabTest && python3 LabServer.py > "$O/server.txt" 2>&1 &)
+          PH=$(xcrun simctl list -j devices available | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];l=[x for r,v in sorted(d.items()) if 'iOS' in r for x in v if 'iPhone' in x['name'] and 'Duo' not in x['name']];print(l[-1]['udid'])")
+          xcrun simctl boot "$PH"; xcrun simctl bootstatus "$PH" -b >/dev/null
+          xcrun simctl install "$PH" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Shir.app"
+          for T in spotify am; do
+            A="-lab -uploads"; [ $T = am ] && A="$A -am"
+            (xcrun simctl launch --console-pty --terminate-running-process "$PH" com.shirmusic.app $A > "$O/$T.txt" 2>&1 &)
+            for i in $(seq 1 150); do sleep 1; for S in artist album; do grep -q "SHOT $S" "$O/$T.txt" && [ ! -f "$O/$T-$S.png" ] && sleep 1 && xcrun simctl io "$PH" screenshot "$O/$T-$S.png"; done; grep -q "LAB DONE" "$O/$T.txt" && break; done
+            grep -E "UP |uploads:|LAB|rror" "$O/$T.txt" | head -40
+          done
+          cp ~/Library/Logs/DiagnosticReports/Shir* "$O/" 2>/dev/null; true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: uploads, path: "${{ runner.temp }}/out" }

@@ -55,6 +55,31 @@ import SwiftUI
                 await shot("2-off"); Sing.shared.toggle(); await shot("3-sing")
                 print("LAB DONE"); return
             }
+            if args.contains("-uploads") {
+                func shot(_ n: String) async { print("SHOT", n); fflush(stdout); try? await Task.sleep(nanoseconds: 9_000_000_000) }
+                let who = (try? await Backend.shared.search("Benny Friedman", "artist"))?.artists.first { $0.name == "Benny Friedman" }
+                let bf = ArtistRef(name: "Benny Friedman", id: who?.id ?? ""), y = String(Calendar.current.component(.year, from: Date())), now = Date().timeIntervalSince1970 * 1000
+                let own = ArtistRef(name: "Lab Family Singer", id: "shirup-a-0011223344556677"), pic = "https://shirmusic.web.app/icon.png"
+                func s(_ n: Int, _ t: String, _ a: ArtistRef) -> Uploads.Song { Uploads.Song(id: "shirup-labsong00\(n)", title: t, artists: [a], duration: 60, size: 733198) }
+                Uploads.shared.lab([
+                    Uploads.Album(id: "MPREup-labalbum01", title: "Zemiros at Home", artists: [bf], year: y, kind: "Album", thumb: pic, songs: [s(1, "Kitchen Niggun", bf), s(2, "Second Kitchen Niggun", bf)], addedAt: now),
+                    Uploads.Album(id: "MPREup-labalbum02", title: "Hidden Song", artists: [own], year: y, kind: "Single", thumb: pic, songs: [s(3, "Hidden Song", own)], addedAt: now)])
+                let f = Uploads.shared.find("kitchen nig"); print("UP find", f.songs.map(\.title), "album:", Uploads.shared.find("zemiros home").albums.map(\.title))
+                print("UP filter: kosher", Kosher.shared.ok(f.songs[0]), "unlisted", Uploads.shared.find("hidden").songs.map(Kosher.shared.ok))
+                let p = try? await Backend.shared.artist(bf.id); print("UP page", p?.name ?? "-", "albums", p?.albums.prefix(3).map(\.title) ?? [], "songs has", p?.songs.contains { $0.title == "Kitchen Niggun" } ?? false)
+                if let p { let m = await Backend.shared.artistMore(bf.id, p); print("UP more", m.albums.filter { $0.id.hasPrefix("MPREup-") }.count, m.albums.count, m.songs.filter { Uploads.isUpload($0.id) }.count) }
+                let made = try? await Backend.shared.artist(own.id); print("UP own page", made?.name ?? "-", made?.albums.count ?? 0)
+                let al = try? await Backend.shared.album("MPREup-labalbum01"); print("UP album", al?.title ?? "-", al?.songs.count ?? 0)
+                print("UP home", Kosher.shared.home?.latestReleases.prefix(2).map(\.title) ?? [])
+                let nx = await Uploads.shared.upNext("shirup-labsong001"); print("UP next", nx.count, nx.prefix(3).map(\.title))
+                Library.shared.removeDownload(al!.songs[0]); Player.shared.play([al!.songs[0]])
+                for _ in 0..<6 { try? await Task.sleep(nanoseconds: 1_000_000_000); print("UP at", Player.shared.time, Player.shared.isPlaying, Player.shared.duration, Player.shared.error ?? "") }
+                Player.shared.seek(50); try? await Task.sleep(nanoseconds: 3_000_000_000); print("UP seek", Player.shared.time, "saved", Library.shared.hasAudio("shirup-labsong001"))
+                Player.shared.stop()
+                Nav.shared.open(.artist(bf.id, bf.name)); try? await Task.sleep(nanoseconds: 9_000_000_000); await shot("artist")
+                Nav.shared.open(.album("MPREup-labalbum01")); try? await Task.sleep(nanoseconds: 5_000_000_000); await shot("album")
+                print("LAB DONE"); fflush(stdout); return
+            }
             if args.contains("-pages") {      // the playlist page with real songs; PagesTest.swift taps its buttons
                 var l: [Track] = []
                 for q in ["Zusha Evergreen", "Yaakov Shwekey I Can Be", "Benny Friedman", "Mordechai Shapiro", "Ishay Ribo"] { l += ((try? await Backend.shared.search(q, "song"))?.songs ?? []).filter(Kosher.shared.ok).prefix(2) }

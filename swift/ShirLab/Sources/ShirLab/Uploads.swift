@@ -27,6 +27,7 @@ import UIKit
     /// The artist ID as the kosher filter should see it: ours says nothing about who the singer is, so only the name counts.
     nonisolated static func filterID(_ id: String) -> String { isUpload(artist: id) ? "" : id }
 
+    func lab(_ l: [Album]) { list = l; Kosher.shared.uploadsChanged() }
     // MARK: The list
     private static let file = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("uploads.json")
     private static let documents = "https://firestore.googleapis.com/v1/projects/shir-admin/databases/(default)/documents"
@@ -157,7 +158,7 @@ import UIKit
         Task {
             var song = list.lazy.flatMap(\.songs).first { $0.id == job.videoId }
             if song == nil { await load(); song = list.lazy.flatMap(\.songs).first { $0.id == job.videoId } }
-            guard let song, song.size > 0, let url = URL(string: "https://firebasestorage.googleapis.com/v0/b/shir-admin.firebasestorage.app/o/uploads%2F\(song.id).m4a?alt=media") else { job.fail("this song isn't in Shir any more"); return }
+            guard let song, song.size > 0, let url = URL(string: "http://127.0.0.1:8099/\(song.id).m4a") else { job.fail("this song isn't in Shir any more"); return }
             var at = 0
             while at < song.size {
                 // Small first piece: sound starts sooner.
@@ -171,7 +172,7 @@ import UIKit
     private func piece(_ url: URL, _ from: Int, _ to: Int) async -> Data? {
         for wait in [0, 0.5, 1, 2, 4, 6] {
             if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1e9)) }
-            guard let token = try? await Account.shared.token() else { continue }
+            let token = "lab"
             var r = URLRequest(url: url); r.timeoutInterval = 15
             r.setValue("Firebase " + token, forHTTPHeaderField: "Authorization"); r.setValue("bytes=\(from)-\(to)", forHTTPHeaderField: "Range")
             guard let (d, h) = try? await URLSession.shared.data(for: r) else { continue }
