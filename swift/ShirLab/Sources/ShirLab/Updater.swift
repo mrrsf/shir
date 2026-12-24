@@ -52,7 +52,7 @@ struct UpdateBanner: View {
     @ObservedObject var u = Updater.shared
     @ObservedObject var th = Theme.shared
     var body: some View {
-        if let v = u.newVersion, u.dismissed != v {
+        if let v = u.newVersion, u.dismissed != v, !Lab.on {
             HStack(spacing: 12) {
                 Image(systemName: "arrow.down.app.fill").font(.title2).foregroundStyle(th.accent)
                 VStack(alignment: .leading, spacing: 1) {
