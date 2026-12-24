@@ -969,6 +969,7 @@ struct SpotifyLibrary: View {
                     SpProfileDot()
                     Text("Library").font(.title.bold())
                     Spacer()
+                    LibraryEditButton().font(.system(size: 15, weight: .bold))
                     Button { withAnimation { searching.toggle(); if !searching { q = "" } } } label: { Image(systemName: "magnifyingglass").font(.title2) }
                     Button { let p = lib.newPlaylist("My Playlist #\(lib.playlists.count + 1)"); Nav.shared.open(.playlist(p.id)) } label: { Image(systemName: "plus").font(.title2) }
                 }.foregroundStyle(.white).pageEdge()
@@ -1262,6 +1263,8 @@ enum SongSort: String, CaseIterable {
 struct SpotifyListShell<Art: View>: View {
     let title: String; let subtitle: String; let tint: Color; let songs: [Track]
     var playlist: Playlist? = nil
+    var from: PlayedList? = nil
+    var colour: String? = nil
     var extra: AnyView? = nil
     var sortKey: String? = nil
     var removal: (label: String, run: @MainActor ([Track]) -> Void)? = nil
@@ -1279,7 +1282,7 @@ struct SpotifyListShell<Art: View>: View {
         }
     }
     var body: some View {
-        SpPage(title: title, meta: AnyView(Text(songs.isEmpty ? subtitle : subtitle + " • " + spLength(songs)).font(.system(size: 13)).foregroundStyle(spGray)), songs: songs, base: tint, cover: AnyView(art()), icons: AnyView(icons), playlist: playlist, sortKey: sortKey, removal: removal)
+        SpPage(title: title, meta: AnyView(Text(songs.isEmpty ? subtitle : subtitle + " • " + spLength(songs)).font(.system(size: 13)).foregroundStyle(spGray)), songs: songs, colour: colour, base: tint, cover: AnyView(art()), icons: AnyView(icons), playlist: playlist, sortKey: sortKey, removal: removal, from: from)
     }
 }
 
@@ -1317,8 +1320,9 @@ struct SpotifyThemePage: View {
     @LabState private var tint = Color(red: 0.3, green: 0.3, blue: 0.33)
     var body: some View {
         SpotifyListShell(title: title, subtitle: loaded ? "\(songs.count) songs" : "Loading…", tint: tint, songs: songs) {
-            if let a = songs.first?.thumb { Artwork(url: a, size: 240) } else { spCard }
+            if songs.isEmpty { spCard } else { MixCover(m: PlayedList(kind: "theme", ref: query, title: title, hue: spHue(title), songs: Array(songs.prefix(30))).asMix, size: 220) }
         }
+        .onChange(of: songs.count, initial: true) { _, _ in PlayedList.open = PlayedList(kind: "theme", ref: query, title: title, hue: spHue(title), songs: songs) }
         .task {
             guard !loaded else { return }
             await loadThemeSongs(title: title, query: query) { more in withAnimation(.easeOut(duration: 0.25)) { songs += more } }

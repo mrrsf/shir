@@ -21,4 +21,18 @@ final class Pages: XCTestCase {
         if auto.exists, auto.isHittable { auto.tap(); sleep(2); shot("10-join"); if tap("Listen to this change") { sleep(12); shot("11-listening") }; at(0.45, 0.3).press(forDuration: 0.05, thenDragTo: at(0.45, 0.98)); sleep(1) } else { say("NO auto") }
         shot("12-after"); sleep(30); say("done")
     }
+    func testMore() throws {
+        continueAfterFailure = true
+        let app = XCUIApplication(); app.launchArguments = ["-lab", "-pages", "-more"]; app.launch()
+        func say(_ s: String) { print("PAGES", s) }
+        func shot(_ n: String) { let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = n; a.lifetime = .keepAlways; add(a) }
+        let edit = app.buttons["Edit library"].firstMatch
+        XCTAssertTrue(edit.waitForExistence(timeout: 70)); sleep(1); shot("20-library"); edit.tap(); sleep(2); shot("21-edit")
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Lab mix'")).allElementsBoundByIndex.last
+        row?.tap(); sleep(1); shot("22-picked"); app.buttons["Remove 1"].firstMatch.tap(); sleep(2); shot("23-ask")
+        app.buttons["Remove"].firstMatch.tap(); sleep(2); shot("24-removed"); app.buttons["Done"].firstMatch.tap(); sleep(2); shot("25-library"); say("edited")
+        XCTAssertFalse(app.staticTexts["Lab mix"].exists)
+        sleep(28); shot("26-radio"); app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.675)).tap(); sleep(4)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.75)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.4))); sleep(3); shot("27-home"); say("done more")
+    }
 }

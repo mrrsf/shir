@@ -648,7 +648,7 @@ struct ShirMark: View {
     var small = false
     @ObservedObject var prefs = Prefs.shared
     var body: some View {
-        if prefs.cornerLogo {
+        if prefs.cornerLogo, Theme.shared.style != .spotify {
             HStack(spacing: small ? 2 : 3) {
                 if let m = Self.mark { Image(uiImage: m).resizable().scaledToFit().frame(height: small ? 10.5 : 14) }
                 Text("shir").font(.system(size: small ? 11.5 : 15, weight: .heavy)).fontWidth(.expanded)
