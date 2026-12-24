@@ -50,7 +50,9 @@ let yt, minter, coldToken, visitorPo;
 let pageVisitor;
 async function loadWatchPage() {
   const html = await (await netFetch('https://www.youtube.com/watch?v=jNQXAC9IVRw&app=desktop', { headers: { accept: 'text/html', cookie: 'SOCS=CAI' } })).text();
-  const cfg = JSON.parse(html.match(/ytcfg\.set\(({.+?})\);/s)[1]);
+  const found = html.match(/ytcfg\.set\(({.+?})\);/s);
+  if (!found) throw new Error('YouTube sent an incomplete page (' + html.length + ' characters)');
+  const cfg = JSON.parse(found[1]);
   pageVisitor = cfg.VISITOR_DATA || cfg.INNERTUBE_CONTEXT?.client?.visitorData;
   const at = html.match(/window\.ytAtN\(\s*({[\s\S]*?})\s*\)/);
   return { cfg, challenge: at ? parseLooseJSON(at[1]).R?.bgChallenge : null };
@@ -71,7 +73,17 @@ async function initBotguard(page) {
   log('botguard ready (page-bound)');
 }
 
+// YouTube sometimes answers with half a page or not at all, mostly on a patchy signal. Then it's asked again, quickly at first:
+// everything that plays or loads is waiting for this.
 async function init() {
+  for (let n = 0; ; n++) {
+    try { return await start(); } catch (e) {
+      log('engine start ' + (n + 1) + ' failed: ' + errText(e));
+      await new Promise(r => setTimeout(r, [400, 1000, 2000, 4000][n] ?? 6000));
+    }
+  }
+}
+async function start() {
   const page = await loadWatchPage();
   log('visitor ' + (pageVisitor ? pageVisitor.slice(0, 12) + '…' : 'none'));
   yt = await Innertube.create({ cache: new UniversalCache(false), fetch: netFetch, client_type: 'WEB', visitor_data: pageVisitor, retrieve_innertube_config: false });
