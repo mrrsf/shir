@@ -306,6 +306,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         return p
     }
     func album(_ id: String) async throws -> AlbumPage {
+        if OwnSongs.isOwn(album: id) { if let p = OwnSongs.shared.page(id) { return p }; throw CancellationError() }
         if let c = cachedAlbum(id) { return c }
         if let t = albumLoads[id] { return try await t.value }
         let t = Task { try await self.call("album", [id], as: AlbumPage.self) }
@@ -327,7 +328,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         if let real { return (real, try await album(real)) }
         return ("", AlbumPage(title: t.title, artists: t.artists, year: "", thumb: t.art, songs: [t]))
     }
-    func upNext(_ id: String) async throws -> [Track] { try await call("upNext", [id], as: [Track].self) }
+    func upNext(_ id: String) async throws -> [Track] { if OwnSongs.isOwn(id) { return [] }; return try await call("upNext", [id], as: [Track].self) }
     /// Gets streaming details for songs the user is likely to tap next (skips ones already cached).
     func prepare(_ tracks: [Track]) {
         let ids = tracks.prefix(6).map(\.id).filter { !Library.shared.hasAudio($0) }
@@ -338,6 +339,8 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     /// Starts downloading a song's audio (AAC/m4a). The job can be played while it downloads (StreamLoader).
     func startDownload(_ videoId: String, to dest: URL) -> DownloadJob {
         let job = DownloadJob(videoId: videoId, dest: dest)
+        // Your own files are only on the phone they were added on: nothing to fetch.
+        if OwnSongs.isOwn(videoId) { job.fail("this song's file isn't on this phone"); return job }
         jobs[job.id] = job
         Task {
             await waitReady()

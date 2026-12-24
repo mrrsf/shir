@@ -32,6 +32,10 @@ import UIKit
     func load(_ url: URL) async -> UIImage? {
         if let i = cached(url) { return i }
         if let t = inflight[url] { return await t.value }
+        if let f = OwnSongs.cover(url) {
+            guard let i = UIImage(contentsOfFile: f.path) else { return nil }
+            cache.setObject(i, forKey: url as NSURL); return i
+        }
         let t = Task { @MainActor () -> UIImage? in
             for attempt in 0 ..< 2 {
                 if let (d, r) = try? await session.data(from: url), (r as? HTTPURLResponse)?.statusCode ?? 200 < 400,
