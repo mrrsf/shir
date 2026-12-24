@@ -41,6 +41,7 @@ struct SpotifyImportRow: View {
     private var text: String? {
         if im.s.step == .running { return im.working ? (im.left > 0 ? "Bringing over your Spotify music: \(im.left.formatted()) to go" : "Bringing over your Spotify music…") : "Your Spotify music is paused" }
         if im.s.step == .ready { return "Your Spotify music is ready to bring over" }
+        if let c = im.s.check?.count, c > 0 { return c == 1 ? "Check one song from Spotify" : "Check \(c) songs from Spotify" }
         let n = im.s.empty?.count ?? 0
         return n > 0 ? (n == 1 ? "Shir has none of the music in one Spotify playlist" : "Shir has none of the music in \(n) Spotify playlists") : nil
     }

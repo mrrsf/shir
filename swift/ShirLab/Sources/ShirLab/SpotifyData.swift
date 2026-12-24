@@ -3,7 +3,7 @@ import Foundation
 /// Reads the files Spotify sends you ("Download your data" on its website): the account data (playlists, liked songs, the last
 /// year) and the extended streaming history (everything you ever played). No Spotify sign-in, so it works for anyone with Shir.
 struct SpotifyData: Codable, Sendable {
-    struct Song: Codable, Hashable, Sendable { var title: String; var artist: String; var album: String; var seconds: Int? = nil; var others: [String]? = nil }   // others: the guests
+    struct Song: Codable, Hashable, Sendable { var title: String; var artist: String; var album: String; var seconds: Int? = nil; var others: [String]? = nil; var isrc: String? = nil }   // others: the guests; isrc: the recording's own worldwide ID
     struct List: Codable, Sendable { var name: String; var songs: [Song]; var key: String? = nil; var id: String { key ?? name } }   // key: two playlists with one name stay apart
     struct Play: Codable, Sendable { var song: Song; var at: Double }
     var lists: [List] = []
