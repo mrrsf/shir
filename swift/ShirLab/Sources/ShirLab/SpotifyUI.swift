@@ -482,7 +482,7 @@ struct SpotifyPlayer: View {
                     HStack(spacing: 24) {
                         HStack(spacing: 18) { AirPlayButton().frame(width: 30, height: 30); DevicesButton() }
                         Spacer()
-                        ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
+                        ShareLink(item: songLink(t.id)) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
                         Button { withAnimation { showQueue = true } } label: { Image(systemName: "list.bullet").font(.system(size: 18)) }.buttonStyle(Press())
                     }.foregroundStyle(.white).padding(.top, 18)
     }
@@ -1166,7 +1166,7 @@ struct SpotifyAlbum: View {
         return HStack(spacing: 22) {
             SpIcon(icon: all ? "checkmark.circle.fill" : "plus.circle", on: all, label: all ? "Unlike all" : "Like all") { if all { lib.unlike(songs) } else { songs.reversed().forEach { if !lib.isLiked($0) { lib.toggleLike($0) } } } }
             SpIcon(icon: on ? "arrow.down.circle.fill" : "arrow.down.circle", on: on, label: on ? "Remove download" : "Download") { lib.toggleDownload(album: item, songs: songs) }
-            ShareLink(item: URL(string: "https://music.youtube.com/browse/\(item.id)")!) { Image(systemName: "square.and.arrow.up").font(.system(size: 21)).foregroundStyle(spGray) }
+            ShareLink(item: albumLink(item.id)) { Image(systemName: "square.and.arrow.up").font(.system(size: 21)).foregroundStyle(spGray) }
             Menu {
                 Button { songs.forEach(Player.shared.addToQueue) } label: { Label("Add to queue", systemImage: "text.append") }
                 Button { songs.reversed().forEach(Player.shared.playNext) } label: { Label("Play next", systemImage: "text.insert") }

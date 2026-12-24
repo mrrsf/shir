@@ -28,7 +28,7 @@ final class Kosher: ObservableObject {
                 songs: r.songs.map { Kosher.ks($0) },
                 albums: r.albums.map { Kosher.ka($0) })
         }
-        feed.onChanged = { [weak self] in Task { @MainActor in self?.offer(self?.feed.content()) } }
+        feed.onChanged = { [weak self] in Task { @MainActor in self?.offer(self?.feedNow()) } }
         // Admin rules (blocked / trusted / extra artists) first, then the store catalogue; re-filter everything after each.
         Task {
             await whitelist.rules.refresh()
@@ -39,7 +39,7 @@ final class Kosher: ObservableObject {
     }
 
     nonisolated static func ks(_ t: Track) -> KosherSong {
-        KosherSong(id: t.id, title: t.title, artists: t.artists.map(\.name), musicVideoType: t.videoType, thumbnail: t.thumb, album: t.album?.name, artistIds: t.artists.map(\.id))
+        KosherSong(id: t.id, title: t.title, artists: t.artists.map(\.name), musicVideoType: t.videoType, thumbnail: t.thumb, album: t.album?.name, artistIds: t.artists.map { Uploads.filterID($0.id) })
     }
 
     // MARK: No singing
@@ -62,7 +62,7 @@ final class Kosher: ObservableObject {
     }
     func singing(_ id: String, _ title: String, _ album: String?) -> Bool { !noSinging.contains(id) && !Kosher.noVocals(title, album) }
     nonisolated static func ka(_ a: AlbumItem) -> KosherAlbum {
-        KosherAlbum(id: a.id, title: a.title, artists: a.artists.map(\.name), year: a.year, thumbnail: a.thumb, artistIds: a.artists.map(\.id))
+        KosherAlbum(id: a.id, title: a.title, artists: a.artists.map(\.name), year: a.year, thumbnail: a.thumb, artistIds: a.artists.map { Uploads.filterID($0.id) })
     }
     private static func refs(_ names: [String], _ ids: [String]?) -> [ArtistRef] {
         names.enumerated().map { i, n in ArtistRef(name: n, id: ids.flatMap { $0.indices.contains(i) ? $0[i] : nil } ?? "") }
@@ -89,14 +89,18 @@ final class Kosher: ObservableObject {
         switch i { case let .song(s): return okSong(s); case let .album(a): return okAlbum(a); case let .artist(a): return whitelist.allows(.artist(name: a.title, id: a.id)) }
     }
     func ok(_ a: AlbumItem) -> Bool { !Kosher.noVocals(a.title, nil) && whitelist.allows(.album(Kosher.ka(a))) }
-    func ok(_ a: ArtistItem) -> Bool { whitelist.allows(.artist(name: a.name, id: a.id)) }
+    func ok(_ a: ArtistItem) -> Bool { whitelist.allows(.artist(name: a.name, id: Uploads.filterID(a.id))) }
     func filter(_ r: SearchResults) -> SearchResults {
         SearchResults(songs: r.songs.filter(ok), albums: r.albums.filter(ok), artists: r.artists.filter(ok))
     }
 
+    /// Home as YouTube has it, plus what was added on the admin page.
+    private func feedNow() -> KosherHomeFeed.Content? { feed.content().map(Uploads.shared.onHome) }
+    /// Music was added or taken away: open searches look again, and Home has it next time.
+    func uploadsChanged() { rulesVersion += 1; offer(feedNow()) }
     func loadHome() {
-        home = feed.content()
-        Task { await feed.load(startedAt: nowMillis()); offer(feed.content()) }
+        home = feedNow()
+        Task { await feed.load(startedAt: nowMillis()); offer(feedNow()) }
     }
     /// First feed shows straight away; later ones wait behind a "New picks" button.
     func offer(_ c: KosherHomeFeed.Content?) {
@@ -107,7 +111,7 @@ final class Kosher: ObservableObject {
     func refreshNow() async {
         // Also quietly re-read the admin rules; if that fails the last saved rules stay in use.
         async let rules: Void = refreshRules()
-        await feed.load(startedAt: 0); if let c = feed.content() { home = c }; pendingHome = nil
+        await feed.load(startedAt: 0); if let c = feedNow() { home = c }; pendingHome = nil
         await rules
     }
     func refreshRules() async {
@@ -118,6 +122,7 @@ final class Kosher: ObservableObject {
     /// While you search: the newest kosher list, at most every 30 seconds, so a singer who was just added is found
     /// without a relaunch. Screens only change when the list did.
     func freshen() {
+        Uploads.shared.refresh(after: 30)
         guard Date().timeIntervalSince(freshened) > 30 else { return }
         freshened = Date()
         Task {

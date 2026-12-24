@@ -423,7 +423,7 @@ struct AMAlbum: View {
                     meta: [p.label, p.year].filter { !$0.isEmpty }.joined(separator: " · "),
                     header: .inset, tint: tint, songs: songs, emptyText: p.songs.isEmpty ? "YouTube has no songs listed for this album." : "This album isn't available with the kosher filter.", numbered: true, loading: loading && !failed,
                     released: dates.exact(id) ? dates.text(id, p) : nil,
-                    share: id.isEmpty ? nil : "https://music.youtube.com/browse/\(id)",
+                    share: id.isEmpty ? nil : albumLink(id).absoluteString,
                     menu: AnyView(Group {
                         Button { songs.forEach { if !lib.isLiked($0) { lib.toggleLike($0) } } } label: { Label("Favourite All Songs", systemImage: "star") }
                     }),
@@ -730,7 +730,7 @@ struct AMPlayer: View {
                 Button { lib.toggleLike(t) } label: {
                     Label(lib.isLiked(t) ? "Undo" : "Favourite", systemImage: lib.isLiked(t) ? "star.slash" : "star")
                 }
-                ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) { Label("Share", systemImage: "square.and.arrow.up") }
+                ShareLink(item: songLink(t.id)) { Label("Share", systemImage: "square.and.arrow.up") }
             }
             Menu {
                 ForEach(lib.playlists) { pl in Button(pl.name) { lib.add(t, to: pl) } }

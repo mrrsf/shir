@@ -5,7 +5,7 @@ struct ShirApp: App {
     init() {
         _ = Backend.shared
         _ = Player.shared
-        _ = Kosher.shared; _ = AlbumIndex.shared; SpotifyImport.shared.resume()
+        _ = Kosher.shared; _ = AlbumIndex.shared; _ = Uploads.shared; SpotifyImport.shared.resume()
         Task { @MainActor in try? await Task.sleep(nanoseconds: 12_000_000_000); await PlaylistActions.weekly() }
         Task { @MainActor in await Jam.shared.check() }
         ShirActivity.shared.start()

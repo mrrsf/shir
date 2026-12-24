@@ -217,7 +217,7 @@ struct ArtistView: View {
                     Menu {
                         Button { songs.prefix(20).forEach(Player.shared.addToQueue) } label: { Label("Add popular songs to queue", systemImage: "text.append") }
                         Button { lib.toggleFollow(me) } label: { Label(lib.isFollowing(id) ? "Unfollow" : "Follow", systemImage: "person.badge.plus") }
-                        ShareLink(item: URL(string: "https://music.youtube.com/channel/\(id)")!) { Label("Share", systemImage: "square.and.arrow.up") }
+                        ShareLink(item: artistLink(id)) { Label("Share", systemImage: "square.and.arrow.up") }
                     } label: { Image(systemName: "ellipsis").font(.system(size: 20)).foregroundStyle(.secondary).frame(width: 32, height: 32) }
                 }
                 Spacer()

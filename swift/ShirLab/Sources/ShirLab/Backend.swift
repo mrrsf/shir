@@ -80,7 +80,7 @@ struct AlbumPage: Codable { var title: String; var artists: [ArtistRef]; var yea
     }
     func exact(_ id: String) -> Bool { days[id] != nil }
     func find(_ id: String, _ p: AlbumPage) async {
-        guard id.hasPrefix("MPRE"), days[id] == nil, !p.year.isEmpty, !p.songs.isEmpty, asked.insert(id).inserted else { return }
+        guard id.hasPrefix("MPRE"), !Uploads.isUpload(album: id), days[id] == nil, !p.year.isEmpty, !p.songs.isEmpty, asked.insert(id).inserted else { return }
         do {
             guard let d = try await Backend.shared.call("releaseDate", [p.title, p.artists.map(\.name), p.year, p.songs.map(\.id)], as: String?.self), Self.parse.date(from: d) != nil else { return }
             if days.count > 3000 { days = [:] }
@@ -284,17 +284,19 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     private var albumPages: [String: (Date, AlbumPage)] = [:]
     private var artistLoads: [String: Task<ArtistPage, Error>] = [:]
     private var albumLoads: [String: Task<AlbumPage, Error>] = [:]
-    func cachedArtist(_ id: String) -> ArtistPage? { artistPages[id].flatMap { Date().timeIntervalSince($0.0) < 1800 ? $0.1 : nil } }
+    func cachedArtist(_ id: String) -> ArtistPage? { artistPages[id].flatMap { Date().timeIntervalSince($0.0) < 1800 ? Uploads.shared.adding(to: $0.1, id) : nil } }
     func cachedAlbum(_ id: String) -> AlbumPage? { albumPages[id].flatMap { Date().timeIntervalSince($0.0) < 1800 ? $0.1 : nil } }
     func artist(_ id: String) async throws -> ArtistPage {
+        if Uploads.isUpload(artist: id) { return try await Uploads.shared.artist(id) }
         if let c = cachedArtist(id) { return c }
-        if let t = artistLoads[id] { return try await t.value }
+        if let t = artistLoads[id] { return Uploads.shared.adding(to: try await t.value, id) }
         let t = Task { try await self.call("artist", [id], as: ArtistPage.self) }
         artistLoads[id] = t; defer { artistLoads[id] = nil }
-        let p = try await t.value; artistPages[id] = (Date(), p); return p
+        let p = try await t.value; artistPages[id] = (Date(), p); return Uploads.shared.adding(to: p, id)
     }
     /// Full song list + credit-checked music videos, fetched after the page is already showing.
     func artistMore(_ id: String, _ page: ArtistPage) async -> ArtistPage {
+        if Uploads.isUpload(artist: id) { return page }
         struct More: Codable { var songs: [Track]; var videos: [Track]; var albums: [AlbumItem]? = nil }
         guard let pending = try? JSONEncoder().encode(page.pendingVideos ?? []), let pv = try? JSONSerialization.jsonObject(with: pending),
               let m = try? await call("artistMore", [id, page.name, pv, page.fullAlbums != true], as: More.self) else { return page }
@@ -303,9 +305,10 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         p.videos = m.videos; p.pendingVideos = nil
         if let full = m.albums, !full.isEmpty { let ids = Set(full.map(\.id)); p.albums = releases(full + p.albums.filter { !ids.contains($0.id) }, .all); p.fullAlbums = true }
         artistPages[id] = (Date(), p)
-        return p
+        return Uploads.shared.adding(to: p, id)
     }
     func album(_ id: String) async throws -> AlbumPage {
+        if Uploads.isUpload(album: id) { return try await Uploads.shared.page(id) }
         if OwnSongs.isOwn(album: id) { if let p = OwnSongs.shared.page(id) { return p }; throw CancellationError() }
         if let c = cachedAlbum(id) { return c }
         if let t = albumLoads[id] { return try await t.value }
@@ -328,10 +331,10 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         if let real { return (real, try await album(real)) }
         return ("", AlbumPage(title: t.title, artists: t.artists, year: "", thumb: t.art, songs: [t]))
     }
-    func upNext(_ id: String) async throws -> [Track] { if OwnSongs.isOwn(id) { return [] }; return try await call("upNext", [id], as: [Track].self) }
+    func upNext(_ id: String) async throws -> [Track] { if OwnSongs.isOwn(id) { return [] }; if Uploads.isUpload(id) { return await Uploads.shared.upNext(id) }; return try await call("upNext", [id], as: [Track].self) }
     /// Gets streaming details for songs the user is likely to tap next (skips ones already cached).
     func prepare(_ tracks: [Track]) {
-        let ids = tracks.prefix(6).map(\.id).filter { !Library.shared.hasAudio($0) }
+        let ids = tracks.prefix(6).map(\.id).filter { !Library.shared.hasAudio($0) && !Uploads.isUpload($0) && !OwnSongs.isOwn($0) }
         guard !ids.isEmpty else { return }
         Task { _ = try? await call("prepare", [ids], as: Bool.self) }
     }
@@ -339,6 +342,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     /// Starts downloading a song's audio (AAC/m4a). The job can be played while it downloads (StreamLoader).
     func startDownload(_ videoId: String, to dest: URL) -> DownloadJob {
         let job = DownloadJob(videoId: videoId, dest: dest)
+        if Uploads.isUpload(videoId) { Uploads.shared.download(job); return job }
         // Your own files are only on the phone they were added on: nothing to fetch.
         if OwnSongs.isOwn(videoId) { job.fail("this song's file isn't on this phone"); return job }
         jobs[job.id] = job

@@ -108,7 +108,7 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
         Task {
             let r = await fetch(type, q)
             guard g == gen, let r else { return }
-            hits = merged(hits, ranked(allowed(r) + (type == "album" ? indexed(q, 60) : []), KosherWhitelist.normalize(q)))
+            hits = merged(hits, ranked(allowed(r) + indexed(q, type == "album" ? 60 : 12), KosherWhitelist.normalize(q)))
         }
     }
     func show(_ h: SearchHit) -> Bool {
@@ -132,7 +132,10 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
 
     // MARK: Albums YouTube's search leaves out
     /// From Shir's own list of every kosher singer's albums: at once, and also when YouTube ranks them too low to show.
-    private func indexed(_ q: String, _ n: Int = 12) -> [SearchHit] { AlbumIndex.shared.find(q, n, k.ok).map(SearchHit.album) }
+    private func indexed(_ q: String, _ n: Int = 12) -> [SearchHit] {
+        let up = Uploads.shared.find(q)
+        return ((up.songs.map(SearchHit.song) + up.albums.map(SearchHit.album) + up.artists.map(SearchHit.artist)).filter(ok)) + AlbumIndex.shared.find(q, n, k.ok).map(SearchHit.album)
+    }
     /// Also looks through everything the likeliest singers have out, for albums newer than that list.
     private func findAlbums(_ g: Int) async {
         let q = query, t = AlbumIndex.words(q)
@@ -164,6 +167,8 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
                 if case let .song(old) = out[i], case let .song(new) = h, old.duration == 0, new.duration > 0 { out[i] = h }
                 continue
             }
+            // A singer who was added here and also has a YouTube page: one of them, YouTube's.
+            if case let .artist(a) = h, Uploads.isUpload(artist: a.id), (list + more).contains(where: { if case let .artist(b) = $0 { b.id != a.id && KosherWhitelist.normalize(b.name) == KosherWhitelist.normalize(a.name) } else { false } }) { continue }
             if case .song = h { guard names.insert(words(h).joined(separator: " ")).inserted else { continue } }
             at[h.id] = out.count; out.append(h)
         }

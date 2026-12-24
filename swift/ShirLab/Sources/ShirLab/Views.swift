@@ -649,7 +649,7 @@ struct PlayerView: View {
                                 .onTapGesture { Nav.shared.openArtist(of: t) }
                         }
                         Spacer()
-                        ShareLink(item: URL(string: "https://music.youtube.com/watch?v=\(t.id)")!) {
+                        ShareLink(item: songLink(t.id)) {
                             Image(systemName: "square.and.arrow.up").font(.system(size: 20, weight: .semibold))
                                 .frame(width: c ? 44 : 52, height: c ? 44 : 52).background(th.container, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                                 .foregroundStyle(th.accent)
