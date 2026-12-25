@@ -27,15 +27,12 @@ jobs:
           O="$RUNNER_TEMP/out"; mkdir -p "$O"
           PH=$(xcrun simctl list -j devices available | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];l=[x for r,v in sorted(d.items()) if 'iOS' in r for x in v if 'Duo' in x['name']];print(l[-1]['udid'])")
           xcrun simctl boot "$PH"; xcrun simctl bootstatus "$PH" -b >/dev/null
-          xcrun simctl install "$PH" "$(find "$RUNNER_TEMP/dd/Build/Products" -name Shir.app -path "*simulator*" | head -1)"
-          (xcrun simctl launch --console-pty --terminate-running-process "$PH" com.shirmusic.app -lab -railStay -railProbe > "$O/p.txt" 2>&1 &)
-          E=$((SECONDS+120)); while [ $SECONDS -lt $E ]; do L=$(grep -a -o "PSHOT [^ ]*" "$O/p.txt" | tail -1 | tr -d '\r' | cut -c7-); [ -n "$L" ] && [ ! -f "$O/$L.png" ] && { sleep 0.5; xcrun simctl io "$PH" screenshot "$O/$L.png" >/dev/null 2>&1; }; grep -a -q "PROBE END" "$O/p.txt" && break; sleep 0.3; done
-          grep -a "PROBE" "$O/p.txt" | tr -d '\r' | head -90
           cd swift/ShirLab
-          (xcodebuild test-without-building -project ShirSwift.xcodeproj -scheme Rail -destination "id=$PH" -derivedDataPath "$RUNNER_TEMP/dd" -only-testing:ShirUITests/Rail > "$O/test.txt" 2>&1; echo FINISHED >> "$O/test.txt") &
-          for W in $(seq 1 400); do grep -q "tapped home-again" "$O/test.txt" && break; grep -q FINISHED "$O/test.txt" && break; sleep 0.5; done
-          for S in $(seq 10 30); do xcrun simctl io "$PH" screenshot --type=jpeg "$O/h$S.jpg" >/dev/null 2>&1; done
-          wait; grep -E "RAIL|error|passed|failed|crash" "$O/test.txt" | head -20
+          (xcodebuild test-without-building -project ShirSwift.xcodeproj -scheme Rail -destination "id=$PH" -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/r.xcresult" -only-testing:ShirUITests/Rail > "$O/test.txt" 2>&1; echo FINISHED >> "$O/test.txt") &
+          for W in $(seq 1 600); do grep -q "tapped home-again" "$O/test.txt" && break; grep -q FINISHED "$O/test.txt" && break; sleep 0.5; done
+          for S in $(seq 10 40); do for D in internal primary 1; do xcrun simctl io "$PH" screenshot --type=jpeg --display=$D "$O/h$S.jpg" >> "$O/shoterr.txt" 2>&1 && break; done; done
+          wait; mkdir "$O/shots"; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/r.xcresult" --output-path "$O/shots"
+          grep -E "RAIL|error|passed|failed|crash" "$O/test.txt" | head -20
           find ~/Library/Logs/DiagnosticReports -type f -name "Shir*.ips" -exec cp {} "$O/" \; ; true
       - uses: actions/upload-artifact@v4
         if: always()

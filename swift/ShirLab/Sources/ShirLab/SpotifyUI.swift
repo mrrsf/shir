@@ -608,9 +608,9 @@ struct SpotifyRail: View {
     let restStep: CGFloat, heldStep: CGFloat, restThick: CGFloat, heldThick: CGFloat, lens: CGSize, dot: CGSize
     init(tab: Binding<AppTab>, upright: Bool = true) {
         _tab = tab; self.upright = upright
-        restStep = upright ? 50 : 78; heldStep = upright ? 58 : 84
-        restThick = upright ? 47 : 52; heldThick = upright ? 76 : 70
-        lens = upright ? CGSize(width: 90, height: 85) : CGSize(width: 104, height: 84)
+        restStep = upright ? 50 : 78; heldStep = upright ? 54.5 : 84
+        restThick = upright ? 47 : 52; heldThick = upright ? 72 : 70
+        lens = upright ? CGSize(width: 84, height: 80) : CGSize(width: 104, height: 84)
         dot = upright ? CGSize(width: 41, height: 54) : CGSize(width: 76, height: 46)
     }
     var step: CGFloat { held ? heldStep : restStep }
@@ -631,8 +631,8 @@ struct SpotifyRail: View {
         stack {
             pill
             Button { if tab != .settings { Haptics.tab() }; withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { tab = .settings } } label: {
-                Image(systemName: tab == .settings ? "gearshape.fill" : "gearshape").font(.system(size: 20)).foregroundStyle(.white)
-                    .frame(width: restThick, height: restThick)
+                Image(systemName: "gearshape.fill").font(.system(size: 21)).foregroundStyle(.white)
+                    .frame(width: restThick + 1, height: restThick + 1)
                     .modifier(Glass(shape: Circle()))
             }.buttonStyle(Press())
         }
@@ -640,28 +640,31 @@ struct SpotifyRail: View {
     var pill: some View {
         let box = size(along, slot), lensAlong = upright ? lens.height : lens.width, dotAlong = upright ? dot.height : dot.width
         return ZStack(alignment: upright ? .top : .leading) {
-            // 1+2. pill and lens are ONE piece of real Liquid Glass (iOS 26): the lens grows out of the pill,
-            // bends what's behind it and gets its rainbow edge from the system, like Spotify. Dark dot at rest.
-            RailGlass(held: held, pill: size(along, thick), lens: lens, box: box, lensOffset: move(4 + lensCenter - lensAlong / 2), upright: upright)
+            // 1. the pill: the same dark glass at rest and held, like the system's bar. Dark dot at rest.
+            Color.clear.frame(width: size(along, thick).width, height: size(along, thick).height).modifier(Glass(shape: Capsule()))
             Capsule().fill(Color.black.opacity(0.55)).frame(width: dot.width, height: dot.height)
                 .offset(move(4 + lensCenter - dotAlong / 2))
                 .opacity(held || sel == nil ? 0 : 1)
-            // 3. the icons, on top so the glass never bends them
+            // 2. the icons and names, under the lens
             let row = upright ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
             row {
                 ForEach(Array(items.enumerated()), id: \.offset) { i, it in
                     let on = i == under, cell = size(step, thick)
                     VStack(spacing: 3) {
-                        SpTabIcon(tab: it.0, filled: on).frame(width: 22, height: 22)
-                        if held { Text(it.1).font(.system(size: 13, weight: .semibold)).lineLimit(1).fixedSize().transition(.opacity.combined(with: .scale(scale: 0.8))) }
+                        Image(uiImage: SpGlyph.image(it.0, filled: on)).frame(width: 24, height: 24)
+                        if held { Text(it.1).font(.system(size: 12, weight: .medium)).lineLimit(1).fixedSize().transition(.opacity.combined(with: .scale(scale: 0.8))) }
                     }
                     .foregroundStyle(.white)
-                    .scaleEffect(held && on ? 1.12 : 1)
                     .frame(width: cell.width, height: cell.height)
                     .accessibilityElement(children: .ignore).accessibilityLabel(it.1).accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
                     .accessibilityAction { pick(it.0) }
                 }
             }.padding(upright ? .top : .leading, 4)
+            // 3. the lens, over the icons and names: real clear glass, so it bends them at its edge like the system's bar does.
+            if held {
+                RailLens(size: lens).offset(move(4 + lensCenter - lensAlong / 2)).allowsHitTesting(false)
+                    .transition(.scale(scale: 0.55).combined(with: .opacity))
+            }
         }
         .frame(width: box.width, height: box.height, alignment: upright ? .top : .leading)
         .padding(.vertical, upright ? 0 : -(slot - restThick) / 2)   // lying down, the grown glass may spill over, not push things
@@ -730,43 +733,13 @@ struct SpotifyTabBar: View {
     @Published var held = false
 }
 
-/// The tab pill's glass. On iOS 26 the pill and the lens share a GlassEffectContainer, so the lens morphs out of the
-/// pill and refracts the page behind it (the rainbow fringe and shimmer are the real glass reacting to what's under it).
-struct RailGlass: View {
-    let held: Bool; let pill: CGSize, lens: CGSize, box: CGSize, lensOffset: CGSize, upright: Bool
+/// The glass lens that follows your finger along the pill.
+struct RailLens: View {
+    let size: CGSize
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 39, style: .continuous) }
     var body: some View {
-        if #available(iOS 26.0, *) { RailGlass26(held: held, pill: pill, lens: lens, box: box, lensOffset: lensOffset, upright: upright) }
-        else {
-            ZStack(alignment: upright ? .top : .leading) {
-                Capsule().fill(.ultraThinMaterial).overlay(Capsule().stroke(.white.opacity(0.14), lineWidth: 0.7)).frame(width: pill.width, height: pill.height)
-                if held {
-                    RoundedRectangle(cornerRadius: 40, style: .continuous).fill(.white.opacity(0.14))
-                        .overlay(RoundedRectangle(cornerRadius: 40, style: .continuous).stroke(.white.opacity(0.25), lineWidth: 0.7))
-                        .frame(width: lens.width, height: lens.height).offset(lensOffset)
-                }
-            }.frame(width: box.width, height: box.height, alignment: upright ? .top : .leading)
-        }
-    }
-}
-@available(iOS 26.0, *)
-struct RailGlass26: View {
-    let held: Bool; let pill: CGSize, lens: CGSize, box: CGSize, lensOffset: CGSize, upright: Bool
-    @Namespace private var ns
-    var body: some View {
-        GlassEffectContainer(spacing: 18) {
-            ZStack(alignment: upright ? .top : .leading) {
-                Color.clear.frame(width: pill.width, height: pill.height)
-                    .glassEffect(held ? .clear : .regular, in: Capsule())
-                    .glassEffectID("pill", in: ns)
-                if held {
-                    Color.clear.frame(width: lens.width, height: lens.height)
-                        .glassEffect(.clear.interactive(), in: RoundedRectangle(cornerRadius: 40, style: .continuous))
-                        .glassEffectID("lens", in: ns)
-                        .offset(lensOffset)
-                }
-            }
-            .frame(width: box.width, height: box.height, alignment: upright ? .top : .leading)
-        }
+        if #available(iOS 26.0, *) { Color.clear.frame(width: size.width, height: size.height).glassEffect(.clear.interactive(), in: shape) }
+        else { shape.fill(.white.opacity(0.1)).overlay(shape.stroke(.white.opacity(0.25), lineWidth: 0.7)).frame(width: size.width, height: size.height) }
     }
 }
 

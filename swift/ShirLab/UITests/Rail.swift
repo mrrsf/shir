@@ -1,7 +1,7 @@
 import XCTest
 final class Rail: XCTestCase {
     func testBar() throws {
-        let app = XCUIApplication(); app.launchArguments = ["-lab", "-railStay"]; app.launch(); sleep(12)
+        let app = XCUIApplication(); app.launchArguments = ["-lab", "-railStay", "-railOwn"]; app.launch(); sleep(12)
         func say(_ s: String) { print("RAIL", s) }
         func shot(_ n: String) { let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = n; a.lifetime = .keepAlways; add(a) }
         func at(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }

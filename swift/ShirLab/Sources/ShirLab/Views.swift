@@ -800,7 +800,7 @@ struct RootView: View {
             n.railLeft = left; n.rail = true
             if #available(iOS 26.1, *) { n.system = true }
         } else if abs(i.left - i.right) >= 30, f.width < w.screen.bounds.width - 20 { n.railLeft = i.left > i.right }
-        if !n.system, UprightRail.works, UprightRail.fits(s), #available(iOS 27.1, *) { n.system = true; n.rail = true }
+        if ProcessInfo.processInfo.arguments.contains("-railOwn") { n.system = false }
         guard n != shape else { return }
         shape = n
         PanelMotion.shared.shift = shift
