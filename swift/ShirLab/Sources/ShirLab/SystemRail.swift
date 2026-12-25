@@ -70,6 +70,37 @@ final class RailHolder: UIViewController, UITabBarControllerDelegate, UIGestureR
         let b = bars.tabBar.convert(bars.tabBar.bounds, to: view)
         let line = "rail: bar \(Int(b.minX)),\(Int(b.minY)) \(Int(b.width))x\(Int(b.height)) in \(Int(view.bounds.width))x\(Int(view.bounds.height)), edge \(VerticalEdge.of(traitCollection).map { $0 ? "left" : "right" } ?? "none")"
         if line != told { told = line; Backend.shared.addLog(line) }
+        upright()
+    }
+    /// The inner screen upright: iOS keeps no side for bars there, so its bar would lie along the bottom. Tries the few size
+    /// classes that may stand it up at the side; if none does, UprightRail.works goes false and the hand-made pill comes back.
+    private var trying: Task<Void, Never>?, sizeTried = CGSize.zero
+    private func upright() {
+        guard #available(iOS 27.1, *), let w = view.window else { return }
+        if VerticalEdge.of(traitCollection) != nil {        // iOS does it by itself here
+            trying?.cancel(); trying = nil; sizeTried = .zero; sizes(nil, nil); bars.view.alpha = 1; return
+        }
+        guard UprightRail.fits(w.bounds.size), sizeTried != w.bounds.size else { return }
+        sizeTried = w.bounds.size; bars.view.alpha = 0; trying?.cancel()
+        trying = Task { @MainActor [weak self] in
+            let ways: [(String, UIUserInterfaceSizeClass?, UIUserInterfaceSizeClass?)] = [("compact/compact", .compact, .compact), ("compact/regular", .compact, .regular), ("regular/compact", .regular, .compact), ("regular/regular", .regular, .regular)]
+            for (n, h, v) in ways {
+                guard let self else { return }
+                self.sizes(h, v); self.bars.view.setNeedsLayout(); self.bars.view.layoutIfNeeded()
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                if Task.isCancelled { return }
+                let b = self.bars.tabBar.bounds.size
+                Backend.shared.addLog("rail: upright, \(n): \(Int(b.width))x\(Int(b.height)), edge \(VerticalEdge.of(self.bars.traitCollection) == nil ? "none" : "yes")")
+                if b.height > b.width { self.bars.view.alpha = 1; return }
+            }
+            guard let self, !Task.isCancelled else { return }
+            Backend.shared.addLog("rail: iOS has no side bar upright, using Shir's own"); self.sizes(nil, nil); UprightRail.works = false
+        }
+    }
+    @available(iOS 26.1, *)
+    private func sizes(_ h: UIUserInterfaceSizeClass?, _ v: UIUserInterfaceSizeClass?) {
+        if let h { bars.traitOverrides.horizontalSizeClass = h } else if bars.traitOverrides.contains(UITraitHorizontalSizeClass.self) { bars.traitOverrides.remove(UITraitHorizontalSizeClass.self) }
+        if let v { bars.traitOverrides.verticalSizeClass = v } else if bars.traitOverrides.contains(UITraitVerticalSizeClass.self) { bars.traitOverrides.remove(UITraitVerticalSizeClass.self) }
     }
     fileprivate func isBar(_ hit: UIView) -> Bool {
         if hit === bars.view { return false }
@@ -91,6 +122,13 @@ final class RailHolder: UIViewController, UITabBarControllerDelegate, UIGestureR
         switch g.state { case .began: RailState.shared.held = true; case .ended, .cancelled, .failed: RailState.shared.held = false; default: break }
     }
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
+}
+
+/// The Duo's inner screen held upright, where iOS offers no side for bars by itself.
+@MainActor enum UprightRail {
+    static var works = true
+    /// Only a Duo is a phone this wide while taller than wide.
+    static func fits(_ s: CGSize) -> Bool { UIDevice.current.userInterfaceIdiom == .phone && s.width >= 600 && s.height > s.width }
 }
 
 /// Which side the system keeps for bars (the outer one, where the clock is on the right half). nil = no such bar here.

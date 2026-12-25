@@ -800,6 +800,7 @@ struct RootView: View {
             n.railLeft = left; n.rail = true
             if #available(iOS 26.1, *) { n.system = true }
         } else if abs(i.left - i.right) >= 30, f.width < w.screen.bounds.width - 20 { n.railLeft = i.left > i.right }
+        if !n.system, UprightRail.works, UprightRail.fits(s), #available(iOS 27.1, *) { n.system = true; n.rail = true }
         guard n != shape else { return }
         shape = n
         PanelMotion.shared.shift = shift
@@ -977,7 +978,7 @@ struct Chrome: View {
                 AMTabBar(tab: $tab, upright: true).padding(shape.railLeft ? .leading : .trailing, 8).padding(.bottom, 8)
                     .ignoresSafeArea(.container, edges: shape.railLeft ? .leading : .trailing)
             } else if side, shape.system, #available(iOS 26.1, *) {
-                SystemRail(tab: $tab).ignoresSafeArea()
+                SystemRail(tab: $tab).tint(.white).ignoresSafeArea()       // not the app's green, which the lens gave the names
             } else if side {
                 // A fixed-width slot, so the pill grows equally to both sides; sits a little in from the edge
                 SpotifyRail(tab: $tab).frame(width: 90).padding(shape.railLeft ? .leading : .trailing, 4).padding(.bottom, 4)
