@@ -70,7 +70,32 @@ final class RailHolder: UIViewController, UITabBarControllerDelegate, UIGestureR
         let b = bars.tabBar.convert(bars.tabBar.bounds, to: view)
         let line = "rail: bar \(Int(b.minX)),\(Int(b.minY)) \(Int(b.width))x\(Int(b.height)) in \(Int(view.bounds.width))x\(Int(view.bounds.height)), edge \(VerticalEdge.of(traitCollection).map { $0 ? "left" : "right" } ?? "none")"
         if line != told { told = line; Backend.shared.addLog(line) }
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-railProbe") { probe() }
+        #endif
     }
+    #if DEBUG
+    private var probing = ""
+    /// Which overrides make the system put its bar at the side where it doesn't by itself (the inner screen upright)?
+    private func probe() {
+        guard #available(iOS 27.1, *), let w = view.window else { return }
+        let key = "\(Int(w.bounds.width))x\(Int(w.bounds.height))"; guard key != probing else { return }; probing = key
+        let t = traitCollection
+        print("PROBE", key, "safe", w.safeAreaInsets, "h", t.horizontalSizeClass.rawValue, "v", t.verticalSizeClass.rawValue, "idiom", t.userInterfaceIdiom.rawValue, "edge", t.verticalBarEdge.rawValue, "affecting", UITraitCollection.systemTraitsAffectingVerticalBarEdge)
+        Task { @MainActor in
+            for (n, h, v) in [("none", UIUserInterfaceSizeClass?.none, UIUserInterfaceSizeClass?.none), ("hC", .compact, nil), ("hC vC", .compact, .compact), ("hC vR", .compact, .regular), ("hR vC", .regular, .compact), ("hR vR", .regular, .regular), ("vC", nil, .compact)] {
+                if let h { bars.traitOverrides.horizontalSizeClass = h } else if bars.traitOverrides.contains(UITraitHorizontalSizeClass.self) { bars.traitOverrides.remove(UITraitHorizontalSizeClass.self) }
+                if let v { bars.traitOverrides.verticalSizeClass = v } else if bars.traitOverrides.contains(UITraitVerticalSizeClass.self) { bars.traitOverrides.remove(UITraitVerticalSizeClass.self) }
+                bars.view.setNeedsLayout(); bars.view.layoutIfNeeded()
+                try? await Task.sleep(nanoseconds: 1_200_000_000)
+                let b = bars.tabBar.convert(bars.tabBar.bounds, to: view)
+                print("PROBE", key, n, "edge", bars.traitCollection.verticalBarEdge.rawValue, "bar", b, "hidden", bars.tabBar.isHidden); print("PSHOT \(key)-\(n.replacingOccurrences(of: " ", with: ""))"); fflush(stdout)
+                try? await Task.sleep(nanoseconds: 2_500_000_000)
+            }
+            bars.traitOverrides.remove(UITraitVerticalSizeClass.self); print("PROBE", key, "END"); fflush(stdout)
+        }
+    }
+    #endif
     fileprivate func isBar(_ hit: UIView) -> Bool {
         if hit === bars.view { return false }
         for c in bars.viewControllers ?? [] where c.isViewLoaded { if hit.isDescendant(of: c.view) || c.view.isDescendant(of: hit) { return false } }

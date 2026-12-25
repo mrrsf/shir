@@ -73,6 +73,7 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
             // Nothing quick matched: what's on screen belongs to the previous words, so replace it.
             hits = merged(quick.isEmpty && !submitted ? local : hits, ranked(more + known, qn))
             if !submitted { waiting = false }
+            await findVideos(g)
             await prepareTop(g)
             if !submitted { await findAlbums(g) }
             if !submitted && hits.isEmpty { await findVersions(g) }
@@ -94,6 +95,7 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
             let fits = hits.filter { matches($0, qn) }
             hits = merged(fits, ranked(more + indexed(q), qn))
             waiting = false
+            await findVideos(g)
             await prepareTop(g)
             await findAlbums(g)
             await findVersions(g)
@@ -153,10 +155,31 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
         hits = merged(Array(hits[..<at]) + new, Array(hits[at...]))
     }
 
+    /// Songs a singer only has as a video on his own channel ("Roof Over My Head" by Zusha): YouTube's usual search leaves them
+    /// out. Only what fits every typed word, and only when the song itself isn't there.
+    private func findVideos(_ g: Int) async {
+        let q = query, qn = KosherWhitelist.normalize(q)
+        guard g == gen, qn.count >= 3, let r = await fetch("video", q), g == gen else { return }
+        func name(_ t: Track) -> String { SpotifyData.parts(t.asSong.title).name }
+        let who = { (t: Track) in Set(t.artists.map { KosherWhitelist.normalize($0.name) }) }
+        var have = hits.compactMap { h -> (String, Set<String>)? in if case let .song(t) = h { (name(t), who(t)) } else { nil } }
+        var new: [SearchHit] = []
+        // They play as songs; Switch to video is in the player.
+        for t in r.songs.filter({ $0.videoType == "video" }).map(\.asSong) where new.count < 3 && k.ok(t) && matches(.song(t), qn) {
+            let n = name(t), w = who(t)
+            guard !have.contains(where: { $0.0 == n && !$0.1.isDisjoint(with: w) }) else { continue }
+            have.append((n, w)); new.append(.song(t))
+        }
+        guard !new.isEmpty else { return }
+        // After everything that fits what's typed, before what's only related.
+        let at = hits.firstIndex { !matches($0, qn) } ?? hits.count
+        hits = merged(Array(hits[..<at]) + new, Array(hits[at...]))
+    }
+
     // MARK: Building the list
     private func ok(_ h: SearchHit) -> Bool { switch h { case let .artist(a): k.ok(a); case let .song(t): k.ok(t); case let .album(a): k.ok(a) } }
     private func allowed(_ r: Suggest) -> [SearchHit] {
-        (r.artists.map(SearchHit.artist) + r.songs.map(SearchHit.song) + r.albums.map(SearchHit.album)).filter(ok)
+        (r.artists.map(SearchHit.artist) + r.songs.map { SearchHit.song($0.isAudioUpload ? $0.asSong : $0) } + r.albums.map(SearchHit.album)).filter(ok)
     }
     /// Adds `more` under `list` without moving what's already there. The same song twice (song + video) shows once.
     private func merged(_ list: [SearchHit], _ more: [SearchHit]) -> [SearchHit] {
@@ -675,5 +698,19 @@ struct SearchHitRow: View {
         case let .artist(a): RecentSearches.shared.add(.artist(a.id, a.name, a.thumb)); Hints.note(a); Nav.shared.open(.artist(a.id, a.name))
         case let .album(a): RecentSearches.shared.add(.album(a)); Hints.note(a); Nav.shared.open(.album(a.id))
         }
+    }
+}
+
+extension Track {
+    /// An upload that is only the song with a still picture ("Official Audio").
+    var isAudioUpload: Bool { videoType == "video" && title.range(of: #"\b(official audio|audio only|audio)\b|אודיו"#, options: [.regularExpression, .caseInsensitive]) != nil }
+    /// A video as the song it is: just its sound, and "Zusha - Roof Over My Head (Official Audio)" as "Roof Over My Head".
+    var asSong: Track {
+        guard videoType == "video" else { return self }
+        var t = self, x = title
+        for a in artists where !a.name.isEmpty { if let c = x.range(of: "^" + NSRegularExpression.escapedPattern(for: a.name) + #"\s+[-–|]\s+"#, options: [.regularExpression, .caseInsensitive]) { x.removeSubrange(c) } }
+        x = x.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*(official|audio|video|lyric|אודיו|קליפ|רשמי)[^\)\]]*[\)\]]"#, with: "", options: [.regularExpression, .caseInsensitive]).trimmingCharacters(in: .whitespaces)
+        if !x.isEmpty { t.title = x }
+        t.videoType = "sound"; return t
     }
 }

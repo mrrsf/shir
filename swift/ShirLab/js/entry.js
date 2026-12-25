@@ -50,7 +50,9 @@ let yt, minter, coldToken, visitorPo;
 let pageVisitor;
 async function loadWatchPage() {
   const html = await (await netFetch('https://www.youtube.com/watch?v=jNQXAC9IVRw&app=desktop', { headers: { accept: 'text/html', cookie: 'SOCS=CAI' } })).text();
-  const cfg = JSON.parse(html.match(/ytcfg\.set\(({.+?})\);/s)[1]);
+  const found = html.match(/ytcfg\.set\(({.+?})\);/s);
+  if (!found) throw new Error('YouTube sent an incomplete page (' + html.length + ' characters)');
+  const cfg = JSON.parse(found[1]);
   pageVisitor = cfg.VISITOR_DATA || cfg.INNERTUBE_CONTEXT?.client?.visitorData;
   const at = html.match(/window\.ytAtN\(\s*({[\s\S]*?})\s*\)/);
   return { cfg, challenge: at ? parseLooseJSON(at[1]).R?.bgChallenge : null };
@@ -71,7 +73,17 @@ async function initBotguard(page) {
   log('botguard ready (page-bound)');
 }
 
+// YouTube sometimes answers with half a page or not at all, mostly on a patchy signal. Then it's asked again, quickly at first:
+// everything that plays or loads is waiting for this.
 async function init() {
+  for (let n = 0; ; n++) {
+    try { return await start(); } catch (e) {
+      log('engine start ' + (n + 1) + ' failed: ' + errText(e));
+      await new Promise(r => setTimeout(r, [400, 1000, 2000, 4000][n] ?? 6000));
+    }
+  }
+}
+async function start() {
   const page = await loadWatchPage();
   log('visitor ' + (pageVisitor ? pageVisitor.slice(0, 12) + '…' : 'none'));
   yt = await Innertube.create({ cache: new UniversalCache(false), fetch: netFetch, client_type: 'WEB', visitor_data: pageVisitor, retrieve_innertube_config: false });
@@ -643,7 +655,7 @@ async function videoVersion(songId, title, artist, artistId, dur) {
   const fits = (v) => !dur || !v.duration || (v.duration >= dur - 15 && v.duration <= dur + Math.max(45, dur * 0.35));
   try {
     const u = await yt.music.getUpNext(songId, false);
-    for (const x of u.contents || []) { const p = queuePair(x); if (p.some(t => t.id === songId)) { const v = p.find(t => t.id !== songId && t.videoType === 'video'); if (v && fits(v)) return v; if (v) log('video for ' + songId + ': paired ' + v.id + ' is ' + v.duration + 's, song ' + dur + 's: skipped'); } }
+    for (const x of u.contents || []) { const p = queuePair(x); if (p.some(t => t.id === songId)) { const v = p.find(t => t.id !== songId && t.videoType === 'video'); if (v && fits(v)) return { track: v, paired: true }; if (v) log('video for ' + songId + ': paired ' + v.id + ' is ' + v.duration + 's, song ' + dur + 's: skipped'); } }
   } catch {}
   try {
     const r = await yt.music.search(cleanT(title) + ' ' + artist, { type: 'video' });
@@ -653,16 +665,18 @@ async function videoVersion(songId, title, artist, artistId, dur) {
     const flat = (t) => (t || '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
     const base = flat((title || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').replace(/\s+-\s+.*$/, ''));
     const first = a.split(/\s+/)[0] || '';
-    const other = /\b(remix|cover|karaoke|instrumental|reaction|live|acapella|a capella|slowed|sped up|lesson|tutorial)\b/;
+    const other = /\b(remix|cover|karaoke|instrumental|reaction|live|acapella|a capella|slowed|sped up|lesson|tutorial)\b|רמיקס|קאבר|קריוקי|לייב|הופעה/;
     if (base.length < 3) return null;
-    return o.songs.find(v => {
+    const hit = o.songs.find(v => {
       if (v.id === songId || v.videoType !== 'video' || !fits(v)) return false;
       const vt = flat(v.title);
       if (!(' ' + vt + ' ').includes(' ' + base + ' ')) return false;
       if (other.test(vt) && !other.test(flat(title))) return false;
       return (v.artists || []).some(x => (artistId && x.id === artistId) || flat(x.name) === flat(a) || (first.length >= 3 && flat(x.name).split(' ')[0] === first))
         || (a.length >= 3 && vt.includes(flat(a)));
-    }) || null;
+    });
+    // Found by its title, not paired by YouTube: the app asks the kosher filter about whoever uploaded it.
+    return hit ? { track: hit, paired: false } : null;
   } catch { return null; }
 }
 // A song released as a single that is also on a full album (YouTube sometimes only has the album's copy as a video):

@@ -12,8 +12,14 @@ final class Kosher: ObservableObject {
     @Published var pendingHome: KosherHomeFeed.Content?   // fresh feed waiting; never swapped in under the user's finger
     @Published var femaleMusic: Bool { didSet { settings.kosherFemaleMusic = femaleMusic; objectWillChange.send() } }
     @Published var filterEnabled: Bool { didSet { settings.kosherFilterEnabled = filterEnabled } }
-    @Published var adminUnlocked = false
-    @Published var rulesVersion = 0   // bumps when rules change, so screens re-filter
+    /// Stays unlocked on this phone after the password was entered once, until "Lock admin" or a new admin password.
+    @Published var adminUnlocked = UserDefaults.standard.bool(forKey: "adminDevice")
+    private func checkAdmin() {
+        guard adminUnlocked else { return }
+        let now = whitelist.rules.current().adminPasswordHash, was = UserDefaults.standard.string(forKey: "adminHash")
+        if was == nil { UserDefaults.standard.set(now, forKey: "adminHash") } else if was != now { lock() }
+    }
+    @Published var rulesVersion = 0 { didSet { SpotifyImport.shared.rulesChanged() } }   // bumps when rules change, so screens re-filter
 
     init() {
         whitelist = KosherWhitelist(settings: settings)
@@ -31,7 +37,7 @@ final class Kosher: ObservableObject {
         feed.onChanged = { [weak self] in Task { @MainActor in self?.offer(self?.feedNow()) } }
         // Admin rules (blocked / trusted / extra artists) first, then the store catalogue; re-filter everything after each.
         Task {
-            await whitelist.rules.refresh()
+            await whitelist.rules.refresh(); _ = await loadAllowed(); checkAdmin()
             whitelist.rulesChanged(); rulesVersion += 1
             await whitelist.refresh()
             rulesVersion += 1
@@ -78,12 +84,12 @@ final class Kosher: ObservableObject {
     func ok(_ t: Track) -> Bool {
         if t.videoType == "video" && !Prefs.shared.musicVideos { return false }
         guard singing(t.id, t.title, t.album?.name) else { return false }
-        if whitelist.allowsSong(Kosher.ks(t)) { return true }
+        if approved(t.id) || whitelist.allowsSong(Kosher.ks(t)) { return true }
         // Saved by an older Shir, which didn't keep the artist's ID: your own liked and downloaded songs go by name.
         return t.artists.contains { $0.id.isEmpty } && (Library.shared.isLiked(t) || Library.shared.isDownloaded(t))
             && !whitelist.isBlockedSong(t.id) && whitelist.artistsAllowed(t.artists.map(\.name))
     }
-    func okSong(_ s: KosherSong) -> Bool { (s.musicVideoType != "video" || Prefs.shared.musicVideos) && singing(s.id, s.title, s.album) && whitelist.allowsSong(s) }
+    func okSong(_ s: KosherSong) -> Bool { (s.musicVideoType != "video" || Prefs.shared.musicVideos) && singing(s.id, s.title, s.album) && (approved(s.id) || whitelist.allowsSong(s)) }
     func okAlbum(_ a: KosherAlbum) -> Bool { !Kosher.noVocals(a.title, nil) && whitelist.allows(.album(a)) }
     func okItem(_ i: KosherFeedItem) -> Bool {
         switch i { case let .song(s): return okSong(s); case let .album(a): return okAlbum(a); case let .artist(a): return whitelist.allows(.artist(name: a.title, id: a.id)) }
@@ -97,7 +103,11 @@ final class Kosher: ObservableObject {
     /// Home as YouTube has it, plus what was added on the admin page.
     private func feedNow() -> KosherHomeFeed.Content? { feed.content().map(Uploads.shared.onHome) }
     /// Music was added or taken away: open searches look again, and Home has it next time.
+<<<<<<< HEAD
     func uploadsChanged() { rulesVersion += 1; offer(feedNow()) }
+=======
+    func uploadsChanged() { rulesVersion += 1; offer(feedNow()); SpotifyImport.shared.useAdded() }
+>>>>>>> main
     func loadHome() {
         home = feedNow()
         Task { await feed.load(startedAt: nowMillis()); offer(feedNow()) }
@@ -115,7 +125,7 @@ final class Kosher: ObservableObject {
         await rules
     }
     func refreshRules() async {
-        await whitelist.rules.refresh()
+        await whitelist.rules.refresh(); _ = await loadAllowed(); checkAdmin()
         whitelist.rulesChanged(); rulesVersion += 1
     }
 
@@ -128,11 +138,35 @@ final class Kosher: ObservableObject {
         Task {
             let before = whitelist.rules.current()
             await whitelist.rules.refresh()
+<<<<<<< HEAD
             if whitelist.rules.current() != before { whitelist.rulesChanged(); rulesVersion += 1 }
+=======
+            let more = await loadAllowed()
+            if more || whitelist.rules.current() != before { whitelist.rulesChanged(); rulesVersion += 1 }
+>>>>>>> main
         }
     }
     private var freshened = Date.distantPast
 
+<<<<<<< HEAD
+=======
+    // MARK: Single songs the admin approved
+    // For when YouTube leaves out the trusted singer who's on a song, so its credits alone would keep it out.
+    private(set) var allowedSongs = Set(UserDefaults.standard.stringArray(forKey: "allowedSongs") ?? [])
+    private func approved(_ id: String) -> Bool { allowedSongs.contains(id) && !whitelist.isBlockedSong(id) }
+    /// Reads the list; if that fails the last one stays in use. True if it changed.
+    private func loadAllowed() async -> Bool {
+        var r = URLRequest(url: URL(string: KosherRemoteRules.rulesURL.absoluteString + "?mask.fieldPaths=allowedSongs")!)
+        r.cachePolicy = .reloadIgnoringLocalCacheData; r.timeoutInterval = 12
+        guard let (d, h) = try? await URLSession.shared.data(for: r), (h as? HTTPURLResponse)?.statusCode == 200,
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], j["name"] != nil else { return false }
+        let f = (j["fields"] as? [String: Any])?["allowedSongs"] as? [String: Any], v = (f?["arrayValue"] as? [String: Any])?["values"] as? [[String: Any]] ?? []
+        let new = Set(v.compactMap { $0["stringValue"] as? String })
+        guard new != allowedSongs else { return false }
+        allowedSongs = new; UserDefaults.standard.set(new.sorted(), forKey: "allowedSongs"); return true
+    }
+
+>>>>>>> main
     /// Kosher artist names for what's typed. The list of names is prepared once, and again when the rules or switches change.
     func suggestions(_ q: String) -> [String] {
         let key = "\(rulesVersion) \(femaleMusic) \(filterEnabled)"
@@ -144,10 +178,10 @@ final class Kosher: ObservableObject {
 
     func unlock(_ pw: String) -> Bool {
         let ok = whitelist.rules.tryUnlock(pw); adminUnlocked = ok
-        if ok { UserDefaults.standard.set(true, forKey: "adminDevice") }
+        if ok { UserDefaults.standard.set(true, forKey: "adminDevice"); UserDefaults.standard.set(whitelist.rules.current().adminPasswordHash, forKey: "adminHash") }
         return ok
     }
-    func lock() { whitelist.rules.lockAdmin(); adminUnlocked = false; filterEnabled = true; UserDefaults.standard.removeObject(forKey: "adminDevice") }
+    func lock() { whitelist.rules.lockAdmin(); adminUnlocked = false; filterEnabled = true; ["adminDevice", "adminHash"].forEach(UserDefaults.standard.removeObject) }
     /// The admin's own phone: unlocked with the admin password once (Settings), until locked again. Only it gets the
     /// "No singing" and "Wrong lyrics" tools; friends never see them.
     var isAdminDevice: Bool { adminUnlocked || UserDefaults.standard.bool(forKey: "adminDevice") }

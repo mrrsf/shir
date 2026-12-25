@@ -27,16 +27,22 @@ jobs:
           O="$RUNNER_TEMP/out"; mkdir -p "$O"
           PH=$(xcrun simctl list -j devices available | python3 -c "import json,sys;d=json.load(sys.stdin)['devices'];l=[x for r,v in sorted(d.items()) if 'iOS' in r for x in v if 'Duo' in x['name']];print(l[-1]['udid'])")
           xcrun simctl boot "$PH"; xcrun simctl bootstatus "$PH" -b >/dev/null
-          cd swift/ShirLab
-          (xcodebuild test-without-building -project ShirSwift.xcodeproj -scheme Rail -destination "id=$PH" -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/r.xcresult" > "$O/test.txt" 2>&1; echo FINISHED >> "$O/test.txt") &
-          for W in $(seq 1 400); do grep -q "tapped home-again" "$O/test.txt" && break; grep -q FINISHED "$O/test.txt" && break; sleep 0.5; done
-          for S in $(seq 10 40); do xcrun simctl io "$PH" screenshot --type=jpeg "$O/h$S.jpg" >/dev/null 2>&1; done
-          wait
-          (xcrun simctl launch --console-pty --terminate-running-process "$PH" com.shirmusic.app -lab -pages -more > "$O/more.txt" 2>&1 &) ; sleep 75; xcrun simctl io "$PH" screenshot "$O/more.png"; sleep 15
-          find ~/Library/Logs/DiagnosticReports -type f -name "Shir*.ips" -exec cp {} "$O/" \;
-          mkdir "$O/shots"; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/r.xcresult" --output-path "$O/shots"
-          grep -E "RAIL|PAGES|LAB|error|passed|failed|crash" "$O/test.txt" | head -40
-          cp ~/Library/Logs/DiagnosticReports/Shir* "$O/" 2>/dev/null; true
+          open -a Simulator --args -CurrentDeviceUDID "$PH"; sleep 10
+          (xcrun simctl help; for c in ui io device status_bar; do echo "== $c"; xcrun simctl help $c; done; xcrun simctl io "$PH" enumerate) > "$O/simctl.txt" 2>&1
+          grep -n -i "fold\|posture\|hinge\|display" "$O/simctl.txt" | head -30
+          osascript -e 'tell application "System Events" to tell process "Simulator" to get name of every menu item of every menu of every menu bar item of menu bar 1' > "$O/menus.txt" 2>&1; cut -c1-3000 "$O/menus.txt"
+          xcrun simctl install "$PH" "$(find "$RUNNER_TEMP/dd/Build/Products" -name Shir.app -path "*simulator*" | head -1)"
+          (xcrun simctl launch --console-pty --terminate-running-process "$PH" com.shirmusic.app -lab -railStay -railProbe > "$O/p.txt" 2>&1 &)
+          watch() { local E=$((SECONDS+$2)); while [ $SECONDS -lt $E ]; do L=$(grep -a -o "PSHOT [^ ]*" "$O/p.txt" | tail -1 | tr -d '\r' | cut -c7-); [ -n "$L" ] && [ ! -f "$O/$1-$L.png" ] && { sleep 0.6; xcrun simctl io "$PH" screenshot "$O/$1-$L.png" >/dev/null 2>&1; }; sleep 0.3; done; }
+          watch outer 60
+          click() { osascript -e "tell application \"System Events\" to tell process \"Simulator\" to click menu item \"$1\" of menu 1 of menu bar item \"$2\" of menu bar 1" 2>&1; }
+          for M in Unfold "Open" "Unfold Device" "Fold/Unfold" "Toggle Fold" "Open Device" "Fully Open"; do click "$M" Device; done
+          watch inner 45
+          xcrun simctl io "$PH" screenshot "$O/after-open.png"; screencapture -x "$O/mac.png"
+          click "Rotate Right" Device; watch turned 45
+          click "Rotate Right" Device; click "Rotate Right" Device; watch turned2 40
+          grep -a "PROBE" "$O/p.txt" | tr -d '\r' | head -80
+          true
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: look, path: "${{ runner.temp }}/out" }

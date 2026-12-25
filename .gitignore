@@ -18,3 +18,4 @@ __pycache__/
 # AI tooling
 .claude
 .mcp.json
+install/.firebase/

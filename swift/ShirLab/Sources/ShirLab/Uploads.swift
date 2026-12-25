@@ -20,6 +20,12 @@ import UIKit
         }
     }
     private(set) var list: [Album] = []
+<<<<<<< HEAD
+=======
+    /// What's on the server, and first the songs this phone's owner added from Files (OwnSongs), which show in the same places.
+    var all: [Album] { OwnSongs.shared.albums + list }
+    var tracks: [Track] { all.flatMap(\.tracks) }
+>>>>>>> main
 
     nonisolated static func isUpload(_ songId: String) -> Bool { songId.hasPrefix("shirup-") }
     nonisolated static func isUpload(album id: String) -> Bool { id.hasPrefix("MPREup-") }
@@ -92,7 +98,11 @@ import UIKit
     }
     private static let gone = NSError(domain: "Shir", code: 5, userInfo: [NSLocalizedDescriptionKey: "this isn't in Shir any more"])
     private static func same(_ r: ArtistRef, _ id: String, _ name: String) -> Bool {
+<<<<<<< HEAD
         if r.id == id { return true }
+=======
+        if !id.isEmpty, r.id == id { return true }
+>>>>>>> main
         // Known to be another YouTube page: not this singer, whatever the name. One-word names are shared by many singers.
         if r.id.hasPrefix("UC") && id.hasPrefix("UC") { return false }
         guard name.contains(" ") else { return false }
@@ -100,6 +110,7 @@ import UIKit
     }
     /// A singer's page with what was added for him: his albums and singles in the discography, his songs after the popular ones.
     func adding(to p: ArtistPage, _ id: String) -> ArtistPage {
+<<<<<<< HEAD
         guard !list.isEmpty else { return p }
         let name = KosherWhitelist.normalize(p.name)
         let his = list.filter { $0.artists.contains { Self.same($0, id, name) } }
@@ -107,6 +118,14 @@ import UIKit
         // Anything of ours already on the page goes first, so a deleted album doesn't stay on a kept page.
         var p = p
         p.albums.removeAll { Self.isUpload(album: $0.id) }; p.songs.removeAll { Self.isUpload($0.id) }
+=======
+        let all = all, name = KosherWhitelist.normalize(p.name)
+        let his = all.filter { $0.artists.contains { Self.same($0, id, name) } }
+        let songs = all.flatMap(\.tracks).filter { $0.artists.contains { Self.same($0, id, name) } }
+        // Anything of ours already on the page goes first, so a deleted album doesn't stay on a kept page.
+        var p = p
+        p.albums.removeAll { Self.isUpload(album: $0.id) || OwnSongs.isOwn(album: $0.id) }; p.songs.removeAll { Self.isUpload($0.id) || OwnSongs.isOwn($0.id) }
+>>>>>>> main
         if !his.isEmpty { p.albums = releases(his.map(\.item) + p.albums, .all) }
         p.songs += songs
         return p
@@ -123,10 +142,23 @@ import UIKit
     }
     /// What plays after one of these songs: more by the same singer, as YouTube Music would go on from his own songs.
     func upNext(_ id: String) async -> [Track] {
+<<<<<<< HEAD
         guard let t = list.lazy.flatMap(\.tracks).first(where: { $0.id == id }), let who = t.artists.first,
               let p = try? await Backend.shared.artist(who.id) else { return [] }
         let ours = p.songs.filter { Self.isUpload($0.id) && $0.id != id }
         guard let seed = p.songs.first(where: { !Self.isUpload($0.id) && Kosher.shared.ok($0) }) else { return ours }
+=======
+        guard let t = tracks.first(where: { $0.id == id }), let who = t.artists.first else { return [] }
+        var page = who.id
+        if page.isEmpty {       // songs from Files only know the singer's name
+            let n = KosherWhitelist.normalize(who.name)
+            page = (try? await Backend.shared.search(who.name, "artist"))?.artists.first { KosherWhitelist.normalize($0.name) == n && Kosher.shared.ok($0) }?.id ?? ""
+        }
+        guard !page.isEmpty, let p = try? await Backend.shared.artist(page) else { return [] }
+        func added(_ s: String) -> Bool { Self.isUpload(s) || OwnSongs.isOwn(s) }
+        let ours = p.songs.filter { added($0.id) && $0.id != id }
+        guard let seed = p.songs.first(where: { !added($0.id) && Kosher.shared.ok($0) }) else { return ours }
+>>>>>>> main
         return Array(ours.prefix(3)) + ((try? await Backend.shared.upNext(seed.id)) ?? [])
     }
     /// Songs, albums and singers that fit what's typed. The caller applies the kosher filter.
@@ -139,8 +171,14 @@ import UIKit
         }
         var singers: [ArtistItem] = []
         for a in list { for r in a.artists where Self.isUpload(artist: r.id) && !singers.contains(where: { $0.id == r.id }) && fits("", [r]) { singers.append(ArtistItem(id: r.id, name: r.name, thumb: a.thumb)) } }
+<<<<<<< HEAD
         return (Array(list.flatMap(\.tracks).filter { fits($0.title, $0.artists) }.prefix(8)),
                 Array(list.filter { $0.songs.count > 1 && fits($0.title, $0.artists) }.map(\.item).prefix(6)), singers)
+=======
+        let all = all
+        return (Array(all.flatMap(\.tracks).filter { fits($0.title, $0.artists) }.prefix(8)),
+                Array(all.filter { $0.songs.count > 1 && fits($0.title, $0.artists) }.map(\.item).prefix(6)), singers)
+>>>>>>> main
     }
     /// Home's new releases start with what was added in the last 30 days.
     func onHome(_ c: KosherHomeFeed.Content) -> KosherHomeFeed.Content {

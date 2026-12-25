@@ -189,20 +189,31 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         }
     }
 
+    private var starts = 0, startedAt = Date()
+    /// If the engine isn't up in time it's started again from scratch, a little more patiently each time. Without this one failed
+    /// start left it off, and songs waited minutes for iOS to close the page.
     private func loadPage() {
+        starts += 1; startedAt = Date()
+        let me = starts, patience = UInt64(min(60, 20 + tries * 15)); tries += 1
+        Task { [weak self] in
+            try? await Task.sleep(nanoseconds: patience * 1_000_000_000)
+            guard let self, self.starts == me, !self.ready else { return }
+            self.restarting = false; self.freshSession(); self.restartEngine("not ready after \(patience) s")
+        }
         webView.loadHTMLString("<!DOCTYPE html><html><head><meta charset=utf-8></head><body></body></html>",
                                baseURL: URL(string: "https://www.youtube.com/"))
     }
 
-    private var restarting = false
+    private var restarting = false, tries = 0
     /// Starts the YouTube engine again from scratch. Downloads the page was running fail, so the player retries them.
     func restartEngine(_ why: String) {
         guard !restarting else { return }
         restarting = true
         addLog("engine restart: " + why)
+        // Never got ready: songs asked for meanwhile haven't started, they simply go on waiting for the new page.
+        let lost = ready ? jobs.filter { !$0.value.native } : [:]
+        jobs = jobs.filter { lost[$0.key] == nil }
         ready = false
-        let lost = jobs.filter { !$0.value.native }
-        jobs = jobs.filter { $0.value.native }
         for (_, j) in lost { j.fail("engine restarted") }
         webView.stopLoading()
         loadPage()
@@ -218,7 +229,11 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
     }
     /// The page can be gone (killed in the background) or frozen: restart it if it doesn't answer.
     func checkAlive() {
-        guard ready else { return }
+        guard ready else {
+            // Coming back to an engine that has been trying for a while: a clean start on the fresh connection.
+            if Date().timeIntervalSince(startedAt) > 8 { restarting = false; restartEngine("still not ready after coming back") }
+            return
+        }
         Task { if !(await pingPage()) { restartEngine("no answer after coming back") } }
     }
 
@@ -331,7 +346,11 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         if let real { return (real, try await album(real)) }
         return ("", AlbumPage(title: t.title, artists: t.artists, year: "", thumb: t.art, songs: [t]))
     }
+<<<<<<< HEAD
     func upNext(_ id: String) async throws -> [Track] { if OwnSongs.isOwn(id) { return [] }; if Uploads.isUpload(id) { return await Uploads.shared.upNext(id) }; return try await call("upNext", [id], as: [Track].self) }
+=======
+    func upNext(_ id: String) async throws -> [Track] { if Uploads.isUpload(id) || OwnSongs.isOwn(id) { return await Uploads.shared.upNext(id) }; return try await call("upNext", [id], as: [Track].self) }
+>>>>>>> main
     /// Gets streaming details for songs the user is likely to tap next (skips ones already cached).
     func prepare(_ tracks: [Track]) {
         let ids = tracks.prefix(6).map(\.id).filter { !Library.shared.hasAudio($0) && !Uploads.isUpload($0) && !OwnSongs.isOwn($0) }
@@ -458,7 +477,7 @@ final class Backend: NSObject, ObservableObject, WKScriptMessageHandler, WKScrip
         case "log":
             let t = d["text"] as? String ?? ""
             addLog(t)
-            if t == "innertube ready" { ready = true; restarting = false; readyWaiters.forEach { $0.resume() }; readyWaiters = [] }
+            if t == "innertube ready" { ready = true; restarting = false; tries = 0; readyWaiters.forEach { $0.resume() }; readyWaiters = [] }
         case "error": addLog("ERROR " + (d["text"] as? String ?? ""))
         case "preview":
             if let j = jobs[job], let u = d["url"] as? String, let url = URL(string: u) {
