@@ -110,47 +110,18 @@ enum MixJoin: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-<<<<<<< HEAD
-/// When and how the next song comes in.
-=======
 /// When and how the next song comes in. Every song keeps its own speed: changing the speed of a song that's playing makes iOS
 /// drop the sound for a moment each time. So how long two songs play together depends on how well their speeds match.
->>>>>>> main
 struct MixPlan: Equatable {
     var outAt: Double       // in the song that's ending
     var inAt: Double        // in the song that's starting
     var secs: Double        // both together
-<<<<<<< HEAD
-    var rate: Double        // the next song's speed while they are, so the beats stay together
-=======
->>>>>>> main
     var step: Double        // one beat
     var words: String
 
     static func make(_ a: SongBeat, _ b: SongBeat, _ join: MixJoin) -> MixPlan? {
         guard a.whole, b.whole, join != .none else { return nil }
         let out = a.endBpm > 0 ? a.endBpm : a.bpm, step = 60 / out
-<<<<<<< HEAD
-        // The next song's speed against this one's; half and double time go together too.
-        let r = [1.0, 2, 0.5].map { out * $0 / b.bpm }.min { abs(log2($0)) < abs(log2($1)) }!
-        let fits = abs(r - 1) <= 0.08, d = abs(a.hour - b.hour), ring = min(d, 12 - d), sweet = ring <= 1 || (ring == 2 && a.minor == b.minor)
-        var beats = 0.0, kind = join
-        if join == .auto { kind = fits && sweet ? .blend : fits ? .cut : .fade; if kind == .cut { beats = 8 } }
-        let slow = out < 90 ? 0.5 : 1.0
-        switch kind {
-        case .blend: beats = 16 * slow
-        case .cut: if join == .cut { beats = 0 } else { beats = 8 * slow }
-        default: break
-        }
-        if kind == .fade {
-            let secs = min(6, max(3, (a.last - 20) / 10))
-            return MixPlan(outAt: max(5, a.last - secs), inAt: max(0, b.first - 0.1), secs: secs, rate: 1, step: 0, words: "fade \(Int(secs)) s")
-        }
-        if beats == 0 { return MixPlan(outAt: a.lastBeat, inAt: b.first, secs: 0.12, rate: 1, step: step, words: "cut on the beat") }
-        let outAt = a.lastBeat - beats * step
-        guard outAt > 15 else { return nil }
-        return MixPlan(outAt: outAt, inAt: b.first, secs: beats * step, rate: fits ? r : 1, step: step, words: String(format: "blend %.0f beats, speed ×%.3f", beats, fits ? r : 1))
-=======
         if join == .fade {
             let secs = min(6, max(3, (a.last - 20) / 10))
             return MixPlan(outAt: max(5, a.last - secs), inAt: max(0, b.first - 0.1), secs: secs, step: 0, words: "fade \(Int(secs)) s")
@@ -167,7 +138,6 @@ struct MixPlan: Equatable {
         let outAt = a.lastBeat - beats * step
         guard outAt > 15 else { return nil }
         return MixPlan(outAt: outAt, inAt: b.first, secs: beats * step, step: step, words: String(format: "together for %.0f beats, speeds %.1f%% apart", beats, off * 100))
->>>>>>> main
     }
     /// Loudness of each while both play: the new one comes up first, then the old one goes.
     func levels(_ x: Double) -> (old: Float, new: Float) {

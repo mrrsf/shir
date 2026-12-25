@@ -103,11 +103,7 @@ final class Kosher: ObservableObject {
     /// Home as YouTube has it, plus what was added on the admin page.
     private func feedNow() -> KosherHomeFeed.Content? { feed.content().map(Uploads.shared.onHome) }
     /// Music was added or taken away: open searches look again, and Home has it next time.
-<<<<<<< HEAD
-    func uploadsChanged() { rulesVersion += 1; offer(feedNow()) }
-=======
     func uploadsChanged() { rulesVersion += 1; offer(feedNow()); SpotifyImport.shared.useAdded() }
->>>>>>> main
     func loadHome() {
         home = feedNow()
         Task { await feed.load(startedAt: nowMillis()); offer(feedNow()) }
@@ -138,18 +134,12 @@ final class Kosher: ObservableObject {
         Task {
             let before = whitelist.rules.current()
             await whitelist.rules.refresh()
-<<<<<<< HEAD
-            if whitelist.rules.current() != before { whitelist.rulesChanged(); rulesVersion += 1 }
-=======
             let more = await loadAllowed()
             if more || whitelist.rules.current() != before { whitelist.rulesChanged(); rulesVersion += 1 }
->>>>>>> main
         }
     }
     private var freshened = Date.distantPast
 
-<<<<<<< HEAD
-=======
     // MARK: Single songs the admin approved
     // For when YouTube leaves out the trusted singer who's on a song, so its credits alone would keep it out.
     private(set) var allowedSongs = Set(UserDefaults.standard.stringArray(forKey: "allowedSongs") ?? [])
@@ -166,7 +156,6 @@ final class Kosher: ObservableObject {
         allowedSongs = new; UserDefaults.standard.set(new.sorted(), forKey: "allowedSongs"); return true
     }
 
->>>>>>> main
     /// Kosher artist names for what's typed. The list of names is prepared once, and again when the rules or switches change.
     func suggestions(_ q: String) -> [String] {
         let key = "\(rulesVersion) \(femaleMusic) \(filterEnabled)"

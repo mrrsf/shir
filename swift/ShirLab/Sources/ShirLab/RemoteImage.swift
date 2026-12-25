@@ -17,8 +17,6 @@ import UIKit
         c.urlCache = saved
         return URLSession(configuration: c)
     }
-<<<<<<< HEAD
-=======
     /// Covers already downloaded, in a folder of their own. One for every session: a new one per session, all on the same
     /// folder, got in each other's way and covers were downloaded again.
     nonisolated private static let saved = URLCache(memoryCapacity: 20 << 20, diskCapacity: 300 << 20,
@@ -66,7 +64,6 @@ import UIKit
         if sizes.count > 3000 { sizes = [:] }
         sizes[Self.base(url)] = url
     }
->>>>>>> main
     /// Closes a session once nothing can still be about to use it: starting a download in a closed one ends the app.
     nonisolated static func retire(_ old: URLSession) { DispatchQueue.global().asyncAfter(deadline: .now() + 30) { old.finishTasksAndInvalidate() } }
     init() {
@@ -75,11 +72,7 @@ import UIKit
         NotificationCenter.default.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
                 let old = ImageStore.shared.session
-<<<<<<< HEAD
-                ImageStore.shared.session = ImageStore.makeSession()
-=======
                 ImageStore.shared.session = ImageStore.makeSession(); ImageStore.shared.renewedAt = Date()
->>>>>>> main
                 ImageStore.retire(old)
             }
         }
@@ -100,11 +93,6 @@ import UIKit
                 case .none: gone.insert(url)
                 case .failed: return nil
                 }
-<<<<<<< HEAD
-                if url.lastPathComponent == "hq720.jpg" { return await load(url.deletingLastPathComponent().appendingPathComponent("mqdefault.jpg")) }   // older videos have no sharp one
-                if attempt == 0 { let old = session; session = ImageStore.makeSession(); ImageStore.retire(old) }
-=======
->>>>>>> main
             }
             if url.lastPathComponent == "hq720.jpg" { return await load(url.deletingLastPathComponent().appendingPathComponent("mqdefault.jpg")) }   // older videos have no sharp one
             return nil

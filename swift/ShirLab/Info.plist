@@ -4,13 +4,8 @@
 <dict>
 	<key>CADisableMinimumFrameDurationOnPhone</key><true/>
 	<key>CFBundleDisplayName</key><string>Shir (Swift)</string>
-<<<<<<< HEAD
-	<key>CFBundleShortVersionString</key><string>10.52</string>
-	<key>CFBundleVersion</key><string>171</string>
-=======
 	<key>CFBundleShortVersionString</key><string>10.64</string>
 	<key>CFBundleVersion</key><string>183</string>
->>>>>>> main
 	<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.shirmusic.app</string><key>CFBundleURLSchemes</key><array><string>shir</string></array></dict></array>
 	<key>NSBonjourServices</key><array><string>_shir-jam._tcp</string><string>_shir-jam._udp</string></array>
 	<key>NSLocalNetworkUsageDescription</key><string>Shir looks for Jams on phones close to you, so you can join without a code.</string>
