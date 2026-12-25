@@ -755,6 +755,7 @@ struct RootView: View {
         var rail = false          // tab pill at the side
         var railLeft = false      // the pill goes on the left: the system's own side for bars in split screen, like Spotify
         var system = false        // the system keeps a side for bars here: its own tab bar goes there (SystemRail)
+        var along = false         // the Duo's inner screen upright: that same system bar, lying along the bottom, as Spotify does
         var bottom: CGFloat = 0   // home indicator
     }
     @LabState private var shape = Shape()
@@ -800,6 +801,7 @@ struct RootView: View {
             n.railLeft = left; n.rail = true
             if #available(iOS 26.1, *) { n.system = true }
         } else if abs(i.left - i.right) >= 30, f.width < w.screen.bounds.width - 20 { n.railLeft = i.left > i.right }
+        if !n.system, UIDevice.current.userInterfaceIdiom == .phone, s.width >= 600, s.height > s.width, #available(iOS 27.0, *) { n.along = true }
         guard n != shape else { return }
         shape = n
         PanelMotion.shared.shift = shift
@@ -916,7 +918,7 @@ struct Chrome: View {
         } else { custom }
     }
     @ViewBuilder var custom: some View {
-        let spotify = th.style == .spotify, am = th.style == .appleMusic, side = spotify && shape.rail, amSide = am && shape.rail
+        let spotify = th.style == .spotify, am = th.style == .appleMusic, along = spotify && shape.along, side = spotify && shape.rail && !shape.along, amSide = am && shape.rail
         ZStack(alignment: .bottom) {
             // A soft fade that reaches the very edge of the screen, black only right at the bottom.
             Color.clear
@@ -924,7 +926,7 @@ struct Chrome: View {
                     // Normal iPhone (Spotify's bar), as Spotify does it: with nothing playing the page fades to black behind
                     // the tabs (still faintly visible at the top of them); with the small player showing, everything from
                     // the middle of the small player down is solid black. The Duo's pill keeps the light fade.
-                    if side {
+                    if side || along {
                         LinearGradient(stops: [.init(color: .black.opacity(0), location: 0), .init(color: .black.opacity(0.25), location: 0.4), .init(color: .black.opacity(0.8), location: 1)], startPoint: .top, endPoint: .bottom)
                             .frame(height: height + shape.bottom + 10)
                     } else {
@@ -956,7 +958,8 @@ struct Chrome: View {
                         // Beside the pill on the Duo's outer screen it moves aside when the pill grows, like Spotify;
                         // on a normal iPhone it lifts a little to make room for the glass.
                         .padding(shape.railLeft ? .leading : .trailing, side && !shape.wide ? (shape.system ? (rail.held ? 110 : 85) : rail.held ? 118 : 90) : amSide && !shape.wide ? 72 : 0)
-                        .offset(y: spotify && !side && rail.held ? -14 : 0)
+                        .frame(maxWidth: along ? 410 : .infinity)       // as wide as the bar under it, like Spotify
+                        .offset(y: spotify && !side && !along && rail.held ? -14 : 0)
                         .animation(.spring(response: 0.3, dampingFraction: 0.8), value: rail.held)
                         .ignoresSafeArea(.container, edges: .trailing)
                         .modifier(MiniFade(on: shape.wide && !am))
@@ -964,10 +967,11 @@ struct Chrome: View {
                 }
                 if am { if !amSide { AMTabBar(tab: $tab) } }     // the Duo's outer screen: a glass column at the side instead
                 else if !spotify { NavBar(tab: $tab).ignoresSafeArea(.container, edges: .trailing) }
+                else if along { Color.clear.frame(height: max(0, 96 - shape.bottom)).allowsHitTesting(false) }     // room for the system's bar (below)
                 else if !side { SpotifyTabBar(tab: $tab) }      // normal iPhone: Spotify's own bar; the Duo keeps the glass pill
             }
             .frame(maxWidth: .infinity)
-            .padding(.bottom, spotify ? (side ? (shape.system ? 20 - shape.bottom : 6) : shape.bottom >= 30 ? -8 : 8) : am ? (shape.bottom >= 30 ? 0 : 8) : 0)
+            .padding(.bottom, along ? 0 : spotify ? (side ? (shape.system ? 20 - shape.bottom : 6) : shape.bottom >= 30 ? -8 : 8) : am ? (shape.bottom >= 30 ? 0 : 8) : 0)
             .background(GeometryReader { g in Color.clear.onAppear { height = g.size.height }.onChange(of: g.size.height) { _, h in height = h } }.allowsHitTesting(false))
             .animation(.spring(response: 0.4, dampingFraction: 0.85), value: now.id == nil)
         }
@@ -976,7 +980,7 @@ struct Chrome: View {
             if amSide {
                 AMTabBar(tab: $tab, upright: true).padding(shape.railLeft ? .leading : .trailing, 8).padding(.bottom, 8)
                     .ignoresSafeArea(.container, edges: shape.railLeft ? .leading : .trailing)
-            } else if side, shape.system, #available(iOS 26.1, *) {
+            } else if along || (side && shape.system), #available(iOS 26.1, *) {
                 SystemRail(tab: $tab).tint(.white).ignoresSafeArea()       // not the app's green, which the lens gave the names
             } else if side {
                 // A fixed-width slot, so the pill grows equally to both sides; sits a little in from the edge
