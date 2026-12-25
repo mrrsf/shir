@@ -35,6 +35,7 @@ import ShirKosher
         var who: [String: [String]]? = nil       // refused songs: the singers who aren't on the list
         var likes: [SpotifyData.Song]? = nil     // every liked song, so one by a singer allowed later still gets its heart
         var kept: [String: Track]? = nil         // refused songs as YouTube has them, to judge again without asking YouTube
+        var videos: Bool? = nil                  // singers' own channels were searched too
         var no: Set<String>? = nil               // "Leave Out": not asked about again
     }
     struct Check: Codable, Identifiable { var song: SpotifyData.Song; var track: Track; var id: String }
@@ -117,7 +118,7 @@ import ShirKosher
             let now = Set(all.map(Self.key))
             x.tried = s.tried.intersection(now); x.missing = s.missing.filter { now.contains(Self.key($0)) }
             x.check = s.check?.filter { now.contains($0.id) }; x.refused = s.refused?.intersection(now); x.who = s.who; x.kept = s.kept
-            x.notOnList = s.notOnList; x.no = s.no; x.filter = s.filter; x.rules = s.rules; x.triedAlbums = s.triedAlbums
+            x.notOnList = s.notOnList; x.no = s.no; x.filter = s.filter; x.rules = s.rules; x.triedAlbums = s.triedAlbums; x.videos = s.videos
             x.step = .ready; s = x; save()
             Backend.shared.addLog("spotify: read \(got.lists.count) playlists (\(got.closed.count) closed), \(got.liked.count) liked, \(got.plays.count) plays; \(all.count) songs, \(x.dropped) not kosher")
     }
@@ -135,6 +136,8 @@ import ShirKosher
     func resume() {
         recheck()
         Task { try? await Task.sleep(nanoseconds: 2_000_000_000); useAdded() }
+        // Finished by a Shir that didn't look on singers' own channels: once more for the songs it couldn't find.
+        if s.step == .done, s.videos != true { s.videos = true; checkAgain(); return }
         if s.step == .running { run(after: 4) } else if s.step == .ready, s.made == nil { s.made = []; start() }
     }
     /// Songs you added yourself (from Files, or on the admin page) count as Shir's own: what Spotify has and YouTube Music
@@ -268,6 +271,8 @@ import ShirKosher
             all += r2.songs; t = match(x, all)
         }
         if let t { return certain(x, t) ? .yes(t, exact: false) : .maybe(t) }
+        guard let own = await onChannel(x) else { return .offline }
+        if let t = own { return certain(x, t) ? .yes(t, exact: false) : .maybe(t) }
         let refused = all.first { (t: Track) -> Bool in
             let names = t.artists.map(\.name), album = t.album?.name ?? ""
             return !k.ok(t) && SpotifyData.score(x, title: t.title, artists: names, album: album, seconds: t.duration) > 0
@@ -275,6 +280,12 @@ import ShirKosher
         guard let refused else { return .no }
         if let full = await credited(refused) { return certain(x, full) ? .yes(full, exact: false) : .maybe(full) }
         return .refused(refused)
+    }
+    /// Not on YouTube Music as a song, but the singer may have put it on his own channel ("Roof Over My Head" by Zusha). It comes
+    /// in as a song. The filter judges the channel it's on, so a copy on somebody else's doesn't count. Same shape as byID.
+    private func onChannel(_ x: SpotifyData.Song) async -> Track?? {
+        guard let r = await ask({ try await Backend.shared.search(x.title + " " + x.artist, "video") }) else { return nil }
+        return .some(match(x, r.songs.filter { $0.videoType == "video" }.map(\.asSong), sure: true))
     }
     /// Same name, same singer and (where Spotify's length is known) the same length to 3 seconds.
     private func certain(_ x: SpotifyData.Song, _ t: Track) -> Bool {
@@ -356,7 +367,10 @@ import ShirKosher
             while !failed, !Task.isCancelled, me == 0 || !slow, let x = next() {
                 if x.isrc == nil {       // from the files: no ID, so by name, and one search may bring up several
                     guard let r = await ask({ try await Backend.shared.search(x.title + " " + x.artist, "song") }) else { failed = true; return }
-                    if let t = match(x, r.songs) { s.found[Self.key(x)] = t } else { s.missing.append(x); s.tried.insert(Self.key(x)) }
+                    if let t = match(x, r.songs) { s.found[Self.key(x)] = t } else {
+                        guard let own = await onChannel(x) else { failed = true; return }
+                        if let t = own { s.found[Self.key(x)] = t } else { s.missing.append(x); s.tried.insert(Self.key(x)) }
+                    }
                     for t in r.songs { for y in byName[SpotifyData.parts(t.title).name] ?? [] where s.found[Self.key(y)] == nil && !s.tried.contains(Self.key(y)) { if let m = match(y, [t], sure: true) { s.found[Self.key(y)] = m } } }
                 } else {
                     let f = await look(x)
@@ -457,7 +471,7 @@ import ShirKosher
             if s.no?.contains(Self.key(x)) == true { return (x, "You left it out") }
             if let w = s.who?[Self.key(x)], s.refused?.contains(Self.key(x)) == true { return (x, w.joined(separator: ", ") + (w.count == 1 ? " isn't" : " aren't") + " on Shir's kosher list") }
             if s.refused?.contains(Self.key(x)) == true || (s.notOnList ?? []).contains(x.artist) { return (x, "A singer on it isn't on Shir's kosher list") }
-            return (x, other.contains(Self.key(x)) ? "Singer isn't on Shir's kosher list, and not found on YouTube Music" : "Not on YouTube Music")
+            return (x, other.contains(Self.key(x)) ? "Singer isn't on Shir's kosher list, and not found on YouTube" : "Not on YouTube")
         }
     }
     private func finish() {
@@ -478,7 +492,7 @@ import ShirKosher
         let have = Set(lib.followed.map(\.id)); var ids = Set<String>(); lib.followed += s.singers.filter { !have.contains($0.id) && k.ok($0) && ids.insert($0.id).inserted }
         let events = plays.compactMap { p in s.found[Self.key(p.song)].map { PlayEvent(t: $0, at: p.at) } }.suffix(20_000)
         if !events.isEmpty { PlayHistory.shared.setImported(Array(events)); Mixes.shared.refresh() }
-        s.step = .done; if s.rules == nil { s.rules = rulesNow }; save()
+        s.videos = true; s.step = .done; if s.rules == nil { s.rules = rulesNow }; save()
         Task { rulesChanged() }      // the list may have changed while it was busy
         Backend.shared.addLog("spotify: \(s.found.count) songs found, \(s.missing.count) not, \(s.data.lists.count) playlists, \(events.count) plays")
     }
