@@ -29,8 +29,8 @@ jobs:
           xcrun simctl boot "$PH"; xcrun simctl bootstatus "$PH" -b >/dev/null
           cd swift/ShirLab
           (xcodebuild test-without-building -project ShirSwift.xcodeproj -scheme Rail -destination "id=$PH" -derivedDataPath "$RUNNER_TEMP/dd" -resultBundlePath "$RUNNER_TEMP/r.xcresult" -only-testing:ShirUITests/Rail > "$O/test.txt" 2>&1; echo FINISHED >> "$O/test.txt") &
-          for W in $(seq 1 600); do grep -q "tapped home-again" "$O/test.txt" && break; grep -q FINISHED "$O/test.txt" && break; sleep 0.5; done
-          for S in $(seq 10 40); do for D in internal primary 1; do xcrun simctl io "$PH" screenshot --type=jpeg --display=$D "$O/h$S.jpg" >> "$O/shoterr.txt" 2>&1 && break; done; done
+          DN=$(xcrun simctl io "$PH" screenshot /tmp/x.png 2>&1 | grep -o -- "--display=[0-9]*" | cut -d= -f2 | sort -u); [ -n "$DN" ] || DN=internal; echo "displays $DN"
+          T0=$SECONDS; while ! grep -q FINISHED "$O/test.txt" && [ $((SECONDS-T0)) -lt 420 ]; do T=$(printf %04d $((SECONDS-T0))); for D in $DN; do xcrun simctl io "$PH" screenshot --type=jpeg --display=$D "$O/d$D-$T.jpg" >/dev/null 2>&1 && sips -Z 1000 "$O/d$D-$T.jpg" >/dev/null 2>&1; done; sleep 0.4; done
           wait; mkdir "$O/shots"; xcrun xcresulttool export attachments --path "$RUNNER_TEMP/r.xcresult" --output-path "$O/shots"
           grep -E "RAIL|error|passed|failed|crash" "$O/test.txt" | head -20
           find ~/Library/Logs/DiagnosticReports -type f -name "Shir*.ips" -exec cp {} "$O/" \; ; true

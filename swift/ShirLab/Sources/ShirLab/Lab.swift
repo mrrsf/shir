@@ -80,6 +80,7 @@ import SwiftUI
                 }
                 print("LAB DONE"); return
             }
+            if args.contains("-railStay") { Player.shared.play([song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)]); return }
             Player.shared.play([song("ZiOdNZtu6gE", "Second Dance I", "Meilech Halpern", 632), song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)])
             for _ in 0..<12 { try? await Task.sleep(nanoseconds: 1_000_000_000); print("AT", Player.shared.time, Player.shared.isPlaying, Player.shared.duration) }
             Player.shared.seek(400); try? await Task.sleep(nanoseconds: 4_000_000_000); print("SEEK", Player.shared.time)
