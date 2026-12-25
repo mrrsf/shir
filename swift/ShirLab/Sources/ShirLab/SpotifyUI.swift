@@ -646,24 +646,22 @@ struct SpotifyRail: View {
                 .offset(move(4 + lensCenter - dotAlong / 2))
                 .opacity(held || sel == nil ? 0 : 1)
             // 2. the icons and names, under the lens
-            let row = upright ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
-            row {
-                ForEach(Array(items.enumerated()), id: \.offset) { i, it in
-                    let on = i == under, cell = size(step, thick)
-                    VStack(spacing: 3) {
-                        Image(uiImage: SpGlyph.image(it.0, filled: on)).frame(width: 24, height: 24)
-                        if held { Text(it.1).font(.system(size: 12, weight: .medium)).lineLimit(1).fixedSize().transition(.opacity.combined(with: .scale(scale: 0.8))) }
-                    }
-                    .foregroundStyle(.white)
-                    .frame(width: cell.width, height: cell.height)
-                    .accessibilityElement(children: .ignore).accessibilityLabel(it.1).accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-                    .accessibilityAction { pick(it.0) }
-                }
-            }.padding(upright ? .top : .leading, 4)
-            // 3. the lens, over the icons and names: real clear glass, so it bends them at its edge like the system's bar does.
+            row
+            // 3. the lens. Like the system's: the middle stays dark and sharp, only the rim bends what's under it. Clear glass
+            // alone blurs and whitens the names, so inside the rim they're drawn once more on top of it.
             if held {
-                RailLens(size: lens).offset(move(4 + lensCenter - lensAlong / 2)).allowsHitTesting(false)
-                    .transition(.scale(scale: 0.55).combined(with: .opacity))
+                let at = move(4 + lensCenter - lensAlong / 2), inner = CGSize(width: lens.width - 18, height: lens.height - 18)
+                Group {
+                    RailLens(size: lens).offset(at)
+                    ZStack(alignment: upright ? .top : .leading) { Color(white: 0.17); row }
+                        .frame(width: box.width, height: box.height, alignment: upright ? .top : .leading)
+                        .mask(alignment: upright ? .top : .leading) {
+                            RoundedRectangle(cornerRadius: 31, style: .continuous).frame(width: inner.width, height: inner.height).blur(radius: 2.5)
+                                .offset(move(4 + lensCenter - (upright ? inner.height : inner.width) / 2))
+                        }
+                        .accessibilityHidden(true)
+                }
+                .allowsHitTesting(false).transition(.opacity)
             }
         }
         .frame(width: box.width, height: box.height, alignment: upright ? .top : .leading)
@@ -689,6 +687,22 @@ struct SpotifyRail: View {
                 pick(items[held ? index(finger) : index((upright ? v.location.y : v.location.x) - 4)].0)
             })
         .animation(.interactiveSpring(response: 0.2, dampingFraction: 0.72), value: finger)
+    }
+    private var row: some View {
+        let l = upright ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        return l {
+            ForEach(Array(items.enumerated()), id: \.offset) { i, it in
+                let on = i == under, cell = size(step, thick)
+                VStack(spacing: 3) {
+                    Image(uiImage: SpGlyph.image(it.0, filled: on)).frame(width: 24, height: 24)
+                    if held { Text(it.1).font(.system(size: 12, weight: .medium)).lineLimit(1).fixedSize().transition(.opacity.combined(with: .scale(scale: 0.8))) }
+                }
+                .foregroundStyle(.white)
+                .frame(width: cell.width, height: cell.height)
+                .accessibilityElement(children: .ignore).accessibilityLabel(it.1).accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAction { pick(it.0) }
+            }
+        }.padding(upright ? .top : .leading, 4)
     }
     private func grow(at a: CGFloat) {
         finger = sel.map { heldStep * (CGFloat($0) + 0.5) } ?? a * heldStep / restStep
@@ -738,7 +752,7 @@ struct RailLens: View {
     let size: CGSize
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 39, style: .continuous) }
     var body: some View {
-        if #available(iOS 26.0, *) { Color.clear.frame(width: size.width, height: size.height).glassEffect(.clear.interactive(), in: shape) }
+        if #available(iOS 26.0, *) { Color.clear.frame(width: size.width, height: size.height).glassEffect(.clear.tint(.black.opacity(0.35)), in: shape) }
         else { shape.fill(.white.opacity(0.1)).overlay(shape.stroke(.white.opacity(0.25), lineWidth: 0.7)).frame(width: size.width, height: size.height) }
     }
 }
