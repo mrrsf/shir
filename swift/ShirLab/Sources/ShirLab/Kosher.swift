@@ -83,18 +83,18 @@ final class Kosher: ObservableObject {
 
     func ok(_ t: Track) -> Bool {
         if t.videoType == "video" && !Prefs.shared.musicVideos { return false }
-        guard singing(t.id, t.title, t.album?.name) else { return false }
+        guard singing(t.id, t.title, t.album?.name), !mixedUp(t.artists.map(\.id), t.id) else { return false }
         if approved(t.id) || whitelist.allowsSong(Kosher.ks(t)) { return true }
         // Saved by an older Shir, which didn't keep the artist's ID: your own liked and downloaded songs go by name.
         return t.artists.contains { $0.id.isEmpty } && (Library.shared.isLiked(t) || Library.shared.isDownloaded(t))
             && !whitelist.isBlockedSong(t.id) && whitelist.artistsAllowed(t.artists.map(\.name))
     }
-    func okSong(_ s: KosherSong) -> Bool { (s.musicVideoType != "video" || Prefs.shared.musicVideos) && singing(s.id, s.title, s.album) && (approved(s.id) || whitelist.allowsSong(s)) }
-    func okAlbum(_ a: KosherAlbum) -> Bool { !Kosher.noVocals(a.title, nil) && whitelist.allows(.album(a)) }
+    func okSong(_ s: KosherSong) -> Bool { (s.musicVideoType != "video" || Prefs.shared.musicVideos) && singing(s.id, s.title, s.album) && !mixedUp(s.artistIds ?? [], s.id) && (approved(s.id) || whitelist.allowsSong(s)) }
+    func okAlbum(_ a: KosherAlbum) -> Bool { !Kosher.noVocals(a.title, nil) && !mixedUp(a.artistIds ?? [], a.id) && whitelist.allows(.album(a)) }
     func okItem(_ i: KosherFeedItem) -> Bool {
         switch i { case let .song(s): return okSong(s); case let .album(a): return okAlbum(a); case let .artist(a): return whitelist.allows(.artist(name: a.title, id: a.id)) }
     }
-    func ok(_ a: AlbumItem) -> Bool { !Kosher.noVocals(a.title, nil) && whitelist.allows(.album(Kosher.ka(a))) }
+    func ok(_ a: AlbumItem) -> Bool { !Kosher.noVocals(a.title, nil) && !mixedUp(a.artists.map(\.id), a.id) && whitelist.allows(.album(Kosher.ka(a))) }
     func ok(_ a: ArtistItem) -> Bool { whitelist.allows(.artist(name: a.name, id: Uploads.filterID(a.id))) }
     func filter(_ r: SearchResults) -> SearchResults {
         SearchResults(songs: r.songs.filter(ok), albums: r.albums.filter(ok), artists: r.artists.filter(ok))
@@ -143,17 +143,21 @@ final class Kosher: ObservableObject {
     // MARK: Single songs the admin approved
     // For when YouTube leaves out the trusted singer who's on a song, so its credits alone would keep it out.
     private(set) var allowedSongs = Set(UserDefaults.standard.stringArray(forKey: "allowedSongs") ?? [])
+    /// YouTube sometimes puts several singers with one name on one page (every "TAI"). From such a page (its UC… ID is in this
+    /// list) only the songs in allowedSongs and the releases in this list (MPRE… IDs) show, so nothing new slips in.
+    private var picked = Set(UserDefaults.standard.stringArray(forKey: "pickedOnly") ?? [])
+    private func mixedUp(_ artists: [String], _ id: String) -> Bool { !picked.isEmpty && artists.contains(where: picked.contains) && !approved(id) && !picked.contains(id) }
     private func approved(_ id: String) -> Bool { allowedSongs.contains(id) && !whitelist.isBlockedSong(id) }
     /// Reads the list; if that fails the last one stays in use. True if it changed.
     private func loadAllowed() async -> Bool {
-        var r = URLRequest(url: URL(string: KosherRemoteRules.rulesURL.absoluteString + "?mask.fieldPaths=allowedSongs")!)
-        r.cachePolicy = .reloadIgnoringLocalCacheData; r.timeoutInterval = 12
-        guard let (d, h) = try? await URLSession.shared.data(for: r), (h as? HTTPURLResponse)?.statusCode == 200,
-              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any], j["name"] != nil else { return false }
-        let f = (j["fields"] as? [String: Any])?["allowedSongs"] as? [String: Any], v = (f?["arrayValue"] as? [String: Any])?["values"] as? [[String: Any]] ?? []
-        let new = Set(v.compactMap { $0["stringValue"] as? String })
-        guard new != allowedSongs else { return false }
-        allowedSongs = new; UserDefaults.standard.set(new.sorted(), forKey: "allowedSongs"); return true
+        var r = URLRequest(url: URL(string: KosherRemoteRules.rulesURL.absoluteString + "?mask.fieldPaths=allowedSongs&mask.fieldPaths=pickedOnly")!)
+        r.cachePolicy = .reloadIgnoringLocalCacheData; r.timeoutInterval = 15
+        guard let (d, a) = try? await URLSession.shared.data(for: r), (a as? HTTPURLResponse)?.statusCode == 200, let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return false }
+        func list(_ k: String) -> Set<String> { let f = (j["fields"] as? [String: Any])?[k] as? [String: Any]; return Set(((f?["arrayValue"] as? [String: Any])?["values"] as? [[String: Any]] ?? []).compactMap { $0["stringValue"] as? String }) }
+        let new = list("allowedSongs"), only = list("pickedOnly")
+        guard new != allowedSongs || only != picked else { return false }
+        allowedSongs = new; UserDefaults.standard.set(new.sorted(), forKey: "allowedSongs")
+        picked = only; UserDefaults.standard.set(only.sorted(), forKey: "pickedOnly"); return true
     }
 
     /// Kosher artist names for what's typed. The list of names is prepared once, and again when the rules or switches change.
