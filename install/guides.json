@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "guides": [
+    {
+      "names": ["Ishay Ribo", "ישי ריבו"],
+      "intro": "Born in Marseille in 1989 and raised in Israel, Ishay Ribo writes hushed, searching songs on guitar and piano — and somehow reaches Haredi, religious and secular listeners all at once.",
+      "chapters": [
+        { "title": "A Late Start", "years": "2012-2014",
+          "text": "Ribo only picked up the guitar at 18, by which time he had already written songs in his head for years, with no formal training at all. His first single, Tocho Ratzuf Ahavah, came out in 2012. The same year, Idan Raichel heard it and invited him onto his album — making Ribo the first religious singer on Raichel's project, with the song Or Kach. The debut album that followed went gold.",
+          "songs": ["Tocho Ratzuf Ahavah", "תוכו רצוף אהבה", "Or Kach", "אור כך"] },
+        { "title": "Fear of Heights", "years": "2015-2017",
+          "text": "His second album, Pachad Gevahim (\"Fear of Heights\"), went gold too. Around the same time he sang on the Tzama albums, which give Chabad niggunim a new setting.",
+          "songs": ["Pachad Gevahim", "פחד גבהים"] },
+        { "title": "Everyone's Singer", "years": "2018-2022",
+          "text": "In 2019 he was given the Education Minister's Uri Orbach Prize for Jewish Culture, in music. Songs like Lashuv Habayta, Yehi Ratzon and Sibat Hasibot made him one of the few voices religious and secular Israel share — one of his albums has since gone platinum.",
+          "songs": ["Lashuv Habayta", "לשוב הביתה", "Yehi Ratzon", "יהי רצון", "Sibat Hasibot", "סיבת הסיבות"] },
+        { "title": "Bigger Stages", "years": "2023-2026",
+          "text": "In November 2023 he sang at the March for Israel in Washington, D.C., in front of close to 300,000 people, and he has since headlined Madison Square Garden in New York.",
+          "songs": ["Halev Sheli", "הלב שלי"] }
+      ]
+    },
+    {
+      "names": ["Avraham Fried", "אברהם פריד"],
+      "intro": "Avraham Fried — born Avraham Shabsi Friedman in New York in 1959 — has been one of the best-loved voices in Jewish music for over four decades, and a proud Chabad chassid all the way through.",
+      "chapters": [
+        { "title": "No Jew Will Be Left Behind", "years": "1981-1989",
+          "text": "Encouraged by the Lubavitcher Rebbe, and by Mordechai Ben David, Fried released his first album, No Jew Will Be Left Behind, in 1981. Goodbye Golus (1985) and We Are Ready (1988) followed.",
+          "songs": ["No Jew Will Be Left Behind", "Goodbye Golus", "We Are Ready"] },
+        { "title": "With Yossi Green", "years": "1990-2003",
+          "text": "Composer Yossi Green worked with him on eight albums and wrote many of his biggest songs, including Aderaba and Tanya. Most of his albums also carry a cantorial-style piece or two, and plenty of Yiddish.",
+          "songs": ["Aderaba", "Tanya", "Yiddish"] },
+        { "title": "Israel", "years": "2004-2012",
+          "text": "In summer 2009 he toured Israel and introduced the singer and composer Chanan Yovel. Aleh Katan became a hit, and he went on to record Rak Tefila, a song first sung by Yardena Arazi.",
+          "songs": ["Aleh Katan", "עלה קטן", "Rak Tefila", "Rak T'filla", "רק תפילה"] },
+        { "title": "Still Going", "years": "2013-2026",
+          "text": "Bring the House Down (2016), the Israeli album Kama Tov Shenifgashnu (2017) and the gentle Project Relax albums (2020 and 2022) showed he still had plenty to say.",
+          "songs": ["Bring the House Down", "Kama Tov Shenifgashnu", "כמה טוב שנפגשנו"] }
+      ]
+    },
+    {
+      "names": ["Mordechai Ben David", "MBD", "מרדכי בן דוד"],
+      "intro": "Mordechai Ben David — Mordechai Werdyger, born in 1951 — is so often called the King of Jewish Music that the title has almost become part of his name. His stage name means \"Mordechai, son of David\", after his father, the cantor David Werdyger.",
+      "chapters": [
+        { "title": "Son of a Cantor", "years": "1973-1979",
+          "text": "When he started out, recorded Orthodox music was mostly chazzanut, and there were very few solo singers at all. His first album came out in 1973, and Hineni, a year later, was his breakthrough.",
+          "songs": ["Hineni", "Neshama"] },
+        { "title": "Finding the Sound", "years": "1980-1989",
+          "text": "From here he sought out arrangers and composers like Yisroel Lamm and Mona Rosenblum, and records such as Moshiach Is Coming Soon (1980) followed. He also played a part in launching Avraham Fried's career.",
+          "songs": ["Moshiach", "Moshiach Is Coming"] },
+        { "title": "The King on Stage", "years": "1990-2026",
+          "text": "Over more than 30 albums he also became the face of the big charity concerts, headlining HASC's A Time for Music and the Ohel concerts for close to twenty years. In 2022 he was in the first group inducted into the Jewish Music Hall of Fame.",
+          "songs": ["Yerushalayim", "Just One Shabbos", "Someday We Will All Be Together"] }
+      ]
+    },
+    {
+      "names": ["Zusha"],
+      "intro": "Zusha took the wordless niggun and gave it folk, soul, jazz and even reggae — a New York band whose songs often say the most with no words at all.",
+      "chapters": [
+        { "title": "Three Friends", "years": "2013-2015",
+          "text": "Shlomo Gaisin, who had led the rock band JudaBlue, Zachariah Goldschmiedt and Elisha Mlotek formed Zusha in Manhattan in 2013. Their self-titled EP came out in 2014 and reached No. 9 on Billboard's World Albums chart.",
+          "songs": [] },
+        { "title": "Kavana", "years": "2016-2018",
+          "text": "Their first full album, Kavana, went to No. 2 on the World Albums chart. They name Shlomo Carlebach, Bob Dylan and Matisyahu among their influences. Mlotek left in 2017, and Zusha carried on as a duo.",
+          "songs": [] },
+        { "title": "When the Sea Split", "years": "2019-2026",
+          "text": "Shlomo Gaisin's father passed away in 2019, and that loss runs through the album When the Sea Split. Open the Gates and a run of singles have come since.",
+          "songs": [] }
+      ]
+    },
+    {
+      "names": ["8th Day"],
+      "intro": "Brothers Shmuel and Bentzi Marcus — nephews of Avraham Fried — started 8th Day in Los Alamitos, California, in 2004: a klezmer-funk-rock band with a big grin. The name points to Shemini Atzeret, which also happens to be Shmuel's birthday.",
+      "chapters": [
+        { "title": "Tracht Gut", "years": "2004-2010",
+          "text": "Bentzi, a professional bass player, set Shmuel's lyrics to music, and their brother Chaim produced a four-song demo. Tracht Gut (2005) and Brooklyn (2007) came next, with a live album in 2008.",
+          "songs": ["Tracht Gut", "Brooklyn"] },
+        { "title": "Ya'alili", "years": "2011-2011",
+          "text": "Chasing Prophecy (2011) changed everything. Its lead single, Ya'alili — a song Bentzi says started almost as a joke — became a YouTube hit with millions of views.",
+          "songs": ["Ya'alili", "Yaalili", "Shabbos Now"] },
+        { "title": "Celebrate", "years": "2012-2026",
+          "text": "All You Got, Hooleh!, Inner Flame and plenty more followed, with fan favourites like Celebrate, Miracle of Light and Lucky. Middle Eastern, folk, rock, reggae, jazz and blues all find their way in.",
+          "songs": ["Celebrate", "Miracle of Light", "Lucky", "Hooleh"] }
+      ]
+    },
+    {
+      "names": ["Abie Rotenberg", "אבי רוטנברג"],
+      "intro": "Abie Rotenberg has written some of the most loved songs in Jewish music since the 1970s — soft, folk-flavoured, often telling a story — and for most of that time music wasn't even his job.",
+      "chapters": [
+        { "title": "D'veykus", "years": "1973-1984",
+          "text": "Rotenberg grew up in Queens, studied piano and taught himself guitar. In 1973 he and Label Sharfman made the first D'veykus album, with Rotenberg writing the arrangements. He taught until 1985 and then went into a family business in Toronto — he has said he never made a living from music.",
+          "songs": ["D'veykus", "Dveykus"] },
+        { "title": "Journeys", "years": "1985-2000",
+          "text": "His Journeys albums, four volumes of them, are where many of his story songs live. In 1990 he wrote Acheinu, which after October 7 became the anthem of the campaign to bring the hostages home.",
+          "songs": ["Acheinu", "אחינו"] },
+        { "title": "The Marvelous Midos Machine", "years": "2001-2026",
+          "text": "With Moshe Yess he also created The Marvelous Midos Machine, a four-part children's series (1986–2011) in which Dr. Midos uses songs to teach good middos. It is still playing in Jewish homes and preschools today.",
+          "songs": [] }
+      ]
+    }
+  ]
+}

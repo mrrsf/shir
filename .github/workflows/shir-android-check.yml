@@ -1,0 +1,41 @@
+name: Shir Android check
+# Runs the kosher filter's tests, then uses the app on an emulator and keeps pictures of every page. Publishes nothing.
+on:
+  push:
+    branches: [android, android-check]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put in Shir's own servers      # the public code only has stand-ins
+        env:
+          SHIR_PRIVATE: ${{ secrets.SHIR_PRIVATE }}
+        run: python3 scripts/private.py
+
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.14.3" }
+      - name: Tests and build
+        run: cd android && gradle :kosher:test :app:testDebugUnitTest :app:assembleLab
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Use the app
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
+          script: mkdir -p out && adb install -r android/app/build/outputs/apk/lab/app-lab.apk && adb shell mkdir -p /sdcard/Android/data/com.shirmusic.app.lab/files && adb push swift/ShirLab/LabTest/test.m4a /sdcard/Android/data/com.shirmusic.app.lab/files/sample.m4a && python3 android/tools/look.py; A=$?; python3 android/tools/player.py com.shirmusic.app.lab && [ $A = 0 ]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: look, path: out }

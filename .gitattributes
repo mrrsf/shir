@@ -1,0 +1,3 @@
+# Kept only to test the filter against, and files made by a build: not counted as the app's own languages.
+swift/ShirKosher/Tools/** linguist-vendored
+swift/ShirLab/Sources/ShirLab/Resources/shir.js linguist-generated

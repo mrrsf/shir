@@ -1,0 +1,43 @@
+{
+ "hosting": {
+  "site": "shirmusic",
+  "public": "public",
+  "ignore": [
+   "firebase.json",
+   "**/.DS_Store"
+  ],
+  "headers": [
+   {
+    "source": "**/*.plist",
+    "headers": [
+     {
+      "key": "Content-Type",
+      "value": "application/xml"
+     },
+     {
+      "key": "Cache-Control",
+      "value": "no-cache"
+     }
+    ]
+   },
+   {
+    "source": "**/*.ipa",
+    "headers": [
+     {
+      "key": "Content-Type",
+      "value": "application/octet-stream"
+     }
+    ]
+   },
+   {
+    "source": "/.well-known/apple-app-site-association",
+    "headers": [
+     {
+      "key": "Content-Type",
+      "value": "application/json"
+     }
+    ]
+   }
+  ]
+ }
+}

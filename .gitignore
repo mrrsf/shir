@@ -1,0 +1,21 @@
+# Xcode / Swift
+build/
+.build/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.ipa
+
+# Install page output (filled by scripts/shir_install_page.sh)
+install/public/
+
+# OS and local scratch
+.DS_Store
+*.log
+/ci-report/
+__pycache__/
+
+# AI tooling
+.claude
+.mcp.json
+install/.firebase/

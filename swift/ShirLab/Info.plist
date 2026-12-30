@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CADisableMinimumFrameDurationOnPhone</key><true/>
+	<key>CFBundleDisplayName</key><string>Shir (Swift)</string>
+	<key>CFBundleShortVersionString</key><string>11.03</string>
+	<key>CFBundleVersion</key><string>222</string>
+	<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.shirmusic.app</string><key>CFBundleURLSchemes</key><array><string>shir</string></array></dict></array>
+	<key>NSUserActivityTypes</key><array><string>INPlayMediaIntent</string></array>
+	<key>INIntentsSupported</key><array><string>INPlayMediaIntent</string></array>
+	<key>INSupportedMediaCategories</key><array><string>INMediaCategoryMusic</string></array>
+	<key>NSSiriUsageDescription</key><string>So you can ask Siri to play music in Shir.</string>
+	<key>NSBonjourServices</key><array><string>_shir-jam._tcp</string><string>_shir-jam._udp</string></array>
+	<key>NSLocalNetworkUsageDescription</key><string>Shir looks for Jams on phones close to you, so you can join without a code.</string>
+	<key>UIApplicationSceneManifest</key><dict>
+		<key>UIApplicationSupportsMultipleScenes</key><false/>
+		<key>UISceneConfigurations</key><dict>
+			<key>CPTemplateApplicationSceneSessionRoleApplication</key><array><dict>
+				<key>UISceneClassName</key><string>CPTemplateApplicationScene</string>
+				<key>UISceneConfigurationName</key><string>Shir CarPlay</string>
+				<key>UISceneDelegateClassName</key><string>ShirCarPlaySceneDelegate</string>
+			</dict></array>
+		</dict>
+	</dict>
+	<key>UIBackgroundModes</key><array><string>audio</string></array>
+	<key>UILaunchScreen</key><dict/>
+	<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+	<key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+</dict>
+</plist>

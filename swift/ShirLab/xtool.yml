@@ -1,0 +1,4 @@
+version: 1
+bundleID: com.shirmusic.lab
+product: ShirLab
+infoPath: Info.plist

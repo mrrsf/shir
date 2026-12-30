@@ -1,0 +1,63 @@
+name: Build Shir Android
+# Tests, builds and signs the APK, opens the signed app on an emulator, then publishes it:
+# https://github.com/mrrsf/shir/releases/download/android/Shir.apk (the app looks at shir-android.json there for updates).
+# Secrets: ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, SHIR_PRIVATE.
+# Losing that key means every phone has to delete Shir and install it again.
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: shir-android
+jobs:
+  build:
+    if: github.repository_owner == github.actor
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put in Shir's own servers      # the public code only has stand-ins
+        env:
+          SHIR_PRIVATE: ${{ secrets.SHIR_PRIVATE }}
+        run: python3 scripts/private.py
+
+      - run: echo "SHIR_BUILD=$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"      # always higher than the phones have
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "21" }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: "8.14.3" }
+      - name: Test, build and sign
+        env:
+          KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SHIR_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          export SHIR_KEYSTORE="$RUNNER_TEMP/shir.jks"; echo "$KEY" | base64 -d > "$SHIR_KEYSTORE"
+          cd android && gradle :kosher:test :app:testDebugUnitTest :app:assembleRelease
+          rm "$SHIR_KEYSTORE"; mkdir -p ../release && cp app/build/outputs/apk/release/app-release.apk ../release/Shir.apk
+          "$(ls -d $ANDROID_HOME/build-tools/* | tail -1)/apksigner" verify --print-certs ../release/Shir.apk | tee /dev/stderr | grep -qi "e2ef0f242e85f8bd3bbba8f6cd4528220ea436c9ef3a7310b309f87304d10677"
+      - name: Let the emulator use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - name: Open the signed app
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-boot-anim
+          script: mkdir -p out && adb install release/Shir.apk && python3 android/tools/look.py quick
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: look, path: out }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER="$(grep -oP 'versionName = "\K[^"]+' android/app/build.gradle.kts)"; NOTES="$(git log -1 --pretty=%s)"
+          jq -n --arg v "$VER" --argjson c "$SHIR_BUILD" --arg n "$NOTES" --arg s "$(sha256sum release/Shir.apk | cut -d' ' -f1)" \
+            '{version:$v,code:$c,url:"https://github.com/mrrsf/shir/releases/download/android/Shir.apk",notes:$n,sha256:$s}' > release/shir-android.json
+          gh release view android >/dev/null 2>&1 || gh release create android --target "$GITHUB_SHA" --title "Shir for Android" --notes "The newest Shir for Android phones (Android 8 or later)."
+          gh release edit android --title "Shir for Android $VER" >/dev/null
+          gh release upload android release/Shir.apk --clobber && gh release upload android release/shir-android.json --clobber

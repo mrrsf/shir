@@ -1,0 +1,127 @@
+# XcodeGen project for building the all-Swift Shir with Xcode on GitHub (see .github/workflows/shir-swift-ios.yml).
+# On the Pi the same sources build with xtool (Package.swift + xtool.yml).
+name: ShirSwift
+options:
+  deploymentTarget: { iOS: "17.0", watchOS: "10.0" }
+packages:
+  ShirKosher: { path: ../ShirKosher }
+targets:
+  Shir:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources/ShirLab
+        excludes: ["Resources/**"]
+      - path: Sources/ShirLab/Resources/shir.js
+        buildPhase: resources
+      - path: Sources/ShirLab/Resources/logo.png
+        buildPhase: resources
+      - path: Sources/ShirLab/Resources/icons
+        type: folder
+        buildPhase: resources
+      - path: Sources/ShirLab/Resources/Voice.mlmodelc      # finds the singer for Sing; made by tools/voice_model.py
+        type: folder
+        buildPhase: resources
+      - path: Assets.xcassets
+      # Lets Shir in on the Lock Screen and in Control Center when nothing is playing: iOS only offers apps whose Play Media
+      # says it can do with a mediaContainer alone. (developer.apple.com: Improving Siri Media Interactions and App Selection)
+      - path: Intents.intentdefinition
+    dependencies:
+      - package: ShirKosher
+      - target: ShirWatch      # goes inside the iPhone app; iOS installs it on the Watch
+      - target: ShirWidget     # the Home Screen widget, inside the app
+    info:
+      path: build/Info.plist
+      properties:
+        CFBundleDisplayName: Shir
+        ITSAppUsesNonExemptEncryption: false   # only HTTPS, so TestFlight needs no export-compliance answer
+        CADisableMinimumFrameDurationOnPhone: true      # 120 fps on ProMotion iPhones, as in Info.plist
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes: [{ CFBundleURLName: com.shirmusic.app, CFBundleURLSchemes: [shir] }]     # a Jam's QR code opens shir://jam?c=…
+        NSBonjourServices: [_shir-jam._tcp, _shir-jam._udp]
+        NSLocalNetworkUsageDescription: "Shir looks for Jams on phones close to you, so you can join without a code."
+        NSUserActivityTypes: [INPlayMediaIntent]           # without this iOS refuses what Suggestions.swift reports as played
+        INIntentsSupported: [INPlayMediaIntent]            # Shir's covers on the Lock Screen when nothing is playing (Suggestions.swift)
+        INSupportedMediaCategories: [INMediaCategoryMusic]
+        NSSiriUsageDescription: "So you can ask Siri to play music in Shir."
+        UIBackgroundModes: [audio]
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+          UISceneConfigurations:
+            CPTemplateApplicationSceneSessionRoleApplication:
+              - UISceneClassName: CPTemplateApplicationScene
+                UISceneConfigurationName: Shir CarPlay
+                UISceneDelegateClassName: ShirCarPlaySceneDelegate
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+    # Same keychain group as the builds made on the Pi, so an update doesn't sign anyone out.
+    entitlements:
+      path: build/Shir.entitlements
+      properties:
+        keychain-access-groups: ["$(AppIdentifierPrefix)*"]
+        com.apple.developer.associated-domains: ["webcredentials:site.shir.invalid"]      # passkeys
+        com.apple.developer.carplay-audio: true      # granted by Apple 17 Dec 2026; needed for Shir to show up in the car
+        aps-environment: development                 # notifications; becomes production when the release is signed
+        com.apple.developer.siri: true               # iOS suggests what was played in Shir
+        com.apple.security.application-groups: [group.com.shirmusic.app]   # shared with the widget
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shirmusic.app
+        PRODUCT_NAME: Shir
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: "Icon-Original Icon-Dark Icon-Midnight Icon-Black Icon-Light Icon-Gold Icon-Emerald Icon-Ocean Icon-Blend Icon-BlendDark Icon-Ribbon Icon-RibbonDark"
+        GENERATE_INFOPLIST_FILE: NO
+        ARCHS: arm64
+  ShirWatch:
+    type: application
+    platform: watchOS
+    sources: [Watch]
+    dependencies:
+      - package: ShirKosher
+    info:
+      path: build/Watch-Info.plist
+      properties:
+        CFBundleDisplayName: Shir
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        WKApplication: true
+        ITSAppUsesNonExemptEncryption: false
+        WKCompanionAppBundleIdentifier: com.shirmusic.app
+        UIBackgroundModes: [audio]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shirmusic.app.watchkitapp
+        PRODUCT_NAME: ShirWatch
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "4"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+  ShirWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Sources/ShirLab/WidgetShared.swift]   # the shared file is also part of the app
+    info:
+      path: build/Widget-Info.plist
+      properties:
+        CFBundleDisplayName: Shir
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: build/Widget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.shirmusic.app]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.shirmusic.app.widget
+        PRODUCT_NAME: ShirWidget
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        GENERATE_INFOPLIST_FILE: NO
+        SKIP_INSTALL: YES
+        ARCHS: arm64
