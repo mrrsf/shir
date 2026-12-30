@@ -6,7 +6,7 @@ val signing = System.getenv("SHIR_KEYSTORE")
 android {
     namespace = "com.shirmusic.app"
     compileSdk = 36
-    defaultConfig { applicationId = "com.shirmusic.app"; minSdk = 26; targetSdk = 36; versionCode = (System.getenv("SHIR_BUILD") ?: "1").toInt(); versionName = "1.5"; buildConfigField("boolean", "LAB", "false") }
+    defaultConfig { applicationId = "com.shirmusic.app"; minSdk = 26; targetSdk = 36; versionCode = (System.getenv("SHIR_BUILD") ?: "1").toInt(); versionName = "1.6"; buildConfigField("boolean", "LAB", "false") }
     signingConfigs { if (signing != null) create("shir") { storeFile = file(signing); storePassword = System.getenv("SHIR_KEYSTORE_PASSWORD"); keyAlias = "shir"; keyPassword = System.getenv("SHIR_KEYSTORE_PASSWORD") } }
     buildTypes {
         release { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"); if (signing != null) signingConfig = signingConfigs.getByName("shir") }
