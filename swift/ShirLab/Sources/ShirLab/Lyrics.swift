@@ -195,6 +195,15 @@ enum LRC {
             }
         }
     }
+    /// The words for a song playing on the Watch: what this phone has kept, or a look in all its sources.
+    static func found(id: String, title: String, artists: [String], seconds: Int) async -> LyricsResult? {
+        if let k = kept(id)?.filter(clean), !k.isEmpty { return k.first { $0.synced != nil } ?? k.first }
+        let t = Track(id: id, title: title, artists: artists.map { ArtistRef(name: $0, id: "") }, album: nil, thumb: "", duration: seconds, videoType: "song"), mxm = askMusixmatch(t)
+        var r = ((try? await Backend.shared.call("lyrics", [id, title, artists.first ?? "", seconds], as: [LyricsResult].self)) ?? []).filter { $0.source != "Musixmatch" }
+        if let m = await mxm?.value.result { r.insert(m, at: 0) }
+        r = r.filter(clean)
+        return r.first { $0.synced != nil } ?? r.first
+    }
     private static func askMusixmatch(_ s: Track) -> Task<Musixmatch.Answer, Never>? {
         guard s.artists.contains(where: { !$0.name.trimmingCharacters(in: .whitespaces).isEmpty }) else { return nil }      // a title alone brings strangers' songs
         return MusixmatchAuth.shared.login.map { login in

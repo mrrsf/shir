@@ -89,6 +89,22 @@ struct PhoneState: Codable {
             Task { @MainActor in if let s = r["state"] as? [String: Any] { self.take(s) } else if r["signedIn"] != nil { self.take(r) }; if let n = r["sending"] as? Int { self.sending = n }; self.problem = nil; done?(r) }
         }, errorHandler: { _ in Task { @MainActor in self.problem = "Can't reach your iPhone"; done?([:]) } })
     }
+    private var silentUntil = Date.distantPast
+    /// Has the iPhone look something up. nil when it isn't near or doesn't answer in time; then it's left alone for a minute.
+    func ask<T: Decodable>(_ fn: String, _ q: [String: String], within seconds: Double, as: T.Type) async -> T? {
+        guard WCSession.isSupported(), session.activationState == .activated, session.isReachable, Date() > silentUntil else { return nil }
+        let once = Once()
+        let d: Data? = await withCheckedContinuation { c in
+            session.sendMessage(["cmd": "ask", "fn": fn, "q": q], replyHandler: { r in let d = r["json"] as? Data; Task { @MainActor in if once.first() { c.resume(returning: d) } } },
+                                errorHandler: { _ in Task { @MainActor in if once.first() { c.resume(returning: nil) } } })
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
+                if once.first() { if seconds < 5 { self.silentUntil = Date().addingTimeInterval(60) }; c.resume(returning: nil) }
+            }
+        }
+        return d.flatMap { try? JSONDecoder().decode(T.self, from: $0) }
+    }
+    @MainActor private final class Once { private var used = false; func first() -> Bool { defer { used = true }; return !used } }
     func songs(_ key: String) async -> [Song]? {
         await withCheckedContinuation { c in
             send("songs", ["list": key]) { r in
