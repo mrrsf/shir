@@ -11,7 +11,7 @@ extension WTrack {
 }
 
 /// The Watch on its own: your Shir account (handed over by the iPhone once), the library synced from it,
-/// and YouTube Music itself for browsing, searching (Music.swift) and the songs (Direct.swift). There's no server of ours in it; the
+/// and the iPhone when it's near, else YouTube Music itself, for browsing, searching (Music.swift) and the songs (Direct.swift). There's no server of ours in it; the
 /// one that used to do this is only asked when YouTube doesn't answer the Watch, and nothing waits long for it.
 @MainActor final class Cloud: ObservableObject {
     static let shared = Cloud()
@@ -100,8 +100,9 @@ extension WTrack {
             return try JSONDecoder().decode(T.self, from: d)
         } catch { throw error }
     }
-    /// From YouTube; from the old server if YouTube doesn't answer.
+    /// From the iPhone when it's near (it knows more); otherwise from YouTube; from the old server if YouTube doesn't answer.
     private func ask<T: Decodable>(_ fn: String, _ q: [String: String], _ direct: () async throws -> T) async throws -> T {
+        if let v = await Phone.shared.ask(fn, q, within: 3, as: T.self) { offline = false; return v }
         do { let v = try await direct(); offline = false; return v }
         catch {
             if (error as? URLError)?.code == .notConnectedToInternet { offline = true; throw error }
@@ -157,6 +158,11 @@ extension WTrack {
         return ((try? await ask("upnext", ["id": id]) { try await Music.upNext(id) }) ?? []).filter(ok).map(\.song)
     }
     func lyrics(_ s: Song) async -> Words? {
+        struct Found: Decodable { var synced: String?; var plain: String? }
+        if let f = await Phone.shared.ask("lyrics", ["id": s.id, "title": s.title, "artist": s.artist, "dur": String(s.dur)], within: 8, as: Found.self) {
+            if let t = f.synced { let w = Words(synced: t); if !w.lines.isEmpty { return w } }
+            if let p = f.plain, !p.isEmpty { return Words(plain: p) }
+        }
         guard let f = await Music.words(title: s.title, artists: s.artist.components(separatedBy: ", "), seconds: Double(s.dur)) else { return nil }
         if let t = f.synced { let w = Words(synced: t); if !w.lines.isEmpty { return w } }
         return f.plain.flatMap { $0.isEmpty ? nil : Words(plain: $0) }

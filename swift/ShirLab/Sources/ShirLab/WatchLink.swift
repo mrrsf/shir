@@ -118,6 +118,33 @@ import WatchConnectivity
         return ["state": state()]
     }
 
+    /// The Watch searches or opens a page: this phone looks it up for it, with everything the iPhone app knows. Empty: it does it itself.
+    private func find(_ m: [String: Any]) async -> [String: Any] {
+        guard allowed, let q = m["q"] as? [String: String] else { return [:] }
+        let b = Backend.shared, id = q["id"] ?? ""
+        func json<T: Encodable>(_ v: T?) -> [String: Any] {
+            guard let v, let d = try? JSONEncoder().encode(v), d.count < 60_000 else { return [:] }          // more doesn't fit in a message
+            return ["json": d]
+        }
+        // Songs added from this phone's own files are only here.
+        func fit(_ l: [Track]) -> [Track] { l.filter { !OwnSongs.isOwn($0.id) } }
+        func fit(_ l: [AlbumItem]) -> [AlbumItem] { l.filter { !OwnSongs.isOwn(album: $0.id) } }
+        switch m["fn"] as? String ?? "" {
+        case "search":
+            guard var r = try? await b.search(q["q"] ?? "", q["type"]) else { return [:] }
+            r.songs = Array(fit(r.songs).prefix(30)); r.albums = Array(fit(r.albums).prefix(15)); r.artists = Array(r.artists.prefix(6)); return json(r)
+        case "artist":
+            guard let p = try? await b.artist(id) else { return [:] }
+            return json(ArtistPage(name: p.name, thumb: p.thumb, songs: Array(fit(p.songs).prefix(40)), albums: Array(fit(p.albums).prefix(80)), artists: []))
+        case "album":
+            guard var p = try? await b.album(id) else { return [:] }
+            p.songs = fit(p.songs); return json(p)
+        case "upnext": return json((try? await b.upNext(id)).map { Array(fit($0).prefix(40)) })
+        case "lyrics": return json(await LyricsStore.found(id: id, title: q["title"] ?? "", artists: (q["artist"] ?? "").components(separatedBy: ", "), seconds: Int(q["dur"] ?? "") ?? 0))
+        default: return [:]
+        }
+    }
+
     // MARK: Songs to keep on the Watch
 
     private func save(_ list: [Track]) {
@@ -161,6 +188,7 @@ extension WatchLink: WCSessionDelegate {
         Task { @MainActor in if let have { self.onWatch = Set(have) } }
     }
     nonisolated func session(_ s: WCSession, didReceiveMessage m: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        if m["cmd"] as? String == "ask" { Task { @MainActor in replyHandler(await self.find(m)) }; return }
         Task { @MainActor in replyHandler(self.handle(m)) }
     }
     nonisolated func session(_ s: WCSession, didReceiveMessage m: [String: Any]) { Task { @MainActor in _ = self.handle(m) } }
