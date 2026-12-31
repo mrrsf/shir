@@ -100,10 +100,35 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
                 hits = merged(fits, ranked(got + indexed(q), qn))
             }
         }
+        guard g == gen else { return }
+        got += await findKosher(q, got, g)
         // Nothing found: what's on screen belongs to the previous words.
         if g == gen, got.isEmpty { hits = hits.filter { matches($0, qn) } }
     }
     private func current(_ g: Int) -> Bool { g == gen }
+
+    /// Common words ("happy birthday") fill YouTube's answer with songs the filter hides, and the kosher ones are pages down.
+    /// When few are left, YouTube is asked for the same words among Jewish music too, and what fits goes on top.
+    private func findKosher(_ q: String, _ got: [SearchHit], _ g: Int) async -> [SearchHit] {
+        let qn = KosherWhitelist.normalize(q)
+        let have = got.filter { if case .song = $0 { matches($0, qn) } else { false } }.count
+        guard k.whitelist.enabled, qn.count >= 3, have < 4 else { return [] }
+        async let a = fetch("song", q + " jewish")
+        async let b = fetch("", q + " jewish music")
+        let more = await [a, b].compactMap { $0 }.flatMap(allowed).filter { fits($0, qn) }
+        guard g == gen, !more.isEmpty else { return [] }
+        full.formUnion(more.map(\.id))
+        let at = hits.firstIndex { !matches($0, qn) } ?? hits.count
+        hits = merged(Array(hits[..<at]) + ranked(more, qn), Array(hits[at...]))
+        return more
+    }
+    /// Fits what's typed, also when a word beside the song's full title is misspelled ("happy birthday shooim").
+    private func fits(_ h: SearchHit, _ qn: String) -> Bool {
+        if matches(h, qn) { return true }
+        guard case let .song(t) = h else { return false }
+        let title = KosherWhitelist.normalize(t.title).split(separator: " "), typed = Set(qn.split(separator: " "))
+        return title.count >= 2 && title.allSatisfy(typed.contains)
+    }
 
     /// The Search key or a tapped suggestion: the complete results, with kosher versions of hidden songs.
     func submit() {
@@ -148,7 +173,9 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
             async let b = fetch("song", q)
             let full = await [a, b]
             guard g == gen else { return }
-            hits = merged(hits, ranked(full.compactMap { $0 }.flatMap(allowed) + indexed(q), KosherWhitelist.normalize(q)))
+            let got = full.compactMap { $0 }.flatMap(allowed)
+            hits = merged(hits, ranked(got + indexed(q), KosherWhitelist.normalize(q)))
+            _ = await findKosher(q, got, g)
         }
     }
 
@@ -332,7 +359,9 @@ enum SearchFilter: String, CaseIterable { case all = "All", songs = "Songs", art
                 (await self.fetch("song", v)?.songs ?? []).map(Kosher.ks)
             }
         guard g == gen else { return }
-        versions = secs.filter { $0.title != "Songs" }.map { Section(title: $0.title, songs: $0.songs.map(Kosher.track).filter(k.ok)) }
+        let shown = Set(hits.map(\.id))
+        versions = secs.filter { $0.title != "Songs" }.map { Section(title: $0.title, songs: $0.songs.map(Kosher.track).filter { k.ok($0) && !shown.contains("s:" + $0.id) }) }
+            .filter { !$0.songs.isEmpty }
     }
 }
 
