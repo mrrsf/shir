@@ -6,7 +6,7 @@ import Foundation
 actor Direct {
     static let shared = Direct()
     struct Refused: Error, CustomStringConvertible { let why: String; var description: String { why } }
-    private struct Link { let url: URL, length: Int, until: Date }
+    private struct Link { let url: URL, length: Int, until: Date; var loud: Double? = nil }
     private struct Client { let host: String, version: String, agent: String, about: [String: String] }
     private static let agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Safari/605.1.15"
     private static let old = ["clientName": "VISIONOS", "clientVersion": "0.1", "deviceMake": "Apple", "deviceModel": "RealityDevice14,1", "osName": "VISION_OS", "osVersion": "1.3", "platform": "MOBILE"]
@@ -21,6 +21,9 @@ actor Direct {
 
     /// The song's audio link. `fresh` asks again: a link only works on the connection it was made on (Wi-Fi or mobile data).
     func link(_ id: String, fresh: Bool = false) async throws -> URL { try await find(id, fresh).url }
+
+    /// How loud the song was recorded (LUFS), which comes with its link.
+    func loudness(_ id: String) async -> Double? { try? await find(id, false).loud }
 
     /// The song's audio as one download. YouTube wants a range with an end.
     func request(_ id: String, fresh: Bool = false) async throws -> (URLRequest, length: Int) {
@@ -46,7 +49,7 @@ actor Direct {
         return l
     }
 
-    /// YouTube asked this Watch to prove it isn't a bot. That is a no: don't ask again for half a day, use Shir's server.
+    /// YouTube asked this Watch to prove it isn't a bot. That is a no: don't ask again for half a day.
     private(set) var resting: Bool {
         get { UserDefaults.standard.double(forKey: "w.restUntil") > Date().timeIntervalSince1970 }
         set { UserDefaults.standard.set(newValue ? Date().timeIntervalSince1970 + 12 * 3600 : 0, forKey: "w.restUntil") }
@@ -68,7 +71,7 @@ actor Direct {
                 let best = (a.streamingData?.adaptiveFormats ?? []).filter { $0.url != nil && ($0.mimeType ?? "").hasPrefix("audio/mp4") }.max { ($0.bitrate ?? 0) < ($1.bitrate ?? 0) }
                 guard let best, let u = best.url.flatMap(URL.init(string:)) else { why = "no plain link"; continue }
                 let lasts = Double(a.streamingData?.expiresInSeconds ?? "") ?? 3600
-                return Link(url: u, length: Int(best.contentLength ?? "") ?? 0, until: Date().addingTimeInterval(max(60, lasts - 1800)))
+                return Link(url: u, length: Int(best.contentLength ?? "") ?? 0, until: Date().addingTimeInterval(max(60, lasts - 1800)), loud: a.playerConfig?.audioConfig?.lufs)
             }
         }
         throw Refused(why: why)
@@ -77,7 +80,10 @@ actor Direct {
         struct Status: Decodable { var status: String?; var reason: String? }
         struct Format: Decodable { var url: String?; var mimeType: String?; var bitrate: Int?; var contentLength: String? }
         struct Streams: Decodable { var expiresInSeconds: String?; var adaptiveFormats: [Format]? }
-        var playabilityStatus: Status?; var streamingData: Streams?
+        /// How loud the song was recorded: YouTube measures it itself.
+        struct Audio: Decodable { var trackAbsoluteLoudnessLkfs: Double?; var perceptualLoudnessDb: Double?; var loudnessDb: Double?; var lufs: Double? { trackAbsoluteLoudnessLkfs ?? perceptualLoudnessDb ?? loudnessDb.map { $0 - 14 } } }
+        struct Config: Decodable { var audioConfig: Audio? }
+        var playabilityStatus: Status?; var streamingData: Streams?; var playerConfig: Config?
     }
 
     // MARK: Visitor ID (kept for half a day)

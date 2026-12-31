@@ -79,7 +79,7 @@ targets:
   ShirWatch:
     type: application
     platform: watchOS
-    sources: [Watch, Sources/ShirLab/Shuffle.swift]      # the shared file is also part of the app
+    sources: [Watch, Sources/ShirLab/Shuffle.swift, Sources/ShirLab/SameArtist.swift, Sources/ShirLab/LyricsRules.swift]      # shared with the iPhone app
     dependencies:
       - package: ShirKosher
     info:

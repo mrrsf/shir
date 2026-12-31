@@ -278,12 +278,7 @@ enum LRC {
         if let t = Player.shared.current { load(t) }
     }
 
-    /// Safety net for a kosher app (same list as the other sources): lyrics with crude words are never shown.
-    private static let crude = try! NSRegularExpression(pattern: #"\b(?:mother)?f(?:[u\*@#]+ck|[\*@#]+k)\w*|\bsh[i1!\*@#]+t(?:s|ty|ting|head|show)?\b|\bb[i1!\*@#]+tch\w*|\bn[i1!\*@#]+gg(?:a|as|az|er|ers)\b|\p{L}\*+\p{L}|\b(?:pussy|dicks?|cocks?|thots?|hoes?|whores?|sluts?|assholes?|bastards?|goddamn|sexy|sex|porn\w*|boobs?|booty|twerk\w*|weed|cocaine|xanax|glocks?|te quiero|mamacita|prostitut\w*|strippers?|orgasm\w*|lingerie|panties|nipples?)\b|(?<!\p{L})(?:סקס|סקסי|סקסית|שרמוטה|זונה|בן זונה|כוסית|כוס אמק)(?!\p{L})"#, options: .caseInsensitive)
-    static func clean(_ r: LyricsResult) -> Bool {
-        let s = (r.synced ?? "") + " " + (r.plain ?? "")
-        return crude.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) == nil
-    }
+    static func clean(_ r: LyricsResult) -> Bool { LyricsRules.clean((r.synced ?? "") + " " + (r.plain ?? "")) }
 }
 
 struct LyricsView: View {

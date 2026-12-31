@@ -1,7 +1,7 @@
 import AVFoundation
 
 /// Evens out songs that were recorded louder or quieter, and lifts them when they come out of the Watch's own small speaker.
-/// Shir's server measures how loud each song is (LUFS), once, and the Watch remembers it.
+/// How loud each song is (LUFS) comes from YouTube with the song's link, and the Watch remembers it.
 @MainActor final class Level {
     static let shared = Level()
     static var boost: Bool {
@@ -24,10 +24,7 @@ import AVFoundation
     }
     func learn(_ id: String) async { if known[id] == nil, !id.hasPrefix("shirup-") { _ = await ask(id) } }
     private func ask(_ id: String) async -> Double? {
-        struct A: Decodable { var lufs: Double? }
-        guard let tok = try? await Cloud.shared.token() else { return nil }
-        var r = URLRequest(url: URL(string: "\(Cloud.server)/loudness/\(id)")!); r.timeoutInterval = 40; r.setValue("Bearer \(tok)", forHTTPHeaderField: "Authorization")
-        guard let (d, _) = try? await URLSession.shared.data(for: r), let l = (try? JSONDecoder().decode(A.self, from: d))?.lufs else { return nil }
+        guard let l = await Direct.shared.loudness(id) else { return nil }
         if known.count > 3000 { known = [:] }
         known[id] = l; UserDefaults.standard.set(known, forKey: "w.loudness")
         return l

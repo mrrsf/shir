@@ -108,12 +108,13 @@ import WatchKit
     func isDownloading(_ id: String) -> Bool { downloading[id] != nil }
     private func fetch(_ s: Song) async {
         defer { downloading[s.id] = nil }
-        // Uploads live on our server; everything else comes from YouTube, with our server as the backup.
+        // Uploads are in the account's own storage; everything else comes from YouTube.
         var bad = ""
         for way in (s.id.hasPrefix("shirup-") ? 2 : 0) ..< 3 {
             do {
                 var r: URLRequest, length = 0
-                if way < 2 { (r, length) = try await Direct.shared.request(s.id, fresh: way == 1) } else { r = URLRequest(url: try await Cloud.shared.audioURL(s.id, why: bad.isEmpty ? "" : "download" + bad)) }
+                if WatchUploads.isUpload(s.id) { let f = try await WatchUploads.shared.file(s.id); r = URLRequest(url: f.url); for (k, v) in f.headers { r.setValue(v, forHTTPHeaderField: k) } }
+                else if way < 2 { (r, length) = try await Direct.shared.request(s.id, fresh: way == 1) } else { r = URLRequest(url: try await Cloud.shared.audioURL(s.id, why: bad.isEmpty ? "" : "download" + bad)) }
                 r.timeoutInterval = 60
                 let (tmp, resp) = try await URLSession.shared.download(for: r)
                 let size = (try? FileManager.default.attributesOfItem(atPath: tmp.path)[.size] as? Int) ?? 0
@@ -155,6 +156,21 @@ import WatchKit
             command("pause"); await wait(1); say("shows \(p.name) ok=\(!here && p.name == "Test iPad" && p.state.playing)")
             command("take", ",\"state\":\(state(0, 70, true))"); await wait(5); say("given a song time=\(time) ok=\(here && playing && time > 70 && Devices.shared.playing == nil)")
             say("end")
+        }
+    }
+    /// Simulator test: search, a singer's page, an album and words, straight from YouTube. `-musictest`.
+    func musicTest() {
+        func say(_ s: String) { print("MUSIC " + s); fflush(stdout) }
+        Task {
+            do {
+                let r = try await Music.search("Ishay Ribo", songs: true); say("search ok=\(r.songs.count > 5 && !r.songs[0].artists.isEmpty) \(r.songs.count)")
+                let ok = Cloud.shared; say("kosher ok=\(r.songs.contains(where: ok.ok))")
+                let p = try await Music.artist("UCVYVQD6Qpuvo-Zg_jmjTrkw"); say("artist ok=\(!p.songs.isEmpty && p.albums.count > 10) \(p.name) \(p.albums.count)")
+                if let a = p.albums.first(where: { $0.title != "" }) { let q = try await Music.album(a.id); say("album ok=\(!q.songs.isEmpty) \(q.title)") }
+                say("upnext ok=\(try await Music.upNext("Z0Ru5YjWjgo").count > 5)")
+            } catch { say("refused: \(error)") }
+            let w = await Music.words(title: "Evergreen", artists: ["Zusha"], seconds: 190); say("words ok=\(w?.synced != nil)")
+            say("DONE")
         }
     }
     /// Simulator test: streams real songs, breaks one off halfway, and downloads one. `-playtest` on the command line.
@@ -223,23 +239,23 @@ import WatchKit
     /// Streams the song, trying the next way if one doesn't answer.
     private func stream(_ s: Song, from t: Double) {
         Task {
-            var url: URL?
+            var url: URL?, headers: [String: String] = [:]
             while url == nil, tries < 3 {
-                do { url = tries < 2 ? try await Direct.shared.link(s.id, fresh: tries == 1) : try await Cloud.shared.audioURL(s.id, why: why) }
+                do { if WatchUploads.isUpload(s.id) { (url, headers) = try await WatchUploads.shared.file(s.id) } else { url = tries < 2 ? try await Direct.shared.link(s.id, fresh: tries == 1) : try await Cloud.shared.audioURL(s.id, why: why) } }
                 catch { why += "; link: " + Self.text(error) }
                 guard current?.id == s.id, here else { return }
                 if url == nil { tries += 1 }
             }
             guard let url else { problem = "No connection"; loading = false; playing = false; info(); return }
             source = tries < 2 ? "YouTube" : s.id.hasPrefix("shirup-") ? "Your uploads" : "Your Pi"
-            put(AVPlayerItem(asset: AVURLAsset(url: url)))
+            put(AVPlayerItem(asset: AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])))
             if t > 1 { await player.seek(to: CMTime(seconds: t, preferredTimescale: 600)) }
             guard current?.id == s.id, here else { return }
             resume()
             // The next song's level and link, so skipping to it is quick and it starts at the right loudness.
             if queue.indices.contains(index + 1) { let n = queue[index + 1].id; Task { await Level.shared.learn(n) } }
             if queue.indices.contains(index + 1) { let n = queue[index + 1].id; if !has(n), !n.hasPrefix("shirup-") {
-                if (try? await Direct.shared.link(n)) == nil, let u = try? await Cloud.shared.audioURL(n) { var r = URLRequest(url: u); r.httpMethod = "HEAD"; r.timeoutInterval = 30; _ = try? await URLSession.shared.data(for: r) }     // has the server find it ahead of time
+                _ = try? await Direct.shared.link(n)
             } }
         }
     }

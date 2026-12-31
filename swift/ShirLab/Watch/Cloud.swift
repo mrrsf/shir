@@ -2,31 +2,17 @@ import Foundation
 import ShirKosher
 import Security
 
-/// A song as Shir's YouTube engine describes it (same JSON as the iPhone app's Track).
-struct WTrack: Codable, Hashable {
-    struct Ref: Codable, Hashable { var name: String; var id: String? }
-    struct AlbumRef: Codable, Hashable { var id: String?; var name: String? }
-    var id: String
-    var title: String
-    var artists: [Ref]
-    var album: AlbumRef?
-    var thumb: String
-    var duration: Int?
-    var videoType: String?
+extension WTrack {
     var song: Song {
         var s = Song(id: id, title: title, artist: artists.map(\.name).joined(separator: ", "), art: Cloud.art(thumb), dur: duration ?? 0)
         s.artistId = artists.first { !($0.id ?? "").isEmpty }?.id; s.albumId = album?.id; s.albumName = album?.name; s.videoType = videoType
         return s
     }
 }
-struct WAlbum: Codable, Hashable, Identifiable { var id: String; var title: String; var artists: [WTrack.Ref]; var year: String?; var thumb: String }
-struct WArtist: Codable, Hashable, Identifiable { var id: String; var name: String; var thumb: String }
-struct WSearch: Codable { var songs: [WTrack] = []; var albums: [WAlbum] = []; var artists: [WArtist] = [] }
-struct WAlbumPage: Codable { var title: String; var artists: [WTrack.Ref]; var year: String; var thumb: String; var songs: [WTrack] }
-struct WArtistPage: Codable { var name: String; var thumb: String; var songs: [WTrack]; var albums: [WAlbum] }
 
 /// The Watch on its own: your Shir account (handed over by the iPhone once), the library synced from it,
-/// and Shir's server for browsing and searching. Songs come from YouTube itself (Direct.swift).
+/// and YouTube Music itself for browsing, searching (Music.swift) and the songs (Direct.swift). There's no server of ours in it; the
+/// one that used to do this is only asked when YouTube doesn't answer the Watch, and nothing waits long for it.
 @MainActor final class Cloud: ObservableObject {
     static let shared = Cloud()
     nonisolated static let server = "https://music.shir.invalid"
@@ -105,17 +91,24 @@ struct WArtistPage: Codable { var name: String; var thumb: String; var songs: [W
     func call<T: Decodable>(_ fn: String, _ q: [String: String], as: T.Type) async throws -> T {
         var c = URLComponents(string: "\(Self.server)/api/\(fn)")!
         c.queryItems = q.map { URLQueryItem(name: $0.key, value: $0.value) }
-        var r = URLRequest(url: c.url!); r.timeoutInterval = 30
+        var r = URLRequest(url: c.url!); r.timeoutInterval = 10
         r.setValue("Bearer \(try await token())", forHTTPHeaderField: "Authorization")
         do {
             let (d, resp) = try await URLSession.shared.data(for: r)
             let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
             guard code == 200 else { throw URLError(code == 401 ? .userAuthenticationRequired : .badServerResponse) }
-            offline = false
             return try JSONDecoder().decode(T.self, from: d)
-        } catch { if (error as? URLError)?.code != .userAuthenticationRequired { offline = true }; throw error }
+        } catch { throw error }
     }
-    /// The backup when YouTube doesn't answer the Watch, and the way to uploaded songs (the token rides in the address, as AVPlayer can't add headers).
+    /// From YouTube; from the old server if YouTube doesn't answer.
+    private func ask<T: Decodable>(_ fn: String, _ q: [String: String], _ direct: () async throws -> T) async throws -> T {
+        do { let v = try await direct(); offline = false; return v }
+        catch {
+            if (error as? URLError)?.code == .notConnectedToInternet { offline = true; throw error }
+            do { let v = try await call(fn, q, as: T.self); offline = false; return v } catch { offline = true; throw error }
+        }
+    }
+    /// The backup when YouTube doesn't answer the Watch (the token rides in the address, as AVPlayer can't add headers).
     /// `why`: what went wrong with YouTube, for the server's log.
     func audioURL(_ id: String, why: String = "") async throws -> URL {
         let w = why.prefix(160).addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
@@ -132,29 +125,41 @@ struct WArtistPage: Codable { var name: String; var thumb: String; var songs: [W
     func ok(_ a: WArtist) -> Bool { kosher.allows(.artist(name: a.name, id: a.id)) }
 
     func search(_ q: String) async throws -> WSearch {
-        async let all = call("search", ["q": q], as: WSearch.self)
-        async let songs = call("search", ["q": q, "type": "song"], as: WSearch.self)
+        async let ups: Void = WatchUploads.shared.load()
+        async let all = ask("search", ["q": q]) { try await Music.search(q, songs: false) }
+        async let songs = ask("search", ["q": q, "type": "song"]) { try await Music.search(q, songs: true) }
         var r = try await all
-        let more = (try? await songs) ?? WSearch()
+        let more = (try? await songs) ?? WSearch(); await ups
+        // The list of songs says who sings; among the mixed results some come without that, and can't be judged.
+        let full = Dictionary(more.songs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        r.songs = r.songs.map { full[$0.id] ?? $0 }.filter { !$0.artists.isEmpty }
         let have = Set(r.songs.map(\.id)); r.songs += more.songs.filter { !have.contains($0.id) }
-        r.songs = r.songs.filter(ok); r.albums = r.albums.filter(ok); r.artists = r.artists.filter(ok)
+        let mine = WatchUploads.shared.search(q)
+        r.songs = (mine.songs + r.songs).filter(ok); r.albums = (mine.albums + r.albums).filter(ok); r.artists = r.artists.filter(ok)
         return r
     }
     func album(_ id: String) async throws -> WAlbumPage {
-        var p = try await call("album", ["id": id], as: WAlbumPage.self); p.songs = p.songs.filter(ok); return p
+        if id.hasPrefix("MPREup-") {
+            await WatchUploads.shared.load()
+            guard var p = WatchUploads.shared.album(id) else { throw URLError(.fileDoesNotExist) }
+            p.songs = p.songs.filter(ok); return p
+        }
+        var p = try await ask("album", ["id": id]) { try await Music.album(id) }; p.songs = p.songs.filter(ok); return p
     }
     func artist(_ id: String) async throws -> WArtistPage {
-        var p = try await call("artist", ["id": id], as: WArtistPage.self); p.songs = p.songs.filter(ok); p.albums = p.albums.filter(ok); return p
+        async let ups: Void = WatchUploads.shared.load()
+        var p = try await ask("artist", ["id": id]) { try await Music.artist(id) }; await ups
+        let mine = WatchUploads.shared.by(id, p.name)
+        p.songs = (p.songs + mine.songs).filter(ok); p.albums = (mine.albums + p.albums).filter(ok); return p
     }
     func radio(_ id: String) async -> [Song] {
-        ((try? await call("upnext", ["id": id], as: [WTrack].self)) ?? []).filter(ok).map(\.song)
+        if WatchUploads.isUpload(id) { return WatchUploads.shared.after(id).filter(ok).map(\.song) }
+        return ((try? await ask("upnext", ["id": id]) { try await Music.upNext(id) }) ?? []).filter(ok).map(\.song)
     }
-
     func lyrics(_ s: Song) async -> Words? {
-        struct Found: Decodable { var synced: String?; var plain: String? }
-        guard let l = try? await call("lyrics", ["id": s.id, "title": s.title, "artist": s.artist.components(separatedBy: ", ").first ?? "", "dur": String(s.dur)], as: [Found].self) else { return nil }
-        for f in l { if let t = f.synced { let w = Words(synced: t); if !w.lines.isEmpty { return w } } }
-        return l.compactMap(\.plain).first { !$0.isEmpty }.map { Words(plain: $0) }
+        guard let f = await Music.words(title: s.title, artists: s.artist.components(separatedBy: ", "), seconds: Double(s.dur)) else { return nil }
+        if let t = f.synced { let w = Words(synced: t); if !w.lines.isEmpty { return w } }
+        return f.plain.flatMap { $0.isEmpty ? nil : Words(plain: $0) }
     }
 
     // MARK: Library (same account document the iPhone syncs: users/{uid} in Firestore)
