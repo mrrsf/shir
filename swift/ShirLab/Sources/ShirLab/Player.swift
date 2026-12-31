@@ -97,6 +97,7 @@ final class Player: ObservableObject {
         if let v = s.shuffle, v != shuffle { shuffle = v }
         if let r = s.again { if repeatOne != (r == 2) { repeatOne = r == 2 }; if repeatAll != (r == 1) { repeatAll = r == 1 } }
         if abs(time - s.liveTime) > 1.2 || !s.isPlaying { time = s.liveTime }
+        if new.id != Self.jam { Sing.shared.mirror(s, there: true) }
         ShirWidgetStore.save()
         if awayClock == nil {
             awayClock = Task { [weak self] in
@@ -108,7 +109,7 @@ final class Player: ObservableObject {
             }
         }
     }
-    private func leaveAway() { awayClock?.cancel(); awayClock = nil; away = nil }
+    private func leaveAway() { awayClock?.cancel(); awayClock = nil; if away != nil { away = nil; Sing.shared.mirror(nil, there: false) } }
     /// The queue was changed here while it plays there.
     private func queueChanged() { Jam.shared.changed(); if away != nil { Connect.shared.tellQueue(queue, index, time: time, playing: isPlaying, duration: duration) } }
     /// The repeat button: off → repeat all → repeat this song → off (like Spotify).

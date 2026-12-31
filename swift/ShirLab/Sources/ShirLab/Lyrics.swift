@@ -209,11 +209,15 @@ enum LRC {
     /// them Jewish. Names in different alphabets that can't be compared need the same length to the second.
     private static func sameSinger(_ list: [LyricsOption], _ t: Track) -> [LyricsOption] {
         let ours = t.artists.map(\.name)
+        // And only of this song: "Eternal" isn't "Eternal Now". What's in brackets (Live, feat. …) may differ.
+        func bare(_ s: String) -> String { SameArtist.norm(s.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression).replacingOccurrences(of: #"\s+-\s.*$"#, with: "", options: .regularExpression)) }
+        let name = bare(t.title)
         return list.filter { o in
+            guard !name.isEmpty, bare(o.title) == name else { return false }
             switch SameArtist.any(ours, o.artist) {
             case true?: return true
             case false?: return false
-            case nil: return !o.artist.isEmpty && t.duration > 0 && abs((o.duration ?? 0) - Double(t.duration)) <= 1.5
+            case nil: return !o.artist.isEmpty && Kosher.shared.whitelist.artistsAllowed([o.artist], ids: [""]) && t.duration > 0 && abs((o.duration ?? 0) - Double(t.duration)) <= 1.5
             }
         }
     }
@@ -248,9 +252,9 @@ enum LRC {
     // Lyrics found before, kept on the phone for a month.
     private struct Kept: Codable { var at: Date; var results: [LyricsResult] }
     private static let folder: URL = {
-        let u = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("lyrics2", isDirectory: true)
-        // Found with looser checks before 10.99, so some are another song's: looked up again.
-        try? FileManager.default.removeItem(at: u.deletingLastPathComponent().appendingPathComponent("lyrics", isDirectory: true))
+        let u = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("lyrics3", isDirectory: true)
+        // Found with looser checks before 11.06, so some are another song's: looked up again.
+        for old in ["lyrics", "lyrics2"] { try? FileManager.default.removeItem(at: u.deletingLastPathComponent().appendingPathComponent(old, isDirectory: true)) }
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
         return u
     }()

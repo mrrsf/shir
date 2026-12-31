@@ -796,6 +796,7 @@ struct RootView: View {
 
     /// Apple Music's player moves by itself (AMRise), so iOS puts it there and takes it away without a movement of its own.
     func raisePlayer() {
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)      // the keyboard would take part of its room
         guard am, !sidePanel else { showPlayer = true; return }
         guard !showPlayer, player.current != nil else { return }
         AMRise.shared.ready()
@@ -875,7 +876,7 @@ struct RootView: View {
         .onReceive(NotificationCenter.default.publisher(for: .init("shirLabTab"))) { n in if Lab.on, let i = n.object as? Int, let t = AppTab(rawValue: i) { tab = t } }
         // Split screen: the window can move sides without changing size, so check where it sits once a second
         // (only changes state when something actually changed, so it costs nothing otherwise).
-        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in updateShape() }
+        .onReceive(Timer.publish(every: 1, on: .main, in: .common).autoconnect()) { _ in updateShape(); AMRise.shared.fit() }
         .onChange(of: showPlayer) { _, open in if sidePanel { PanelMotion.shared.animate(to: open ? 1 : 0, speed: PanelMotion.shared.release()) } }
         .onChange(of: tab) { _, t in nav.tab = t.rawValue; PanelMotion.shared.tab = t.rawValue }
         .tint(th.accent)

@@ -553,7 +553,7 @@ struct AMPlayer: View {
                     if rail, open, pane.pane != .queue {
                         VStack(spacing: 12) { SingButton(); GlassCircle(icon: LyricsFull.open, label: "Full-screen lyrics", size: 43) { FullStage.shared.open(.lyrics) }; TranslateButton() }
                             .offset(x: w + inset * 0.43 - 21.5, y: max(60, (roomy ? 124 : 245) - g.safeAreaInsets.top))
-                            .transition(.opacity).modifier(AMRiseIn())
+                            .transition(.asymmetric(insertion: .opacity, removal: .identity)).modifier(AMRiseIn())      // gone at once: fading out, they hung over the controls
                     }
                 }
                 grabber.frame(width: w + (rail ? inset : 0)).modifier(AMRiseIn())

@@ -68,6 +68,18 @@ import UIKit
         done = then; look(); up = true; hideReal(true)
         run(to: 0, speed: -max(0, ySpeed) / max(200, from.minY - y))
     }
+    /// The open player always fills the window. After the window changed size (the Duo folding, iOS's pictures for the app switcher)
+    /// it was once seen left at another size: cut off at the bottom, with the page showing under it.
+    func fit() {
+        guard up, resting, link == nil, var v = host, let w = v.window, UIApplication.shared.applicationState == .active else { return }
+        while v !== w, let s = v.superview {
+            if v.transform.isIdentity, abs(v.frame.height - s.bounds.height) > 1 || abs(v.frame.width - s.bounds.width) > 1 || abs(v.frame.minX) > 1 || abs(v.frame.minY) > 1 {
+                Backend.shared.addLog("player: \(type(of: v)) was \(v.frame) in \(s.bounds), window \(w.bounds), safe \(w.safeAreaInsets): put right")
+                v.frame = s.bounds; v.setNeedsLayout()
+            }
+            v = s
+        }
+    }
     /// The player was taken away some other way.
     func gone() { stop(); host?.layer.mask = nil; dim.removeFromSuperview(); glass.removeFromSuperview(); hideReal(false); up = false; p = 1; y = 0; ySpeed = 0; done = nil }
     func drag(_ v: CGFloat) { guard target == 1 else { return }; stop(); quiet { p = 1; y = max(0, v) }; draw() }
