@@ -18,7 +18,8 @@ import WatchKit
     @Published private(set) var loading = false
     @Published private(set) var time = 0.0
     @Published private(set) var duration = 0.0
-    @Published var shuffle = false { didSet { if shuffle != oldValue { Devices.shared.changed() } } }
+    @Published var shuffle = false { didSet { if shuffle != oldValue { if !mixed { if shuffle { mixUp() } else { sortOut() } }; Devices.shared.changed() } } }
+    private var ordered: [Song]?, mixed = false      // the queue as it was before shuffle; the songs come already shuffled
     @Published var again = 0 { didSet { if again != oldValue { Devices.shared.changed() } } }                          // 0 off, 1 all, 2 this song
     @Published var autoplay = true                    // keep going with similar kosher songs when the list ends
     @Published var problem: String?
@@ -176,8 +177,28 @@ import WatchKit
     #endif
 
     // MARK: Playing
+    // The queue itself is put in another order and played from top to bottom (Shuffle.swift, the same as on the iPhone).
+    private static func shuffled(_ l: [Song], after: [Song] = []) -> [Song] { Shuffle.order(l.map(\.card), after: after.suffix(3).map(\.card), heard: Cloud.shared.recent.map(\.id)).map { l[$0] } }
+    func playShuffled(_ l: [Song]) {
+        guard !l.isEmpty else { return }
+        mixed = true; shuffle = true; play(Self.shuffled(l), at: 0); mixed = false; ordered = l
+    }
+    private func mixUp() {
+        guard let c = current, queue.count > 1 else { return }
+        ordered = queue; var rest = queue; rest.remove(at: index)
+        queue = [c] + Self.shuffled(rest, after: [c]); index = 0
+    }
+    private func sortOut() {
+        guard let o = ordered, let c = current else { ordered = nil; return }
+        ordered = nil
+        let here = Set(queue.map(\.id)), was = Set(o.map(\.id)), added = queue.dropFirst(index + 1).filter { !was.contains($0.id) }
+        var q = o.filter { here.contains($0.id) }
+        guard let i = q.firstIndex(where: { $0.id == c.id }) else { return }
+        q.insert(contentsOf: added, at: i + 1); queue = q; index = i
+    }
     func play(_ list: [Song], at i: Int, from t: Double = 0) {
         guard list.indices.contains(i) else { return }
+        ordered = nil
         if Phone.shared.state.playing { Phone.shared.send("pause") }
         startAt = t
         queue = list; index = i; here = true; radioFor = nil; start()
@@ -216,8 +237,8 @@ import WatchKit
             guard current?.id == s.id, here else { return }
             resume()
             // The next song's level and link, so skipping to it is quick and it starts at the right loudness.
-            if !shuffle, queue.indices.contains(index + 1) { let n = queue[index + 1].id; Task { await Level.shared.learn(n) } }
-            if !shuffle, queue.indices.contains(index + 1) { let n = queue[index + 1].id; if !has(n), !n.hasPrefix("shirup-") {
+            if queue.indices.contains(index + 1) { let n = queue[index + 1].id; Task { await Level.shared.learn(n) } }
+            if queue.indices.contains(index + 1) { let n = queue[index + 1].id; if !has(n), !n.hasPrefix("shirup-") {
                 if (try? await Direct.shared.link(n)) == nil, let u = try? await Cloud.shared.audioURL(n) { var r = URLRequest(url: u); r.httpMethod = "HEAD"; r.timeoutInterval = 30; _ = try? await URLSession.shared.data(for: r) }     // has the server find it ahead of time
             } }
         }
@@ -267,8 +288,8 @@ import WatchKit
     func stop() { player.pause(); player.replaceCurrentItem(with: nil); queue = []; index = 0; playing = false; here = false; time = 0; MPNowPlayingInfoCenter.default().nowPlayingInfo = nil; Devices.shared.changed(); Phone.shared.merge() }
     func next() {
         guard !queue.isEmpty else { return }
-        if shuffle, queue.count > 1 { var n = index; while n == index { n = Int.random(in: 0..<queue.count) }; index = n }
-        else if index + 1 < queue.count { index += 1 } else if again == 1 { index = 0 } else { pause(); return }
+        if index + 1 < queue.count { index += 1 }
+        else if again == 1 { if shuffle, queue.count > 2 { let was = queue; queue = Self.shuffled(was, after: Array(was.suffix(3))) }; index = 0 } else { pause(); return }
         start()
     }
     func previous() { if time > 4 || index == 0 { seek(0) } else { index -= 1; start() } }

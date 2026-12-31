@@ -44,7 +44,7 @@ struct ShirPlayCollection: AudioPlaybackIntent {
         let all: [Track] = switch which { case .liked: lib.liked; case .downloads: lib.downloads; case .recent: lib.recent }
         let ok = all.filter { Kosher.shared.ok($0) }
         guard !ok.isEmpty else { return .result(dialog: "There aren't any songs there yet.") }
-        Player.shared.play(which == .recent ? ok : ok.shuffled())
+        if which == .recent { Player.shared.play(ok) } else { Player.shared.playShuffled(ok) }
         return .result(dialog: "Playing \(which == .liked ? "your liked songs" : which == .downloads ? "your downloads" : "what you played lately").")
     }
 }

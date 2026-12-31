@@ -7,8 +7,10 @@ import Combine
 @MainActor
 final class Player: ObservableObject {
     static let shared = Player()
-    @Published var queue: [Track] = [] { didSet { NowID.shared.set(current?.id, picked: current.flatMap { swapped[$0.id] }) } }
-    @Published var index = 0 { didSet { NowID.shared.set(current?.id, picked: current.flatMap { swapped[$0.id] }) } }
+    @Published var queue: [Track] = [] { didSet { if !reordering { fresh() } } }
+    private func fresh() { NowID.shared.set(current?.id, picked: current.flatMap { swapped[$0.id] }) }
+    private var reordering = false       // the queue and the index change together; the song playing stays the same
+    @Published var index = 0 { didSet { if !reordering { fresh() } } }
     /// Song played in place of a music video → the video's id in the list, so that row shows as playing too.
     var swapped: [String: String] = [:]
     @Published var isPlaying = false
@@ -17,7 +19,7 @@ final class Player: ObservableObject {
     var time: Double { get { clock.time } set { clock.time = newValue } }
     @Published var duration: Double = 0
     @Published var error: String?
-    @Published var shuffle = false { didSet { if Jam.shared.code != nil, !taking { if shuffle { Jam.shared.settleShuffle() }; return }; if away != nil, !taking, shuffle != oldValue { Connect.shared.tell("shuffle", time: shuffle ? 1 : 0) } } }
+    @Published var shuffle = false { didSet { if Jam.shared.code != nil, !taking { if shuffle { Jam.shared.settleShuffle() }; return }; if away != nil, !taking, shuffle != oldValue { Connect.shared.tell("shuffle", time: shuffle ? 1 : 0) }; if away == nil, !taking, !mixed, shuffle != oldValue { if shuffle { mixUp() } else { sortOut() } } } }
     @Published var repeatOne = false
     @Published var repeatAll = false   // play the whole queue again from the top
 
@@ -297,18 +299,49 @@ final class Player: ObservableObject {
     // Crossfade (Settings): the next song starts on a second player and the two are faded across.
     private struct Prepared { let index: Int; let id: String; let item: AVPlayerItem; let after: AVPlayerItem }
     private var prepared: Prepared?
-    private var shuffleNext: Int?
+    // MARK: Shuffle
+    // Shuffle puts the queue itself in another order (Shuffle.swift) and it's played from top to bottom: every song once, what
+    // Up Next shows is what comes, and going back goes back. Picking a song at random each time, as before, repeated songs.
+    private var ordered: [Track]?            // the queue as it was, for turning shuffle off
+    private var mixed = false                // the songs come already shuffled
+    static func shuffled(_ l: [Track], after: [Track] = []) -> [Track] { Shuffle.order(l.map(\.card), after: after.suffix(3).map(\.card), heard: Library.shared.recent.map(\.id)).map { l[$0] } }
+    /// The Shuffle button of a list.
+    func playShuffled(_ l: [Track], from list: PlayedList? = nil) {
+        guard !l.isEmpty else { return }
+        mixed = true; defer { mixed = false }
+        if Jam.shared.code == nil { shuffle = true }
+        play(Self.shuffled(l), from: list)
+        if away == nil, Jam.shared.code == nil { ordered = l }
+    }
+    private func reorder(_ q: [Track], _ i: Int) { reordering = true; queue = q; index = i; reordering = false; fresh(); queueChanged(); prefetchAhead() }
+    private func mixUp() {
+        guard let c = current, queue.count > 1 else { return }
+        ordered = queue
+        var rest = queue; rest.remove(at: index)
+        reorder([c] + Self.shuffled(rest, after: [c]), 0)
+    }
+    /// Shuffle off: the list's own order again, on from the song playing. Songs added since stay next, removed ones stay out.
+    private func sortOut() {
+        guard let o = ordered, let c = current else { ordered = nil; return }
+        ordered = nil
+        let here = Set(queue.map(\.id)), was = Set(o.map(\.id)), key = swapped[c.id] ?? c.id
+        var q = o.filter { here.contains($0.id) || $0.id == key }
+        let added = queue.dropFirst(index + 1).filter { !was.contains($0.id) }
+        guard let i = q.firstIndex(where: { $0.id == c.id || $0.id == key }) else { return }
+        q[i] = c; q.insert(contentsOf: added, at: i + 1)
+        reorder(q, i)
+    }
+    /// Repeat all with shuffle: another order each time round, the last songs of this one not first.
+    private func newRound() {
+        guard shuffle, index == 0, queue.count > 2, let c = current else { return }
+        reorder([c] + Self.shuffled(Array(queue.dropFirst()), after: queue.suffix(2) + [c]), 0)
+    }
     private var fadingOut: AVQueuePlayer?
     private var fadeTask: Task<Void, Never>?
 
     /// The song that plays after this one by itself; nil at the end of the queue or with repeat one.
     private func upcoming() -> Int? {
         guard !queue.isEmpty, !repeatOne else { return nil }
-        if shuffle, queue.count > 1 {
-            if let n = shuffleNext, queue.indices.contains(n), n != index { return n }
-            var n = index; while n == index { n = Int.random(in: 0..<queue.count) }
-            shuffleNext = n; return n
-        }
         if index + 1 < queue.count { return index + 1 }
         return repeatAll ? 0 : nil
     }
@@ -538,9 +571,8 @@ final class Player: ObservableObject {
     /// The player already plays song `n`: bring everything else (screens, lock screen, history) up to it.
     private func moveTo(_ n: Int) {
         mixTried = ""
-        shuffleNext = nil
         loadTask?.cancel(); soundWatch?.cancel()
-        index = n
+        let round = n == 0 && index == queue.count - 1; index = n; if round { newRound() }
         guard let t = current else { return }
         streamJob = nil; longId = nil; longSong = nil; streamLoader = nil; retriedId = nil
         time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; loading = false; isPlaying = true; loadingSince = Date()
@@ -672,13 +704,17 @@ final class Player: ObservableObject {
     func play(_ tracks: [Track], at i: Int = 0, from list: PlayedList? = nil) {
         guard !tracks.isEmpty else { return }
         if Jam.shared.steers { Jam.shared.play(tracks, at: i); return }      // a guest in a Jam: it plays there
+        // With shuffle on, the song you tapped plays first and the rest follows shuffled.
+        let whole = tracks; var tracks = tracks, i = max(0, min(i, tracks.count - 1))
+        if shuffle, !mixed, tracks.count > 1 { let c = tracks.remove(at: i); tracks = [c] + Self.shuffled(tracks, after: [c]); i = 0 }
         // Another of your devices has the music: a song you pick here plays there, until you choose this phone (as in Spotify).
         if away != nil, !carConnected {
             queue = tracks; index = max(0, min(i, tracks.count - 1)); time = 0; isPlaying = true; duration = Double(tracks[index].duration)
             Connect.shared.tellQueue(queue, index, time: 0, playing: true, duration: duration, take: true); return
         }
         let picked = Jam.shared.picked()            // songs people added to a Jam stay next, whatever the host puts on
-        source = list ?? PlayedList.of(tracks); sourceIds = source == nil ? [] : Set(tracks.map(\.id))
+        source = list ?? PlayedList.of(whole); sourceIds = source == nil ? [] : Set(tracks.map(\.id))
+        ordered = shuffle ? whole : nil
         queue = tracks; index = max(0, min(i, tracks.count - 1)); radioFor = nil
         if !picked.isEmpty { let c = current?.id; queue.insert(contentsOf: picked.filter { $0.id != c }, at: index + 1) }
         mixFrom = source?.kind == "playlist" ? source?.ref : nil
@@ -688,7 +724,7 @@ final class Player: ObservableObject {
     /// Start a queue at a given song and position (used when playback moves here from another device).
     func play(_ tracks: [Track], at i: Int, from t: Double, playing: Bool) {
         guard !tracks.isEmpty else { return }
-        source = nil; mixFrom = nil
+        source = nil; mixFrom = nil; ordered = nil
         queue = tracks; index = max(0, min(i, tracks.count - 1)); radioFor = nil
         if t > 1, let c = current { resumeAt = (c.id, t) }
         start()
@@ -720,7 +756,7 @@ final class Player: ObservableObject {
     /// Plays a station: its first songs at once, then the similar artists' mixed in between as soon as they're found.
     func playStation(_ seeds: [Track], artist: String, more: @escaping @MainActor () async -> [Track]) {
         guard !seeds.isEmpty else { return }
-        let start = seeds.shuffled(), ids = start.map(\.id)
+        let start = Self.shuffled(seeds), ids = start.map(\.id)
         shuffle = false; radio = true
         play(start, from: PlayedList(kind: "station", ref: artist, title: "\(artist) & Similar Artists", songs: Array(seeds.prefix(30))))
         Task {
@@ -728,7 +764,8 @@ final class Player: ObservableObject {
             // Still this station? (You may have picked something else meanwhile.)
             guard !found.isEmpty, let cur = current, ids.contains(cur.id), queue.count >= ids.count, Array(queue.prefix(ids.count)).map(\.id) == ids else { return }
             let done = Array(queue.prefix(index + 1)), have = Set(done.map(\.id))
-            var own = Array(start.dropFirst(index + 1)), others = found.filter { !have.contains($0.id) && !ids.contains($0.id) }.shuffled(), rest: [Track] = []
+            var own = Array(start.dropFirst(index + 1))
+            var others = Self.shuffled(found.filter { !have.contains($0.id) && !ids.contains($0.id) }), rest: [Track] = []
             while !own.isEmpty || !others.isEmpty {
                 for _ in 0..<2 where !others.isEmpty { rest.append(others.removeFirst()) }
                 if !own.isEmpty { rest.append(own.removeFirst()) }
@@ -766,11 +803,7 @@ final class Player: ObservableObject {
         guard !queue.isEmpty else { return }
         if !auto, Jam.shared.steers { Jam.shared.tell("skip"); return }
         if away != nil { Connect.shared.tell("next"); return }
-        if shuffle, queue.count > 1 {
-            var n = shuffleNext ?? index
-            if n == index || !queue.indices.contains(n) { n = index; while n == index { n = Int.random(in: 0..<queue.count) } }
-            index = n
-        } else if index + 1 < queue.count { index += 1 } else if repeatAll { index = 0 } else { return }
+        if index + 1 < queue.count { index += 1 } else if repeatAll { index = 0; newRound() } else { return }
         start(auto: auto)
     }
     func previous() {
@@ -865,8 +898,8 @@ final class Player: ObservableObject {
         if sleepAtSongEnd { sleepAtSongEnd = false; pause(); return }
         if let p = prepared, fadingOut == nil, player.items().contains(where: { $0 === p.item }) { adoptPrepared(atEnd: false); return }
         if repeatOne { Jam.shared.locally { seek(0) }; player.play(); if let t = current { PlayLog.shared.newPlay(t) }; return }
-        if index + 1 < queue.count || shuffle { next(auto: true) }
-        else if repeatAll, !queue.isEmpty { index = 0; start(auto: true) }
+        if index + 1 < queue.count { next(auto: true) }
+        else if repeatAll, !queue.isEmpty { index = 0; newRound(); start(auto: true) }
         else { isPlaying = false; updateNowPlaying(); ShirActivity.shared.onPlayback() }
     }
 
@@ -880,7 +913,7 @@ final class Player: ObservableObject {
         leaveAway()          // picked on this phone: it plays on this phone
         loadTask?.cancel(); soundWatch?.cancel(); interrupted = false
         if !again { retriedId = nil }
-        finishFade(); prepared = nil; shuffleNext = nil
+        finishFade(); prepared = nil
         player.pause(); player.removeAllItems(); player.actionAtItemEnd = .pause
         time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; isPlaying = false; loading = true; loadingSince = Date()
         Connect.shared.playbackChanged(chosen: chosen)
@@ -1188,8 +1221,7 @@ final class Player: ObservableObject {
     /// Fetches the next two songs in the background so skipping is instant.
     private func prefetchAhead() {
         guard away == nil else { return }
-        // Shuffled, the next song is a picked one, not the one below: without it here there's no change into it, and a wait.
-        let ahead = shuffle ? upcoming().map { [queue[$0]] } ?? [] : Array(queue.dropFirst(index + 1).prefix(2))
+        let ahead = Array(queue.dropFirst(index + 1).prefix(2))
         for t in ahead {
             Task {
                 var id = t.id
@@ -1211,8 +1243,10 @@ final class Player: ObservableObject {
         Task {
             let seed = t.videoType == "video" ? await song(for: t)?.id ?? t.id : t.id
             guard let more = try? await Backend.shared.upNext(seed), !queue.isEmpty else { return }
-            let have = Set(queue.map(\.id))
-            let add = more.filter { $0.videoType != "video" && !have.contains($0.id) && Kosher.shared.ok($0) }.prefix(20)
+            // Not what's in the queue already (also as another recording) nor what you just heard, and no singer on and on.
+            let have = Set(queue.map(\.id)), names = Set(queue.map(\.card.name)), lately = Set(Library.shared.recent.prefix(30).map(\.id))
+            let fit = more.filter { $0.videoType != "video" && !have.contains($0.id) && !names.contains($0.card.name) && Kosher.shared.ok($0) }, new = fit.filter { !lately.contains($0.id) }
+            let l = Array((new.count >= 5 ? new : fit).prefix(20)), add = Shuffle.space(l.map(\.card), after: queue.suffix(3).map(\.card)).map { l[$0] }
             queue.append(contentsOf: add)
             prefetchAhead()
         }
@@ -1261,6 +1295,10 @@ final class Player: ObservableObject {
     }
 }
 
+
+extension Track {
+    var card: Shuffle.Song { Shuffle.Song(id: id, title: title, artists: artists.map(\.name), album: album?.name ?? "") }
+}
 
 /// Only the id of the song that's playing. Views that just need "which song" watch this instead of the
 /// whole Player (whose time ticks twice a second), so lists don't redraw while music plays.

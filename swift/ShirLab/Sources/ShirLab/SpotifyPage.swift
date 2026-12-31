@@ -151,7 +151,7 @@ struct SpPage: View {
             HStack(spacing: 22) {
                 icons
                 Spacer(minLength: 0)
-                Button { player.shuffle = true; player.play(songs.shuffled(), from: from) } label: {
+                Button { player.playShuffled(songs, from: from) } label: {
                     Image(systemName: "shuffle").font(.system(size: 22)).foregroundStyle(player.shuffle && mine ? spGreen : spGray)
                         .overlay(alignment: .bottom) { if player.shuffle && mine { Circle().fill(spGreen).frame(width: 4, height: 4).offset(y: 8) } }
                 }.buttonStyle(Press()).accessibilityLabel("Shuffle")

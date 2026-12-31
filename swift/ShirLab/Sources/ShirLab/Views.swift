@@ -426,7 +426,7 @@ struct AlbumView: View {
                     if !p.year.isEmpty { Text(p.label + " · " + dates.text(realId, p)).font(.caption).foregroundStyle(.secondary) }
                     HStack {
                         Button { Player.shared.play(songs) } label: { Label("Play", systemImage: "play.fill").labelStyle(.titleAndIcon).padding(.horizontal, 6) }.buttonStyle(.borderedProminent)
-                        Button { Player.shared.play(songs.shuffled()) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
+                        Button { Player.shared.playShuffled(songs) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
                         Button { songs.forEach { Library.shared.download($0) } } label: { Image(systemName: "arrow.down.circle") }.buttonStyle(.bordered)
                     }.disabled(songs.isEmpty)
                     VStack(alignment: .leading, spacing: 8) {
@@ -496,7 +496,7 @@ struct TrackListView: View {
             if !list.isEmpty {
                 HStack {
                     Button { Player.shared.play(list) } label: { Label("Play", systemImage: "play.fill").labelStyle(.titleAndIcon).padding(.horizontal, 6) }.buttonStyle(.borderedProminent)
-                    Button { Player.shared.play(list.shuffled()) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
+                    Button { Player.shared.playShuffled(list) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
                 }
             }
             ForEach(Array(list.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: list, i: i).id(t.id) }
@@ -518,7 +518,7 @@ struct PlaylistView: View {
                 if !p.tracks.isEmpty {
                     HStack {
                         Button { Player.shared.play(p.tracks) } label: { Label("Play", systemImage: "play.fill").labelStyle(.titleAndIcon).padding(.horizontal, 6) }.buttonStyle(.borderedProminent)
-                        Button { Player.shared.play(p.tracks.shuffled()) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
+                        Button { Player.shared.playShuffled(p.tracks) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
                         Button { p.tracks.forEach(lib.download) } label: { Image(systemName: "arrow.down.circle") }.buttonStyle(.bordered)
                     }
                 }
@@ -1146,7 +1146,7 @@ struct HomeView: View {
             .modifier(PullUpRefresh { await k.refreshNow() })
             // Shuffle button, like the original's floating shuffle
             if let h = k.home, !h.quickPicks.isEmpty {
-                Button { Player.shared.play(h.quickPicks.filter(k.okSong).map(Kosher.track).shuffled()) } label: {
+                Button { Player.shared.playShuffled(h.quickPicks.filter(k.okSong).map(Kosher.track)) } label: {
                     Image(systemName: "shuffle").font(.system(size: 24, weight: .bold))
                         .frame(width: 64, height: 64)
                         .background(th.container, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -1223,7 +1223,7 @@ struct ThemeView: View {
             if !songs.isEmpty {
                 HStack {
                     Button { Player.shared.play(songs) } label: { Label("Play", systemImage: "play.fill").labelStyle(.titleAndIcon).padding(.horizontal, 6) }.buttonStyle(.borderedProminent)
-                    Button { Player.shared.play(songs.shuffled()) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
+                    Button { Player.shared.playShuffled(songs) } label: { Image(systemName: "shuffle") }.buttonStyle(.bordered)
                 }.listRowBackground(Color.clear)
             }
             ForEach(Array(songs.enumerated()), id: \.offset) { i, t in TrackRow(t: t, list: songs, i: i).id(t.id).listRowBackground(Color.clear) }

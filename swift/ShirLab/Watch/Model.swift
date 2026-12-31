@@ -11,6 +11,7 @@ struct Song: Codable, Hashable, Identifiable {
     }
     init(id: String, title: String, artist: String, art: String, dur: Int) { self.id = id; self.title = title; self.artist = artist; self.art = art; self.dur = dur }
 }
+extension Song { var card: Shuffle.Song { Shuffle.Song(id: id, title: title, artists: artist.components(separatedBy: ", "), album: albumName ?? "") } }
 struct SongList: Codable, Hashable, Identifiable {
     var key: String, title: String, count: Int, art: String
     var id: String { key }

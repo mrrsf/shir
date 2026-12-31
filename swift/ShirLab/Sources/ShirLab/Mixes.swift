@@ -423,7 +423,7 @@ struct SpMixCard: View {
         }.buttonStyle(Press())
         .contextMenu {
             Button { Player.shared.play(m.songs) } label: { Label("Play", systemImage: "play.fill") }
-            Button { Player.shared.shuffle = true; Player.shared.play(m.songs.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle") }
+            Button { Player.shared.playShuffled(m.songs) } label: { Label("Shuffle", systemImage: "shuffle") }
         }
     }
 }

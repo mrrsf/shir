@@ -393,7 +393,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
     private func shuffleRow(_ list: [Track]) -> CPListItem {
         tileRow("Shuffle play", nil, "shuffle", [Self.green], arrow: false) { [weak self] in
             guard let self, !list.isEmpty else { return }
-            self.p.shuffle = true; self.p.play(list.shuffled()); self.showNowPlaying()
+            self.p.playShuffled(list); self.showNowPlaying()
         }
     }
     private func songItem(_ list: [Track], _ i: Int, detail: String? = nil, into f: inout Filled) -> CPListItem {
@@ -1038,7 +1038,7 @@ final class CarApp: NSObject, CPNowPlayingTemplateObserver {
         if q.indices.contains(i) {
             f.sections.append(CPListSection(items: [item(i)], header: "Now playing", sectionIndexTitle: nil))
             let next = (i + 1..<max(i + 1, min(q.count, i + 100))).map(item)
-            if !next.isEmpty { f.sections.append(CPListSection(items: next, header: p.shuffle ? "In this queue (shuffled)" : "Next up", sectionIndexTitle: nil)) }
+            if !next.isEmpty { f.sections.append(CPListSection(items: next, header: "Next up", sectionIndexTitle: nil)) }
         }
         push("Queue", f, empty: "Your queue is empty")
     }

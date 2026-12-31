@@ -12,7 +12,7 @@ struct PlaylistHold: ViewModifier {
             .contextMenu {
                 if !p.tracks.isEmpty {
                     Button { Player.shared.play(p.tracks.filter(Kosher.shared.ok)) } label: { Label("Play", systemImage: "play.fill") }
-                    Button { Player.shared.play(p.tracks.filter(Kosher.shared.ok).shuffled()) } label: { Label("Shuffle", systemImage: "shuffle") }
+                    Button { Player.shared.playShuffled(p.tracks.filter(Kosher.shared.ok)) } label: { Label("Shuffle", systemImage: "shuffle") }
                     Button { p.tracks.forEach(Library.shared.download) } label: { Label("Download", systemImage: "arrow.down.circle") }
                 }
                 Button { name = p.name; renaming = true } label: { Label("Rename", systemImage: "pencil") }

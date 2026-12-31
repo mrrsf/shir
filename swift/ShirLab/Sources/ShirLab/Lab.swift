@@ -138,6 +138,15 @@ import SwiftUI
                 if let r = c.remote { c.playHere(from: r) }; phone(true); await wait(0.5); say("a late report from B doesn't take it back", p.away == nil && c.active?.id == c.me)
                 p.next(); await wait(0.3); say("nor does the next song", p.away == nil && c.active?.id == c.me)
                 c.apply("put", "{\"path\":\"/commands/\(c.me)\",\"data\":{\"cmd\":\"pause\",\"at\":\(srvNow()),\"from\":\"b\"}}"); await wait(0.3); say("paused from B: still this phone's", !p.isPlaying && p.away == nil)
+                // Shuffle: every song once, the list's own order again afterwards.
+                let sl = (0..<30).map { song("shufflesong\($0)", "Shuffle \($0)", "Singer \($0 % 5)", 100) }, ids = sl.map(\.id); p.radio = false; p.repeatAll = false; p.repeatOne = false
+                p.playShuffled(sl); say("shuffled: all of them, in another order", p.shuffle && Set(p.queue.map(\.id)) == Set(ids) && p.queue.map(\.id) != ids)
+                var got = [p.current?.id ?? ""]; for _ in 0..<29 { p.next(); got.append(p.current?.id ?? "") }; say("each song played once", Set(got).count == 30)
+                let end = p.current?.id; p.next(); say("then it's over", p.current?.id == end)
+                say("no singer twice running", !zip(p.queue, p.queue.dropFirst()).contains { $0.artistLine == $1.artistLine })
+                p.play(sl, at: 7); say("a song tapped comes first", p.current?.id == ids[7] && Set(p.queue.map(\.id)).count == 30 && p.index == 0)
+                p.next(); let cur = p.current?.id; p.shuffle = false; say("off: the list's order, same song", p.queue.map(\.id) == ids && p.current?.id == cur)
+                p.shuffle = true; say("on again: same song", p.current?.id == cur && p.queue.count == 30 && p.queue.map(\.id) != ids); p.shuffle = false
                 print("LAB DONE"); return
             }
             if args.contains("-mix") {        // one made-up song into another: the page, and the change really played

@@ -852,7 +852,7 @@ struct SpUpNextCard: View {
     @ObservedObject var p = Player.shared
     let open: () -> Void
     var body: some View {
-        if p.queue.indices.contains(p.index + 1), !p.shuffle {
+        if p.queue.indices.contains(p.index + 1) {
             let t = p.queue[p.index + 1]
             VStack(alignment: .leading, spacing: 14) {
                 HStack {

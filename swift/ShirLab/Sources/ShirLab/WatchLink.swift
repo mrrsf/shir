@@ -107,7 +107,7 @@ import WatchConnectivity
         case "playList":
             let l = songs(key)
             guard !l.isEmpty else { break }
-            if m["shuffled"] as? Bool == true { p.shuffle = true; p.play(l.shuffled()) }
+            if m["shuffled"] as? Bool == true { p.playShuffled(l) }
             else if key == "queue", let i = p.queue.firstIndex(where: { $0.id == id }) { p.jump(to: i) }
             else { p.play(l, at: l.firstIndex { $0.id == id } ?? 0) }
         case "take":        // what the Watch is playing, moved here (works even when Shir wasn't open)
