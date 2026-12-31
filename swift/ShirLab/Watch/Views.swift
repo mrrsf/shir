@@ -7,7 +7,7 @@ let green = Color(red: 0.11, green: 0.73, blue: 0.33)
     init() {
         _ = Watch.shared; _ = Cloud.shared; Phone.shared.start()
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-connecttest") { Watch.shared.connectTest() } else if Cloud.testing { Watch.shared.playTest() }
+        if ProcessInfo.processInfo.arguments.contains("-connecttest") { Watch.shared.connectTest() } else if ProcessInfo.processInfo.arguments.contains("-musictest") { Watch.shared.musicTest() } else if Cloud.testing { Watch.shared.playTest() }
         #endif
     }
     var body: some Scene { WindowGroup { Root() } }

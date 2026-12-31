@@ -161,7 +161,7 @@ struct GateScreen: View {
                 do { if try await gate.whatsAppArrived() { return } } catch let e as Gate.Trouble { gate.note = e.text; return } catch {} }
         }
     }
-    private func whatsApp() { way = "whatsapp"; link = nil; Task { link = await gate.whatsAppLink(); if link == nil { gate.note = "WhatsApp checking can't be reached right now. Try again later."; way = "" } } }
+    private func whatsApp() { way = "whatsapp"; link = nil; Task { link = await gate.whatsAppLink(); if link == nil { gate.note = "WhatsApp isn't available right now. Use your passkey or a text."; way = "" } } }
     private func main(_ t: String, _ f: @escaping () -> Void) -> some View { Button(action: f) { Text(t).bold().frame(maxWidth: 300).frame(height: 52).background(tint, in: Capsule()).foregroundStyle(.black) }.buttonStyle(.plain).disabled(gate.busy) }
 }
 /// Asked once: a passkey instead of codes.

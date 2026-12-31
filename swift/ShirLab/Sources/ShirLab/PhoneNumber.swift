@@ -65,7 +65,7 @@ struct PhoneSheet: View {
     private func startWhatsApp() async {
         note = nil; link = nil
         do { link = try await acct.whatsAppStart() }
-        catch { note = "WhatsApp checking can't be reached right now. Try mobile data instead of Wi-Fi, or try again later." }
+        catch { note = "WhatsApp isn't available right now. A text works again tomorrow, and you can carry on without a number until then." }
     }
     private func save(_ number: String) {
         guard !saving else { return }
