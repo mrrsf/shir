@@ -29,7 +29,10 @@ enum SameArtist {
     static func same(_ a: String, _ b: String) -> Bool? {
         let x = norm(a), y = norm(b)
         guard !x.isEmpty, !y.isEmpty else { return nil }
-        if (" " + x + " ").contains(" " + y + " ") || (" " + y + " ").contains(" " + x + " ") { return true }
+        if x == y { return true }
+        let short = x.count < y.count ? x : y, long = x.count < y.count ? y : x
+        // One word inside a longer name proves nothing: "TAI" isn't Chibana Tai. It could still be him (Akiva, Akiva Turgeman): unsure.
+        if (" " + long + " ").contains(" " + short + " ") { return short.contains(" ") ? true : nil }
         let p = sound(a), q = sound(b), cross = hebrew(a) != hebrew(b)
         if p == q, p.count >= (cross ? 2 : 4) { return true }
         // English v and w can be ב or a silent-looking ו, and h can be ח or ה: try each.

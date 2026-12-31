@@ -9,7 +9,15 @@ import SwiftUI
     static let shared = Sing()
     @Published private(set) var on = false
     /// How loud the singer is: 0 = gone, 1 = as recorded.
-    @Published var level: Double = 0 { didSet { if on { SingTap.level.pointee = Float(level) } } }
+    @Published var level: Double = 0 { didSet {
+        guard on else { return }
+        if !far { SingTap.level.pointee = Float(level); return }
+        guard !hearing, level != oldValue else { return }
+        sending?.cancel(); sending = Task { try? await Task.sleep(nanoseconds: 150_000_000); if !Task.isCancelled, far { Connect.shared.tell("sing", time: level) } }
+    } }
+    /// The music comes out of another of your phones: Sing works there, and the button here controls it.
+    private(set) var far = false
+    private var hearing = false, sending: Task<Void, Never>?, waited = 0.0, tries = 0
     /// Shown under the seek bar.
     @Published private(set) var note = ""
     /// What's been set up for a song in line.
@@ -19,8 +27,32 @@ import SwiftUI
     private var recent: (path: String, remover: VoiceRemover)?
     private var timer: Timer?
 
-    func toggle() { on ? turnOff() : turnOn() }
+    func toggle() {
+        guard let a = Player.shared.away else { if far { clear() }; on ? turnOff() : turnOn(); return }
+        // A Watch, an Android phone, an older Shir or a Jam's host can't be asked.
+        guard Connect.shared.remote?.v != nil, a.id != Player.jam else {
+            on.toggle(); far = on; note = on ? "Sing works only on the phone that plays" : ""
+            if on { Task { try? await Task.sleep(nanoseconds: 3_500_000_000); if far { clear() } } }
+            return
+        }
+        let go = !on; hearing = true; far = go; on = go; level = 0; note = go ? Self.wait : ""; hearing = false
+        Connect.shared.tell("sing", time: go ? 0 : -1)
+    }
+    private func clear() { sending?.cancel(); hearing = true; far = false; on = false; note = ""; hearing = false }
+    /// What Sing does on the phone that plays, shown here. nil: nothing plays elsewhere any more.
+    func mirror(_ s: Connect.PlayState?, there: Bool) {
+        guard there, let s, let l = s.sing else { if far, !(there && s?.sing == nil && note.hasPrefix("Sing works")) { clear() }; if there, on, !far { turnOff() }; return }
+        if on, !far { turnOff() }
+        hearing = true; far = true; on = true; if sending == nil || sending?.isCancelled == true || abs(level - l) > 0.3 { level = l }
+        let n = s.singNote ?? "Sing"; if note != n { note = n }; hearing = false
+    }
+    /// Asked by another of your phones. Below 0: off.
+    func asked(_ l: Double) {
+        if l < 0 { if on { turnOff() } } else { if !on { turnOn() }; level = min(1, l) }
+        Connect.shared.playbackChanged()
+    }
     private func turnOn() {
+        waited = 0; tries = 0
         on = true; note = Self.wait
         level = 0                              // always starts with the singer gone, wherever the slider was left
         for i in (setups.keyEnumerator().allObjects as? [AVPlayerItem]) ?? [] where setups.object(forKey: i)?.tap == nil { setups.removeObject(forKey: i) }   // try those again
@@ -43,7 +75,7 @@ import SwiftUI
     }
     /// Every song in line gets it while Sing is on (called as the song plays, so the next ones have it too).
     func keep(_ items: [AVPlayerItem]) {
-        guard on else { return }
+        guard on, !far else { return }
         for item in items where setups.object(forKey: item) == nil {
             let s = Setup(); setups.setObject(s, forKey: item)
             let playing = item === Player.shared.player.currentItem
@@ -98,12 +130,31 @@ import SwiftUI
         recent = (file.path, r)
         return r
     }
+    /// "Getting ready…" for too long: a second try from the start, then it says so instead of waiting for ever.
+    private func watch() {
+        let p = Player.shared
+        guard note == Self.wait, p.isPlaying, !p.loading else { if note != Self.wait { waited = 0; tries = 0 }; return }
+        waited += 0.25
+        let item = p.player.currentItem, s = item.flatMap { setups.object(forKey: $0) }
+        // A song that's still downloading may take longer; there Sing waits for the whole file.
+        guard waited >= ((item?.asset as? AVURLAsset)?.url.isFileURL == true ? 12 : 40) else { return }
+        waited = 0; tries += 1
+        let r = s?.tap?.remover
+        Backend.shared.addLog("sing: nothing yet (try \(tries)): item \(((item?.asset as? AVURLAsset)?.url.scheme) ?? "none"), setup \(s == nil ? "no" : "yes"), tap \(s?.tap == nil ? "no" : "yes") [\(s?.tap?.format ?? "-")], mix \(item?.audioMix == nil ? "no" : "yes"), at \(r?.playhead ?? -1), first piece \(r?.firstAfter ?? -1), \(r?.failed ?? "no error")")
+        if tries < 2 {
+            recent = nil; if let item { item.audioMix = nil; setups.removeObject(forKey: item) }
+            keep(p.player.items())
+        } else if let item {
+            let f = s ?? Setup(); f.problem = "no answer"; setups.setObject(f, forKey: item)
+        } else { note = "Sing isn't available for this one" }
+    }
     private func check() {
+        watch()
         guard let item = Player.shared.player.currentItem, let s = setups.object(forKey: item) else { return }
         let new: String
         if s.problem != nil || s.tap?.remover.failed != nil { new = Player.shared.videoOn ? "Switch to the song to sing" : "Sing isn't available for this one" }
         else if let t = s.tap, t.working || !Player.shared.isPlaying { new = "Sing" } else { new = Self.wait }
-        if new != note { note = new }
+        if new != note { note = new; Connect.shared.playbackChanged() }
         guard let t = s.tap else { return }
         if !s.logged, let f = t.remover.failed { s.logged = true; Backend.shared.addLog("sing: failed: \(f)") }
         if !s.logged, let f = t.remover.firstAfter, !t.format.isEmpty {

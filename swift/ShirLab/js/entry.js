@@ -323,11 +323,16 @@ function sameSong(gotTitle, gotArtist, gotDur, title, artist, dur) {
   // Without a singer to compare there's nothing to tell two songs of one name apart: TAI's "Eternal" got a stranger's filthy
   // "Eternal …" of the same length, because this used to be skipped when the singer wasn't known.
   const names = (artist || '').split(/\s*(?:,|&| x | and )\s*/i).map(lnorm).filter(Boolean), ga = lnorm(gotArtist);
-  if (!names.length || !ga || !names.some(n => within1(ga, n))) return false;
+  if (!names.length || !ga) return false;
+  const theirs = (gotArtist || '').split(/\s*(?:,|&|\/|\bfeat\.?|\bft\.?| x | and | with )\s*/i).map(lnorm).filter(Boolean);
+  // One word inside a longer name proves nothing ("TAI" isn't Chibana Tai): then only the very same title and length will do.
+  const sure = names.some(n => ga === n || theirs.includes(n) || theirs.some(x => within1(x, n) && (x.length < n.length ? x : n).includes(' ')));
+  if (!sure && !names.some(n => within1(ga, n))) return false;
   if (crudeName.test(gotTitle + ' ' + gotArtist)) return false;
   const t1 = lnorm(cleanT(gotTitle)), t2 = lnorm(cleanT(title));
   if (!t1 || !t2) return false;
   const off = dur && gotDur ? Math.abs(gotDur - dur) : null;
+  if (!sure) return noBrackets(gotTitle) === noBrackets(title) && off !== null && off <= 1.5;
   if (t1 === t2 || (noBrackets(gotTitle) && noBrackets(gotTitle) === noBrackets(title))) return off === null || off <= 6;
   return within1(t1, t2) && off !== null && off <= 2;      // one title inside the other: only at the same length
 }
@@ -406,7 +411,7 @@ async function lyricsOptions(title, artist, dur) {
   const bare = cleanT(title).replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '').trim();
   const want = lnorm(bare), me = lnorm(artist || '');
   if (want.length < 2) return [];
-  const sameTitle = (t) => { const g = lnorm(cleanT(t || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '')); return g && (g === want || g.includes(want) || want.includes(g)); };
+  const sameTitle = (t) => { const g = lnorm(cleanT(t || '').replace(/\s*[\(\[][^\)\]]*[\)\]]/g, '')); return !!g && g === want; };
   const out = [], seen = new Set();
   const add = (o) => { const k = o.source + '|' + o.id; if (!seen.has(k)) { seen.add(k); out.push(o); } };
   await Promise.all([

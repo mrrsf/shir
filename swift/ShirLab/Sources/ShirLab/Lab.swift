@@ -80,7 +80,7 @@ import SwiftUI
                 let q = String(data: (try? JSONEncoder().encode(l)) ?? Data(), encoding: .utf8) ?? "[]", by = l.indices.map { $0 % 2 == 1 ? "\"Lab\"" : "\"\"" }.joined(separator: ","), who = l.indices.map { $0 % 2 == 1 ? "\"lab\"" : "\"\"" }.joined(separator: ",")
                 func state(_ i: Int, _ t: Double, _ on: Bool) -> String { "{\"queue\":\(q),\"index\":\(i),\"time\":\(t),\"at\":\(at()),\"isPlaying\":\(on),\"duration\":\(l[i].duration),\"by\":[\(by)],\"who\":[\(who)]}" }
                 func info(_ c: Bool) -> String { "{\"host\":\"h\",\"hostName\":\"Sarah Levi\",\"together\":false,\"control\":\(c),\"seen\":\(at()),\"v\":2}" }
-                func put(_ path: String, _ d: String) { Jam.shared.lab("{\"path\":\"\(path)\",\"data\":\(d)}") }
+                @MainActor func put(_ path: String, _ d: String) { Jam.shared.lab("{\"path\":\"\(path)\",\"data\":\(d)}") }
                 func shot(_ n: String) async { await wait(1.5); print("SHOT", n); fflush(stdout); await wait(7) }
                 let p = Player.shared, j = Jam.shared
                 @MainActor func say(_ n: String, _ ok: Bool) { print("LAB JAM", ok ? "ok " : "BAD", n, "|", p.current?.title ?? "-", String(format: "%.1f", p.time), p.isPlaying, p.away?.name ?? "here", j.asked, p.queue.count); fflush(stdout) }
@@ -129,8 +129,8 @@ import SwiftUI
                 p.play([song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)]); await wait(0.2); say("a song picked here plays there", c.lastSent == "take" && p.away != nil && p.current?.title == "Evergreen")
                 if let r = c.remote { c.playHere(from: r) }; await wait(0.3); say("this phone chosen: it plays here", p.away == nil && p.here && c.active?.id == c.me)
                 // Another phone of the same account, which goes by "active".
-                func phone(_ on: Bool) { c.apply("put", "{\"path\":\"/devices/b\",\"data\":{\"id\":\"b\",\"name\":\"Phone B\",\"model\":\"iPhone\",\"lastSeen\":\(srvNow()),\"v\":2,\"state\":\(state(0, 10, on))}}") }
-                func gives(_ id: String, _ t: Double) { c.apply("put", "{\"path\":\"/active\",\"data\":{\"id\":\"\(id)\",\"at\":\(srvNow() + t)}}") }
+                @MainActor func phone(_ on: Bool) { c.apply("put", "{\"path\":\"/devices/b\",\"data\":{\"id\":\"b\",\"name\":\"Phone B\",\"model\":\"iPhone\",\"lastSeen\":\(srvNow()),\"v\":2,\"state\":\(state(0, 10, on))}}") }
+                @MainActor func gives(_ id: String, _ t: Double) { c.apply("put", "{\"path\":\"/active\",\"data\":{\"id\":\"\(id)\",\"at\":\(srvNow() + t)}}") }
                 phone(false); await wait(0.3); if let b = c.devices.first(where: { $0.id == "b" }) { c.transfer(to: b) }; await wait(0.3); say("plays on until B has it", p.here && c.moving == "b" && c.lastSent == "take")
                 phone(true); gives("b", 0); await wait(0.5); say("B has it, silent here", !p.isPlaying == false && p.away?.name == "Phone B" && c.moving == nil && !p.here)
                 gives(c.me, -60000); await wait(0.3); say("old news changes nothing", p.away?.name == "Phone B" && c.active?.id == "b")

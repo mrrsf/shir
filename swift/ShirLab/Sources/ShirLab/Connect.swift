@@ -28,6 +28,7 @@ final class Connect: ObservableObject {
         var isPlaying: Bool
         var duration: Double
         var shuffle: Bool? = nil      // (older versions don't say)
+        var sing: Double? = nil, singNote: String? = nil      // Sing on: how loud the singer is, and what it says
         var again: Int? = nil         // repeat: 0 off, 1 everything, 2 this song
         var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
         /// Where the song is now, counting the time since the report.
@@ -178,8 +179,9 @@ final class Connect: ObservableObject {
         guard p.away == nil, p.current != nil else { return nil }          // what's playing on another device is that device's to tell
         // Only send the songs around the current one (keeps it small).
         let lo = max(0, p.index - 5), hi = min(p.queue.count, p.index + 50)
+        let sing = Sing.shared.on && !Sing.shared.far
         return PlayState(queue: Array(p.queue[lo..<hi]), index: p.index - lo, time: p.time,
-                         at: srvNow(), isPlaying: p.here, duration: p.duration, shuffle: p.shuffle, again: p.repeatOne ? 2 : p.repeatAll ? 1 : 0)
+                         at: srvNow(), isPlaying: p.here, duration: p.duration, shuffle: p.shuffle, sing: sing ? Sing.shared.level : nil, singNote: sing && Sing.shared.note != "Sing" ? Sing.shared.note : nil, again: p.repeatOne ? 2 : p.repeatAll ? 1 : 0)
     }
     private func report(gone: Bool = false) async {
         guard let uid = Account.shared.uid else { return }
@@ -238,6 +240,7 @@ final class Connect: ObservableObject {
             case "resume": s.at = c.at; s.isPlaying = true
             case "seek": s.time = time ?? s.time; s.at = c.at
             case "shuffle": s.shuffle = time == 1
+            case "sing": s.sing = (time ?? -1) < 0 ? nil : time; if s.sing == nil { s.singNote = nil } else if devices[i].state?.sing == nil { s.singNote = Sing.wait }
             case "repeat": s.again = Int(time ?? 0)
             case "take", "queue": if let n = state { s = n }
             default: break
@@ -277,6 +280,7 @@ final class Connect: ObservableObject {
         case "next": p.next()
         case "previous": p.previous()
         case "seek": if let t = c.time { p.seek(t) }
+        case "sing": Sing.shared.asked(c.time ?? -1)
         case "shuffle": p.shuffle = c.time == 1; playbackChanged()
         case "repeat": p.repeatOne = c.time == 2; p.repeatAll = c.time == 1; playbackChanged()
         case "queue": if let s = c.state, let cur = p.current, let i = s.queue.firstIndex(where: { $0.id == cur.id }) { p.queue = Array(p.queue.prefix(p.index)) + s.queue[i...]; playbackChanged() }
