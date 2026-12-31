@@ -8,13 +8,14 @@ struct DevicesSheet: View {
     var body: some View {
         NavigationStack {
             List {
-                if Jam.shared.ready { Section(footer: Text("Friends add songs to your queue from their own phones.")) {
-                    Button { dismiss(); Task { try? await Task.sleep(nanoseconds: 450_000_000); Jam.shared.open = true } } label: {
+                if Jam.shared.ready { Section(footer: Text("Friends choose the music from their own phones.")) {
+                    Button { dismiss(); Task { try? await Task.sleep(nanoseconds: 450_000_000); Jam.shared.show() } } label: {
                         Label(Jam.shared.code == nil ? "Start or join a Jam" : "Open the Jam", systemImage: "dot.radiowaves.left.and.right").font(.body.weight(.semibold))
                     }
                 } }
+                if let t = c.trouble { Section { Label(t, systemImage: "exclamationmark.circle").font(.footnote) } }
                 Section {
-                    row(icon: "iphone", name: c.myName, detail: p.here ? (p.current?.title ?? "Playing") : "This device", on: p.away == nil) {
+                    row(icon: "iphone", name: c.myName, detail: p.here ? (p.current?.title ?? "Playing") : "This device", on: p.away == nil && c.moving == nil) {
                         if let r = c.remote { c.playHere(from: r) }
                         dismiss()
                     }
@@ -28,12 +29,13 @@ struct DevicesSheet: View {
                     ForEach(online) { d in
                         let playing = d.state?.isPlaying == true
                         row(icon: deviceIcon(d), name: d.name,
-                            detail: playing ? "Playing " + (d.state?.current?.title ?? "") : "Available", on: c.remote?.id == d.id) {
-                            if c.remote?.id == d.id { p.toggle() }
+                            detail: c.moving == d.id ? "Connecting…" : playing ? "Playing " + (d.state?.current?.title ?? "") : "Available", on: c.remote?.id == d.id) {
+                            // Already the one: nothing changes, it only goes on if it was paused.
+                            if c.remote?.id == d.id { if !p.isPlaying { p.toggle() } }
                             else if p.here { c.transfer(to: d) }
                             else if let r = c.remote { c.move(from: r, to: d) }
-                            else if p.current != nil { c.transfer(to: d) } else if d.state != nil { c.send(playing ? "pause" : "resume", to: d.id) }
-                            dismiss()
+                            else if p.current != nil { c.transfer(to: d) } else if d.state != nil { c.send("resume", to: d.id) }
+                            if c.moving == nil { dismiss() }        // otherwise when the other one has it
                         }
                     }
                 }
@@ -42,7 +44,8 @@ struct DevicesSheet: View {
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
-        .onAppear { c.start() }
+        .onAppear { c.start(); c.trouble = nil }
+        .onChange(of: c.moving) { was, now in if was != nil, now == nil, c.trouble == nil { dismiss() } }
     }
     func row(icon: String, name: String, detail: String, on: Bool, _ tap: @escaping () -> Void) -> some View {
         Button(action: tap) {

@@ -316,7 +316,7 @@ struct SpotifyMini: View {
                     Artwork(url: t.art, size: 40).clipShape(RoundedRectangle(cornerRadius: 4))
                     VStack(alignment: .leading, spacing: 1) {
                         Text(t.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
-                        if let a = p.away { AwayLabel(away: a) } else { Text(p.loading ? "Loading…" : (p.error ?? t.artistLine)).font(.caption).foregroundStyle(.white.opacity(0.7)).lineLimit(1) }
+                        MiniLine(t: t)
                     }
                     Spacer(minLength: 4)
                     Button { lib.toggleLike(t) } label: {
@@ -348,6 +348,10 @@ struct SpotifyPlayer: View {
     @ObservedObject var p = Player.shared
     @ObservedObject var lib = Library.shared
     @ObservedObject var th = Theme.shared
+    @ObservedObject var jam = Jam.shared
+    @LabState private var showJam = false
+    /// In a Jam the queue is everybody's, and it lives on the Jam's page.
+    func openQueue() { if jam.code != nil { showJam = true } else { withAnimation { showQueue = true } } }
     @Environment(\.dismiss) private var dismiss
     @LabState private var showQueue = false
     @LabState private var editingQueue = false
@@ -395,7 +399,7 @@ struct SpotifyPlayer: View {
             if !showLyrics && !showQueue && p.current != nil {
                 VStack(spacing: 14) {
                     SpLyricsCard { withAnimation { showLyrics = true } }
-                    SpUpNextCard { withAnimation { showQueue = true } }
+                    SpUpNextCard { openQueue() }
                 }.padding(.top, 8).padding(.bottom, 40)
             }
             }
@@ -412,6 +416,8 @@ struct SpotifyPlayer: View {
             }
             .overlay(alignment: .top) { if pinned, !showLyrics, !showQueue, let t = p.current { pinnedBar(t).transition(.opacity) } }
         }
+        .sheet(isPresented: $showJam) { JamSheet() }
+        .onChange(of: jam.code) { _, c in if c != nil { showQueue = false; editingQueue = false } }
         .onChange(of: showLyrics || showQueue, initial: true) { _, v in PlayerDrag.shared.inList = v }
         .background(LinearGradient(colors: showLyrics ? [th.lyricsColor, th.lyricsColor] : [th.artColor, Color(red: 0.07, green: 0.07, blue: 0.07)], startPoint: .top, endPoint: .bottom).ignoresSafeArea())
         .preferredColorScheme(.dark)
@@ -424,12 +430,22 @@ struct SpotifyPlayer: View {
     /// them. The touch areas are 44 pt, but the icons line up with the edges of everything below.
     @ViewBuilder func header(rail: Bool) -> some View {
         ZStack {
-            VStack(spacing: 1) {
+            if jam.code != nil {
+                Button { showJam = true } label: {
+                    HStack(spacing: 8) {
+                        JamFaces(size: 24, most: 3)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(jam.title).font(.system(size: 14, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+                            if !rail { Text(jam.note ?? (jam.hosting ? "Playing from this phone" : jam.hear ? "Playing here too" : "Playing from \(jam.hostFirst)’s phone")).font(.system(size: 11, weight: .semibold)).foregroundStyle(jamMint).lineLimit(1) }
+                        }
+                    }
+                }.buttonStyle(Press()).accessibilityLabel("Open the Jam").padding(.horizontal, 48)
+            } else { VStack(spacing: 1) {
                 if !rail { Text("PLAYING FROM ARTIST").font(.system(size: 10, weight: .semibold)).tracking(1).foregroundStyle(.white.opacity(0.8)) }
                 Text((rail ? p.current?.album?.name : nil) ?? p.current?.artists.first?.name ?? "").font(rail ? .system(size: 16, weight: .bold) : .subheadline.weight(.bold)).lineLimit(1)
                     .onTapGesture { if let t = p.current { Nav.shared.openArtist(of: t) } }
             }
-            .padding(.horizontal, 48)
+            .padding(.horizontal, 48) }
             HStack {
                 Button { if let onClose { onClose() } else { dismiss() } } label: {
                     Image(systemName: "chevron.down").font(.system(size: 21, weight: .semibold)).frame(width: 44, height: 44, alignment: .leading)
@@ -438,7 +454,7 @@ struct SpotifyPlayer: View {
                 Button { sheetFor = p.current } label: {
                     Image(systemName: "ellipsis").font(.system(size: 21, weight: .bold)).frame(width: 44, height: 44, alignment: .trailing)
                 }.buttonStyle(Press()).accessibilityLabel("More")
-                    .trackSheet($sheetFor, beside: onClose != nil ? .leading : nil, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { withAnimation { showQueue = true } })
+                    .trackSheet($sheetFor, beside: onClose != nil ? .leading : nil, onLyrics: { withAnimation { showLyrics = true } }, onQueue: { openQueue() })
             }
         }
         .foregroundStyle(.white).padding(.top, rail ? 14 : onClose != nil ? 20 : 8).padding(.bottom, 4)
@@ -483,7 +499,7 @@ struct SpotifyPlayer: View {
                         HStack(spacing: 18) { if p.away == nil { AirPlayButton().frame(width: 30, height: 30) }; DevicesButton(named: true) }
                         Spacer()
                         ShareLink(item: songLink(t.id)) { Image(systemName: "square.and.arrow.up").font(.system(size: 18)) }
-                        Button { withAnimation { showQueue = true } } label: { Image(systemName: "list.bullet").font(.system(size: 18)) }.buttonStyle(Press())
+                        Button { openQueue() } label: { Image(systemName: "list.bullet").font(.system(size: 18)) }.buttonStyle(Press())
                     }.foregroundStyle(.white).padding(.top, 18)
     }
     func pinnedBar(_ t: Track) -> some View {

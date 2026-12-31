@@ -17,7 +17,7 @@ final class Player: ObservableObject {
     var time: Double { get { clock.time } set { clock.time = newValue } }
     @Published var duration: Double = 0
     @Published var error: String?
-    @Published var shuffle = false { didSet { if away != nil, !taking, shuffle != oldValue { Connect.shared.tell("shuffle", time: shuffle ? 1 : 0) } } }
+    @Published var shuffle = false { didSet { if Jam.shared.code != nil, !taking { if shuffle { Jam.shared.settleShuffle() }; return }; if away != nil, !taking, shuffle != oldValue { Connect.shared.tell("shuffle", time: shuffle ? 1 : 0) } } }
     @Published var repeatOne = false
     @Published var repeatAll = false   // play the whole queue again from the top
 
@@ -31,19 +31,64 @@ final class Player: ObservableObject {
     var here: Bool { away == nil && (isPlaying || loading) }
     /// Shows what `d` plays; nil: nobody else plays any more. The song then stays, paused, and play carries on from there on this phone.
     func mirror(_ d: Connect.Device?) {
-        guard let d, let s = d.state, let t = s.current, !here, Jam.shared.code == nil else {
+        if Jam.shared.guest { return }          // the player is the Jam's
+        guard let d, let s = d.state, let t = s.current, !here else {
             guard away != nil, d == nil || here else { return }
             leaveAway(); isPlaying = false
             if let t = current, time > 1 { resumeAt = (t.id, time) }
             updateNowPlaying(); saveSession(); ShirWidgetStore.save()
             return
         }
+        show(s, t, on: Away(id: d.id, name: d.name, icon: deviceIcon(d)))
+    }
+    static let jam = "jam"
+    /// The Jam's song, as this player's own; the sound comes out of the host's phone. nil: nothing plays there yet.
+    func mirrorJam(_ s: Connect.PlayState?, name: String) {
+        let on = Away(id: Self.jam, name: name, icon: "person.2.wave.2.fill"), wasInterrupted = interrupted
+        if let s, let t = s.current { show(s, t, on: on) }
+        else { if away == nil { silence() }; away = on; queue = []; index = 0; isPlaying = false; time = 0; duration = 0; ShirWidgetStore.save() }
+        interrupted = wasInterrupted; updateNowPlaying()
+    }
+    /// Your own song and queue, put aside while you're a guest in a Jam.
+    private var own: (queue: [Track], index: Int, time: Double, duration: Double, radio: Bool, again: (Bool, Bool), from: String?)?
+    func keepOwn() {
+        if isPlaying || loading { pause() }
+        saveSession(); own = (queue, index, time, duration, radio, (repeatOne, repeatAll), mixFrom)
+    }
+    func backToOwn() {
+        silence(); leaveAway(); isPlaying = false
+        let o = own; own = nil
         taking = true; defer { taking = false }
-        let new = Away(id: d.id, name: d.name, icon: deviceIcon(d))
-        if away == nil {
-            loadTask?.cancel(); soundWatch?.cancel(); finishFade(); prepared = nil; interrupted = false
-            player.pause(); player.removeAllItems(); resumeAt = nil; source = nil; mixFrom = nil; radioFor = nil; videoOn = false; watching = nil; error = nil; loading = false
-        }
+        queue = o?.queue ?? []; index = o?.index ?? 0; time = o?.time ?? 0; duration = o?.duration ?? 0; radio = o?.radio ?? true
+        repeatOne = o?.again.0 ?? false; repeatAll = o?.again.1 ?? false; mixFrom = o?.from
+        if let t = current, time > 1 { resumeAt = (t.id, time) }
+        updateNowPlaying(); ShirWidgetStore.save(); Connect.shared.playbackChanged()
+    }
+    private func silence() {
+        loadTask?.cancel(); soundWatch?.cancel(); finishFade(); prepared = nil; interrupted = false
+        player.pause(); player.removeAllItems(); resumeAt = nil; source = nil; mixFrom = nil; radioFor = nil; videoOn = false; watching = nil; error = nil; loading = false
+    }
+    /// Playing along with a Jam: its queue around the song that's playing, without touching the sound.
+    func line(up q: [Track], _ i: Int) {
+        guard let c = current, q.indices.contains(i) else { return }
+        var q = q; q[i] = c
+        if q.map(\.id) != queue.map(\.id) { queue = q; if index != i { index = i }; prefetchAhead() } else if index != i { index = i }
+    }
+    /// The id a song has in the list it came from (a video's song has another one).
+    func listed(_ t: Track?) -> String? { t.map { swapped[$0.id] ?? $0.id } }
+    /// The exact position, straight from the player (`time` is up to a quarter of a second old).
+    var heard: Double {
+        guard away == nil, !loading, !clipOver, let item = player.currentItem else { return time }
+        let s = player.currentTime().seconds; guard s.isFinite else { return time }
+        return max(0, slid.flatMap { $0.item === item ? $0.show(s - $0.by) : nil } ?? s)
+    }
+    func insertInQueue(_ t: Track, at i: Int) { queue.insert(t, at: max(0, min(i, queue.count))); queueChanged(); prefetchAhead() }
+    /// Everything after the song playing, in another order.
+    func setUpcoming(_ l: [Track]) { queue = Array(queue.prefix(index + 1)) + l; queueChanged(); prefetchAhead() }
+
+    private func show(_ s: Connect.PlayState, _ t: Track, on new: Away) {
+        taking = true; defer { taking = false }
+        if away == nil { silence() }
         if away != new { away = new }
         if queue.map(\.id) != s.queue.map(\.id) { queue = s.queue }
         if index != s.index { index = s.index }
@@ -58,19 +103,21 @@ final class Player: ObservableObject {
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: 250_000_000)
                     guard let self, self.away != nil, !Task.isCancelled else { return }
-                    if self.isPlaying, let s = Connect.shared.remote?.state { self.time = s.liveTime }
+                    if self.isPlaying { if self.away?.id == Self.jam { self.time = Jam.shared.liveTime } else if let s = Connect.shared.remote?.state { self.time = s.liveTime } }
                 }
             }
         }
     }
     private func leaveAway() { awayClock?.cancel(); awayClock = nil; away = nil }
     /// The queue was changed here while it plays there.
-    private func queueChanged() { if away != nil { Connect.shared.tellQueue(queue, index, time: time, playing: isPlaying, duration: duration) } }
+    private func queueChanged() { Jam.shared.changed(); if away != nil { Connect.shared.tellQueue(queue, index, time: time, playing: isPlaying, duration: duration) } }
     /// The repeat button: off → repeat all → repeat this song → off (like Spotify).
     func cycleRepeat() {
+        if Jam.shared.steers { Jam.shared.tell("repeat", time: repeatOne ? 0 : repeatAll ? 2 : 1); return }
         if repeatOne { repeatOne = false; repeatAll = false }
         else if repeatAll { repeatAll = false; repeatOne = true }
         else { repeatAll = true }
+        Jam.shared.changed()
         if away != nil { Connect.shared.tell("repeat", time: repeatOne ? 2 : repeatAll ? 1 : 0) }
     }
     @Published var radio = true       // keep going with kosher "up next" songs
@@ -84,6 +131,7 @@ final class Player: ObservableObject {
     /// Watch a music video (tapped on an artist page, in search or on Home).
     func watch(_ t: Track) {
         guard Kosher.shared.ok(t) else { return }
+        if Jam.shared.steers { Jam.shared.note = "Videos can't be played in a Jam"; return }
         // "Official Audio": there's nothing to watch, so it plays as the song it is.
         if t.isAudioUpload { play([t.asSong]); NotificationCenter.default.post(name: .init("shirOpenPlayer"), object: nil); return }
         if current?.id == t.id, videoOn { if !isPlaying { resume() } }
@@ -92,7 +140,7 @@ final class Player: ObservableObject {
     }
     /// From the song to its music video, at the same spot. The queue stays as it is, and Switch to song comes back to this song.
     func switchToVideo() {
-        guard !videoOn, away == nil, let t = current, t.videoType != "video", Prefs.shared.musicVideos else { return }
+        guard !videoOn, away == nil, !Jam.shared.guest, let t = current, t.videoType != "video", Prefs.shared.musicVideos else { return }
         let at = time
         Task { [weak self] in
             guard let self, let v = await self.video(for: t), self.current?.id == t.id else { return }
@@ -146,11 +194,13 @@ final class Player: ObservableObject {
         return true
     }
     func outsideResume() { if outsidePlayAllowed { resume() } }
-    func outsideToggle() { if isPlaying { pause() } else { outsideResume() } }
+    /// Play or pause from the Lock Screen or headphones.
+    func pressed(_ on: Bool) { if Jam.shared.steers { Jam.shared.press(on) } else if on { outsideResume() } else { pause() } }
+    func outsideToggle() { if Jam.shared.steers { Jam.shared.press(!isPlaying); return };  if isPlaying { pause() } else { outsideResume() } }
     private var loadingSince = Date.distantPast
     private struct Saved: Codable { var queue: [Track]; var index: Int; var time: Double; var duration: Double }
     func saveSession() {
-        guard !queue.isEmpty else { return }
+        guard !queue.isEmpty, !Jam.shared.guest else { return }
         let lo = max(0, index - 100), hi = min(queue.count, index + 200)
         let s = Saved(queue: Array(queue[lo..<hi]), index: index - lo, time: time, duration: duration)
         if let d = try? JSONEncoder().encode(s) { UserDefaults.standard.set(d, forKey: "lastSession") }
@@ -176,8 +226,8 @@ final class Player: ObservableObject {
             }
         }
         let c = MPRemoteCommandCenter.shared()
-        c.playCommand.addTarget { [weak self] _ in self?.outsideResume(); return .success }
-        c.pauseCommand.addTarget { [weak self] _ in self?.pause(); return .success }
+        c.playCommand.addTarget { [weak self] _ in self?.pressed(true); return .success }
+        c.pauseCommand.addTarget { [weak self] _ in self?.pressed(false); return .success }
         c.togglePlayPauseCommand.addTarget { [weak self] _ in self?.outsideToggle(); return .success }
         c.nextTrackCommand.addTarget { [weak self] _ in self?.next(); return .success }
         c.previousTrackCommand.addTarget { [weak self] _ in self?.previous(); return .success }
@@ -534,7 +584,7 @@ final class Player: ObservableObject {
                     if self.isPlaying, self.away == nil { self.pause(); self.interrupted = !gone; Backend.shared.addLog("sound interrupted by iOS (\(gone ? "car or headphones disconnected" : "reason \(why)"))") }
                 } else if self.interrupted {
                     self.interrupted = false
-                    if AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume) { Backend.shared.addLog("sound carries on after the interruption"); self.resume() }
+                    if AVAudioSession.InterruptionOptions(rawValue: opts).contains(.shouldResume) { Backend.shared.addLog("sound carries on after the interruption"); Connect.shared.goingOn = true; self.resume(); Connect.shared.goingOn = false }
                 }
             }
         }
@@ -620,9 +670,16 @@ final class Player: ObservableObject {
     }
     func play(_ tracks: [Track], at i: Int = 0, from list: PlayedList? = nil) {
         guard !tracks.isEmpty else { return }
-        if Jam.shared.takes(tracks[max(0, min(i, tracks.count - 1))]) { return }      // a guest in a Jam: it goes to the Jam's queue
+        if Jam.shared.steers { Jam.shared.play(tracks, at: i); return }      // a guest in a Jam: it plays there
+        // Another of your devices has the music: a song you pick here plays there, until you choose this phone (as in Spotify).
+        if away != nil, !carConnected {
+            queue = tracks; index = max(0, min(i, tracks.count - 1)); time = 0; isPlaying = true; duration = Double(tracks[index].duration)
+            Connect.shared.tellQueue(queue, index, time: 0, playing: true, duration: duration, take: true); return
+        }
+        let picked = Jam.shared.picked()            // songs people added to a Jam stay next, whatever the host puts on
         source = list ?? PlayedList.of(tracks); sourceIds = source == nil ? [] : Set(tracks.map(\.id))
         queue = tracks; index = max(0, min(i, tracks.count - 1)); radioFor = nil
+        if !picked.isEmpty { let c = current?.id; queue.insert(contentsOf: picked.filter { $0.id != c }, at: index + 1) }
         mixFrom = source?.kind == "playlist" ? source?.ref : nil
         start()
     }
@@ -636,15 +693,17 @@ final class Player: ObservableObject {
         start()
         if !playing { Task { try? await Task.sleep(nanoseconds: 1_500_000_000); self.pause() } }
     }
-    func playNext(_ t: Track) { if Jam.shared.takes(t, next: true) { return }; if queue.isEmpty { play(t) } else { queue.insert(t, at: index + 1); queueChanged() } }
-    func addToQueue(_ t: Track) { if Jam.shared.takes(t) { return }; if queue.isEmpty { play(t) } else { queue.append(t); queueChanged() } }
+    func playNext(_ t: Track) { if Jam.shared.code != nil, !queue.isEmpty || Jam.shared.guest { Jam.shared.add(t, next: true); return }; if queue.isEmpty { play(t) } else { queue.insert(t, at: index + 1); queueChanged() } }
+    func addToQueue(_ t: Track) { if Jam.shared.code != nil, !queue.isEmpty || Jam.shared.guest { Jam.shared.add(t); return }; if queue.isEmpty { play(t) } else { queue.append(t); queueChanged() } }
     func jump(to i: Int) {
         guard queue.indices.contains(i) else { return }
+        if Jam.shared.steers { Jam.shared.tell("jump", id: listed(queue[i])); return }
         if away != nil { let t = queue[i]; time = 0; index = i; isPlaying = true; Connect.shared.tellQueue(queue, i, time: 0, playing: true, duration: Double(t.duration), take: true); return }
         index = i; start()
     }
     /// Drag to reorder (indices as in `queue`); the playing song keeps playing.
     func moveInQueue(from: IndexSet, to: Int) {
+        if Jam.shared.steers { if let f = from.first { Jam.shared.tell("move", id: listed(queue[f]), before: queue.indices.contains(to) ? listed(queue[to]) : nil) }; return }
         let cur = current?.id
         queue.move(fromOffsets: from, toOffset: to)
         if let cur, let i = queue.firstIndex(where: { $0.id == cur }) { index = i }
@@ -652,6 +711,7 @@ final class Player: ObservableObject {
     }
     /// Removes everything except the song that's playing.
     func clearQueue() {
+        if Jam.shared.steers { Jam.shared.tell("clear"); return }
         guard let c = current else { return }
         queue = [c]; index = 0; radioFor = c.id; queueChanged()
     }
@@ -672,12 +732,13 @@ final class Player: ObservableObject {
                 for _ in 0..<2 where !others.isEmpty { rest.append(others.removeFirst()) }
                 if !own.isEmpty { rest.append(own.removeFirst()) }
             }
-            queue = done + rest
+            queue = done + rest; queueChanged()
             prefetchAhead()
         }
     }
     func startSongRadio() {
         guard let t = current else { return }
+        if Jam.shared.steers { Jam.shared.note = "Only \(Jam.shared.hostFirst) can start a radio in this Jam"; return }
         Task {
             guard let more = try? await Backend.shared.upNext(t.id) else { return }
             let add = more.filter { $0.videoType != "video" && $0.id != t.id && Kosher.shared.ok($0) }.prefix(40)
@@ -698,10 +759,11 @@ final class Player: ObservableObject {
         let m = Int(ceil(s.timeIntervalSinceNow / 60)); return m > 0 ? "\(m) min" : nil
     }
 
-    func removeFromQueue(at i: Int) { guard queue.indices.contains(i), i != index else { return }; queue.remove(at: i); if i < index { index -= 1 }; queueChanged() }
+    func removeFromQueue(at i: Int) { guard queue.indices.contains(i), i != index else { return }; if Jam.shared.steers { Jam.shared.tell("drop", id: listed(queue[i])); return }; queue.remove(at: i); if i < index { index -= 1 }; queueChanged() }
 
     func next(auto: Bool = false) {
         guard !queue.isEmpty else { return }
+        if !auto, Jam.shared.steers { Jam.shared.tell("skip"); return }
         if away != nil { Connect.shared.tell("next"); return }
         if shuffle, queue.count > 1 {
             var n = shuffleNext ?? index
@@ -711,11 +773,12 @@ final class Player: ObservableObject {
         start(auto: auto)
     }
     func previous() {
+        if Jam.shared.steers { Jam.shared.tell("back"); return }
         if away != nil { Connect.shared.tell("previous"); return }
         if time > 4 { seek(0); return }
         if index > 0 { index -= 1; start() } else { seek(0) }
     }
-    func toggle() { isPlaying ? pause() : resume() }
+    func toggle() { if Jam.shared.steers { Jam.shared.press(!isPlaying); return }; isPlaying ? pause() : resume() }
     /// A playback command sent by the admin from the Shir admin page.
     func remote(action: String, trackId: String, query: String, title: String, artist: String, posSec: Double?) {
         switch action {
@@ -757,9 +820,10 @@ final class Player: ObservableObject {
         if let r = s.range(of: #"(?:v=|youtu\.be/|shorts/|embed/)[A-Za-z0-9_-]{11}"#, options: .regularExpression) { return (String(s[r].suffix(11)), true) }
         return (s.range(of: #"^[A-Za-z0-9_-]{11}$"#, options: .regularExpression) != nil ? s : nil, false)
     }
-    func pause() { if away != nil { Connect.shared.tell("pause"); return }; finishFade(); if loading { loadTask?.cancel(); loading = false }; interrupted = false; soundWatch?.cancel(); player.pause(); isPlaying = false; updateNowPlaying(); saveSession(); ShirActivity.shared.onPlayback() }
+    func pause() { if Jam.shared.steers { if away != nil { Jam.shared.press(false); return }; Jam.shared.hush() }; if away != nil { Connect.shared.tell("pause"); return }; finishFade(); if loading { loadTask?.cancel(); loading = false }; interrupted = false; soundWatch?.cancel(); player.pause(); isPlaying = false; updateNowPlaying(); saveSession(); ShirActivity.shared.onPlayback() }
     /// Signing out: stops the music and empties the player, so nothing can carry on from the lock screen or the car.
     func stop() {
+        if Jam.shared.code != nil { Task { await Jam.shared.leave() } }
         leaveAway()
         loadTask?.cancel(); soundWatch?.cancel()
         interrupted = false; resumeAt = nil; radioFor = nil; sleepAt = nil; sleepAtSongEnd = false
@@ -771,6 +835,7 @@ final class Player: ObservableObject {
         updateNowPlaying(); ShirActivity.shared.onPlayback()
     }
     func resume() {
+        if Jam.shared.steers { Jam.shared.press(true); return }
         guard let t = current else { return }
         if away != nil { Connect.shared.tell("resume"); return }
         if loading, Date().timeIntervalSince(loadingSince) < 8 { return }   // already on its way: pressing play again would start it over
@@ -785,6 +850,7 @@ final class Player: ObservableObject {
     }
     /// `exact`: right there, not at the nearest easy spot before it (for a tapped lyrics line).
     func seek(_ s: Double, exact: Bool = false) {
+        if Jam.shared.steers { Jam.shared.tell("seek", time: s); return }
         if away != nil { time = s; Connect.shared.tell("seek", time: s); return }
         let onAgain = clipOver && isPlaying
         if clip != nil { leaveClip(); if let o = fadingOut { o.pause(); o.removeAllItems(); fadingOut = nil } }     // in the middle of a change: the song showing goes on by itself
@@ -797,7 +863,7 @@ final class Player: ObservableObject {
     private func trackEnded() {
         if sleepAtSongEnd { sleepAtSongEnd = false; pause(); return }
         if let p = prepared, fadingOut == nil, player.items().contains(where: { $0 === p.item }) { adoptPrepared(atEnd: false); return }
-        if repeatOne { seek(0); player.play(); if let t = current { PlayLog.shared.newPlay(t) }; return }
+        if repeatOne { Jam.shared.locally { seek(0) }; player.play(); if let t = current { PlayLog.shared.newPlay(t) }; return }
         if index + 1 < queue.count || shuffle { next(auto: true) }
         else if repeatAll, !queue.isEmpty { index = 0; start(auto: true) }
         else { isPlaying = false; updateNowPlaying(); ShirActivity.shared.onPlayback() }
@@ -815,6 +881,7 @@ final class Player: ObservableObject {
         finishFade(); prepared = nil; shuffleNext = nil
         player.pause(); player.removeAllItems(); player.actionAtItemEnd = .pause
         time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; isPlaying = false; loading = true; loadingSince = Date()
+        Connect.shared.playbackChanged()
         player.automaticallyWaitsToMinimizeStalling = false
         videoOn = t.videoType == "video" && !auto && watching == t.id && Prefs.shared.musicVideos
         if t.videoType == "video" { if videoOn { startVideo(t, again: again) } else { startSong(for: t, auto: auto) }; return }

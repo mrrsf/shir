@@ -718,6 +718,7 @@ struct PlayerView: View {
             HStack {
                 Text("Up next").font(.title2.bold())
                 Spacer()
+                JamButton()
                 TonalButton(icon: "chevron.down", size: 44) { withAnimation { showQueue = false } }
             }
             ScrollViewReader { proxy in
@@ -938,11 +939,13 @@ struct Chrome: View {
     @ObservedObject var now = NowID.shared
     @ObservedObject var th = Theme.shared
     @ObservedObject var rail = RailState.shared
+    @LabState private var jamOn = false        // in a Jam; not the whole Jam, which would redraw all of this on each change
     var body: some View {
+        Group { bars }.onReceive(Jam.shared.$code.map { $0 != nil }.removeDuplicates()) { on in withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { jamOn = on } }
+    }
+    @ViewBuilder var bars: some View {
         if native {
-            JamBar()
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                .padding(.bottom, now.id == nil ? 70 : 124)
+            if now.id == nil, jamOn { JamMini().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom).padding(.bottom, 70) }
         } else { custom }
     }
     @ViewBuilder var custom: some View {
@@ -974,10 +977,7 @@ struct Chrome: View {
                 .modifier(MiniFade(on: shape.wide && !am))
                 .allowsHitTesting(false)
             VStack(spacing: 8) {
-                JamBar()
-                    .padding(shape.railLeft ? .leading : .trailing, side && !shape.wide ? 85 : 0)
-                    .animation(.spring(response: 0.35, dampingFraction: 0.85), value: Jam.shared.code)
-                if now.id != nil {         // whichever of your devices plays it
+                if now.id != nil || jamOn {         // whichever of your devices plays it
                     mini
                         // Beside the pill on the Duo's outer screen it moves aside when the pill grows, like Spotify;
                         // on a normal iPhone it lifts a little to make room for the glass.
@@ -1014,7 +1014,7 @@ struct Chrome: View {
         }
     }
     @ViewBuilder var mini: some View {
-        if th.style == .appleMusic { AMMini(open: open) } else if th.style == .spotify { SpotifyMini(open: open) } else { MiniPlayer(open: open) }
+        if now.id == nil { JamMini() } else if th.style == .appleMusic { AMMini(open: open) } else if th.style == .spotify { SpotifyMini(open: open) } else { MiniPlayer(open: open) }
     }
 }
 
@@ -1059,7 +1059,7 @@ struct MiniPlayer: View {
                     .overlay(ClassicRing(duration: p.duration))
                 VStack(alignment: .leading, spacing: 1) {
                     Text(t.title).font(.headline).lineLimit(1)
-                    if let a = p.away { AwayLabel(away: a) } else { Text(p.loading ? "Loading…" : (p.error ?? t.artistLine)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+                    MiniLine(t: t, color: .secondary, font: .subheadline)
                 }
                 Spacer(minLength: 4)
                 roundButton("backward.end.fill", filled: false) { p.previous() }

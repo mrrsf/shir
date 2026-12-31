@@ -73,6 +73,38 @@ import SwiftUI
                 for (k, t) in l.enumerated() { let b = BeatStore.shared.info[t.id]; print("LAB BEAT", k, t.title, b?.bpm ?? 0, b?.camelot ?? "-") }
                 return
             }
+            if args.contains("-jam") {       // a pretend Jam on someone else's phone: this player has to be the Jam's
+                func at() -> Double { Date().timeIntervalSince1970 * 1000 }
+                func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+                let l = [song("B-t99D-2Lmo", "I Can Be", "Yaakov Shwekey", 272), song("10gf9-kRSVQ", "Evergreen", "Zusha", 190), song("jamsongthre", "Ivri Anochi", "Benny Friedman", 200), song("jamsongfour", "Sheyibaneh", "Yaakov Shwekey", 180), song("jamsongfive", "Hashem Melech", "Gad Elbaz", 220)].filter(Kosher.shared.ok)
+                let q = String(data: (try? JSONEncoder().encode(l)) ?? Data(), encoding: .utf8) ?? "[]", by = l.indices.map { $0 % 2 == 1 ? "\"Lab\"" : "\"\"" }.joined(separator: ","), who = l.indices.map { $0 % 2 == 1 ? "\"lab\"" : "\"\"" }.joined(separator: ",")
+                func state(_ i: Int, _ t: Double, _ on: Bool) -> String { "{\"queue\":\(q),\"index\":\(i),\"time\":\(t),\"at\":\(at()),\"isPlaying\":\(on),\"duration\":\(l[i].duration),\"by\":[\(by)],\"who\":[\(who)]}" }
+                func info(_ c: Bool) -> String { "{\"host\":\"h\",\"hostName\":\"Sarah Levi\",\"together\":false,\"control\":\(c),\"seen\":\(at()),\"v\":2}" }
+                func put(_ path: String, _ d: String) { Jam.shared.lab("{\"path\":\"\(path)\",\"data\":\(d)}") }
+                func shot(_ n: String) async { await wait(1.5); print("SHOT", n); fflush(stdout); await wait(7) }
+                let p = Player.shared, j = Jam.shared
+                @MainActor func say(_ n: String, _ ok: Bool) { print("LAB JAM", ok ? "ok " : "BAD", n, "|", p.current?.title ?? "-", String(format: "%.1f", p.time), p.isPlaying, p.away?.name ?? "here", j.asked, p.queue.count); fflush(stdout) }
+                await wait(3); p.queue = [song("mineownsong", "Mine", "Me", 100)]; p.index = 0; print("LAB JAM songs", l.count)
+                put("/", "{\"info\":\(info(true)),\"members\":{\"h\":{\"name\":\"Sarah Levi\",\"joined\":1},\"lab\":{\"name\":\"Lab\",\"joined\":2}},\"state\":\(state(0, 40, true))}"); await wait(1)
+                say("the player is the Jam's, silent here", p.current?.id == l[0].id && p.isPlaying && p.away?.id == Player.jam && p.time > 39.5 && p.player.items().isEmpty)
+                await shot("jam-1-page"); NotificationCenter.default.post(name: .init("shirOpenPlayer"), object: nil); await shot("jam-2-player")
+                p.toggle(); say("pause goes to the Jam", j.asked == "pause" && !p.isPlaying); p.toggle(); say("play too", j.asked == "play" && p.isPlaying)
+                p.removeFromQueue(at: 2); say("a song removed", j.asked == "drop" && p.queue.count == l.count - 1 && !p.queue.contains { $0.id == l[2].id })
+                p.moveInQueue(from: IndexSet(integer: 2), to: 1); say("moved up", j.asked == "move" && p.queue[1].id == l[3].id)
+                p.next(); say("skip", j.asked == "skip" && p.current?.id == l[3].id)
+                p.addToQueue(l[2]); say("added", j.asked == "add"); p.play([l[2], l[0]], at: 1); say("a song tapped plays in the Jam", j.asked == "start" && p.current?.id == l[0].id && p.away != nil)
+                put("/state", state(1, 5, true)); await wait(0.5); say("the host's answer counts", p.current?.id == l[1].id && p.queue.count == l.count)
+                put("/info", info(false)); p.next(); say("not allowed to skip", p.current?.id == l[1].id); p.removeFromQueue(at: 2); say("nor remove another's song", p.queue.count == l.count); p.removeFromQueue(at: 3); say("but your own", p.queue.count == l.count - 1)
+                put("/info", info(true)); put("/state", state(0, 40, true)); await wait(0.5)
+                j.show(); await shot("jam-3-room")
+                for w in ["options", "add", "invite"] { NotificationCenter.default.post(name: .init("jamLab"), object: w); await shot("jam-4-" + w); NotificationCenter.default.post(name: .init("jamLab"), object: ""); await wait(1) }
+                put("/", "null"); await wait(1); say("it ended: your own song is back, paused", j.code == nil && p.current?.id == "mineownsong" && !p.isPlaying && p.away == nil)
+                j.lab("", host: true); p.queue = l; p.index = 0; await wait(0.2)
+                j.serve(Jam.Ask(uid: "g", name: "Guest", cmd: "add", at: at(), track: song("jamsongsixx", "New", "Benny Friedman", 100), id: nil, time: nil)); say("host: a guest's song comes next", p.queue[1].id == "jamsongsixx" && j.credit["jamsongsixx"]?.name == "Guest")
+                j.serve(Jam.Ask(uid: "g", name: "Guest", cmd: "drop", at: at(), track: nil, id: l[3].id, time: nil)); say("host: a guest removes a song", p.queue.count == l.count && !p.queue.contains { $0.id == l[3].id })
+                j.serve(Jam.Ask(uid: "g", name: "Guest", cmd: "move", at: at(), track: nil, id: l[4].id, time: nil, before: "jamsongsixx")); say("host: a guest changes the order", p.queue[1].id == l[4].id)
+                print("LAB DONE"); return
+            }
             if args.contains("-away") {       // a pretend Watch plays: this player has to be its player, and give it up again
                 func at() -> Double { Date().timeIntervalSince1970 * 1000 }
                 func wait(_ s: Double) async { try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
@@ -94,7 +126,18 @@ import SwiftUI
                 p.addToQueue(song("addedsongxx", "Added", "C", 90)); await wait(0.3); say("the queue goes to it", c.lastSent == "queue" && p.queue.count == 3 && p.away != nil)
                 c.apply("put", "{\"path\":\"/devices/w\",\"data\":null}"); await wait(0.6); say("it's gone: the song stays here, paused", p.away == nil && !p.isPlaying && p.current != nil && p.queue.count == 3)
                 c.apply("put", "{\"path\":\"/devices/w\",\"data\":{\"id\":\"w\",\"name\":\"My Watch\",\"model\":\"Apple Watch\",\"lastSeen\":\(at()),\"state\":\(state(0, 10, true))}}"); await wait(0.5); say("back", p.away != nil)
-                p.play([song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)]); await wait(0.2); say("a song picked here plays here", p.away == nil && p.current?.title == "Evergreen")
+                p.play([song("10gf9-kRSVQ", "Evergreen", "Zusha", 190)]); await wait(0.2); say("a song picked here plays there", c.lastSent == "take" && p.away != nil && p.current?.title == "Evergreen")
+                if let r = c.remote { c.playHere(from: r) }; await wait(0.3); say("this phone chosen: it plays here", p.away == nil && p.here && c.active?.id == c.me)
+                // Another phone of the same account, which goes by "active".
+                func phone(_ on: Bool) { c.apply("put", "{\"path\":\"/devices/b\",\"data\":{\"id\":\"b\",\"name\":\"Phone B\",\"model\":\"iPhone\",\"lastSeen\":\(srvNow()),\"v\":2,\"state\":\(state(0, 10, on))}}") }
+                func gives(_ id: String, _ t: Double) { c.apply("put", "{\"path\":\"/active\",\"data\":{\"id\":\"\(id)\",\"at\":\(srvNow() + t)}}") }
+                phone(false); await wait(0.3); if let b = c.devices.first(where: { $0.id == "b" }) { c.transfer(to: b) }; await wait(0.3); say("plays on until B has it", p.here && c.moving == "b" && c.lastSent == "take")
+                phone(true); gives("b", 0); await wait(0.5); say("B has it, silent here", !p.isPlaying == false && p.away?.name == "Phone B" && c.moving == nil && !p.here)
+                gives(c.me, -60000); await wait(0.3); say("old news changes nothing", p.away?.name == "Phone B" && c.active?.id == "b")
+                phone(false); await wait(0.3); say("paused there stays there", p.away?.name == "Phone B" && !p.isPlaying)
+                if let r = c.remote { c.playHere(from: r) }; phone(true); await wait(0.5); say("a late report from B doesn't take it back", p.here && c.active?.id == c.me)
+                p.next(); await wait(0.3); say("nor does the next song", p.here && c.active?.id == c.me)
+                c.apply("put", "{\"path\":\"/commands/\(c.me)\",\"data\":{\"cmd\":\"pause\",\"at\":\(srvNow()),\"from\":\"b\"}}"); await wait(0.3); say("paused from B: still this phone's", !p.isPlaying && p.away == nil)
                 print("LAB DONE"); return
             }
             if args.contains("-mix") {        // one made-up song into another: the page, and the change really played

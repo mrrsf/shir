@@ -322,7 +322,7 @@ struct SpotifyPlaylistPage: View {
                 Button { p.tracks.forEach(player.addToQueue) } label: { Label("Add to queue", systemImage: "text.append") }
                 Button { p.tracks.reversed().forEach(player.playNext) } label: { Label("Play next", systemImage: "text.insert") }
                 Button { let c = lib.newPlaylist(p.name + " (copy)"); PlaylistActions.add(p.tracks, to: c.id) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
-                if Jam.shared.ready { Button { Task { if Jam.shared.code == nil { if player.source?.ref != p.id, !p.tracks.isEmpty { player.play(p.tracks, from: PlayedList(kind: "playlist", ref: p.id, title: p.name, songs: Array(p.tracks.prefix(30)))) }; await Jam.shared.start() }; Jam.shared.open = true } } label: { Label("Start a Jam", systemImage: "dot.radiowaves.left.and.right") } }
+                if Jam.shared.ready { Button { Task { if Jam.shared.code == nil { if player.source?.ref != p.id, !p.tracks.isEmpty { player.play(p.tracks, from: PlayedList(kind: "playlist", ref: p.id, title: p.name, songs: Array(p.tracks.prefix(30)))) }; await Jam.shared.start() }; Jam.shared.show() } } label: { Label("Start a Jam", systemImage: "dot.radiowaves.left.and.right") } }
                 if !SpotifyImport.shared.missing(from: p.id).isEmpty { Button { sheet = .missing } label: { Label("What's missing from Spotify", systemImage: "questionmark.circle") } }
                 Button(role: .destructive) { deleting = true } label: { Label("Delete playlist", systemImage: "trash") }
             } label: { Image(systemName: "ellipsis").font(.system(size: 21)).foregroundStyle(spGray).frame(width: 30, height: 30) }

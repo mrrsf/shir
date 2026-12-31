@@ -479,7 +479,7 @@ struct AMMini: View {
                 Artwork(url: t.art, size: 40).clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous)).background(AMSpot(kind: .art))
                 VStack(alignment: .leading, spacing: 1) {
                     AMGlide(text: t.title).font(.subheadline.weight(.semibold)).foregroundStyle(.white)
-                    if let a = p.away { AwayLabel(away: a) } else { Text(p.loading ? "Loading…" : (p.error ?? t.artistLine)).font(.caption).foregroundStyle(.white.opacity(0.65)).lineLimit(1) }
+                    MiniLine(t: t, color: .white.opacity(0.65))
                 }
                 Spacer(minLength: 4)
                 Button { p.toggle() } label: {
@@ -864,6 +864,7 @@ struct AMPlayer: View {
                 }.buttonStyle(Press())
             }
             HStack {
+                JamButton()
                 Spacer()
                 if p.queue.count > 1 { Button("Clear") { withAnimation { p.clearQueue() } }.font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.7)) }
             }
