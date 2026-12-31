@@ -51,12 +51,11 @@ jobs:
             D=""; for k in $(seq 220); do sleep 1; L=$(grep -a '^SHOT' "$O/$1.txt" | tail -1 | tr -d '\r' | cut -d' ' -f2); if [ -n "$L" ] && [ "$L" != "$D" ]; then D="$L"; shot "$2" "$O/$1-$L"; fi; grep -qa 'LAB DONE' "$O/$1.txt" && break; done
             xcrun simctl terminate "$2" com.shirmusic.app
           }
-          for X in "duo $PH" "phone $N"; do set -- $X
-            xcrun simctl boot "$2"; xcrun simctl bootstatus "$2" -b >/dev/null; xcrun simctl install "$2" "$P/Debug-iphonesimulator/Shir.app"
-            go "$1-jam" "$2" -jam
-            if [ "$1" = duo ]; then go "$1-away" "$2" -away; fi
-            xcrun simctl shutdown "$2"
-          done
+          xcrun simctl boot "$W1"; xcrun simctl bootstatus "$W1" -b >/dev/null; xcrun simctl install "$W1" "$P/Debug-watchsimulator/ShirWatch.app"
+          (xcrun simctl launch --console-pty "$W1" com.shirmusic.app.watchkitapp -musictest > "$O/watch-music.txt" 2>&1 &)
+          for k in $(seq 90); do sleep 1; grep -qa 'MUSIC DONE' "$O/watch-music.txt" && break; done; grep -a MUSIC "$O/watch-music.txt"; xcrun simctl shutdown "$W1"
+          xcrun simctl boot "$PH"; xcrun simctl bootstatus "$PH" -b >/dev/null; xcrun simctl install "$PH" "$P/Debug-iphonesimulator/Shir.app"
+          go duo-away "$PH" -away; xcrun simctl shutdown "$PH"
           grep -ha 'LAB JAM\|LAB AWAY' "$O"/*.txt
       - run: mkdir -p "$RUNNER_TEMP/out"
         if: always()
