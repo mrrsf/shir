@@ -131,12 +131,12 @@ import SwiftUI
                 // Another phone of the same account, which goes by "active".
                 @MainActor func phone(_ on: Bool) { c.apply("put", "{\"path\":\"/devices/b\",\"data\":{\"id\":\"b\",\"name\":\"Phone B\",\"model\":\"iPhone\",\"lastSeen\":\(srvNow()),\"v\":2,\"state\":\(state(0, 10, on))}}") }
                 @MainActor func gives(_ id: String, _ t: Double) { c.apply("put", "{\"path\":\"/active\",\"data\":{\"id\":\"\(id)\",\"at\":\(srvNow() + t)}}") }
-                phone(false); await wait(0.3); if let b = c.devices.first(where: { $0.id == "b" }) { c.transfer(to: b) }; await wait(0.3); say("plays on until B has it", p.here && c.moving == "b" && c.lastSent == "take")
+                phone(false); await wait(0.3); if let b = c.devices.first(where: { $0.id == "b" }) { c.transfer(to: b) }; await wait(0.3); say("still this phone's until B has it", p.away == nil && c.moving == "b" && c.lastSent == "take" && c.active?.id == c.me)
                 phone(true); gives("b", 0); await wait(0.5); say("B has it, silent here", !p.isPlaying == false && p.away?.name == "Phone B" && c.moving == nil && !p.here)
                 gives(c.me, -60000); await wait(0.3); say("old news changes nothing", p.away?.name == "Phone B" && c.active?.id == "b")
                 phone(false); await wait(0.3); say("paused there stays there", p.away?.name == "Phone B" && !p.isPlaying)
-                if let r = c.remote { c.playHere(from: r) }; phone(true); await wait(0.5); say("a late report from B doesn't take it back", p.here && c.active?.id == c.me)
-                p.next(); await wait(0.3); say("nor does the next song", p.here && c.active?.id == c.me)
+                if let r = c.remote { c.playHere(from: r) }; phone(true); await wait(0.5); say("a late report from B doesn't take it back", p.away == nil && c.active?.id == c.me)
+                p.next(); await wait(0.3); say("nor does the next song", p.away == nil && c.active?.id == c.me)
                 c.apply("put", "{\"path\":\"/commands/\(c.me)\",\"data\":{\"cmd\":\"pause\",\"at\":\(srvNow()),\"from\":\"b\"}}"); await wait(0.3); say("paused from B: still this phone's", !p.isPlaying && p.away == nil)
                 print("LAB DONE"); return
             }
