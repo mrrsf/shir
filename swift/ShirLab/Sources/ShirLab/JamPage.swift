@@ -256,7 +256,7 @@ struct JamRoom: View {
                     Button { p.next() } label: { Image(systemName: "forward.end.fill").font(.system(size: 26)).frame(width: 60, height: 56) }.accessibilityLabel("Next")
                     Spacer()
                 }.buttonStyle(Press()).opacity(j.may ? 1 : 0.45)
-            }.padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 6).background(Color(white: 0.09).ignoresSafeArea(edges: .bottom))
+            }.padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 6).background(Color(white: 0.09).ignoresSafeArea(edges: [.bottom, .horizontal]))
         }
     }
 }

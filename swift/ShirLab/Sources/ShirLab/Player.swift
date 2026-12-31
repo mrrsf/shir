@@ -876,13 +876,14 @@ final class Player: ObservableObject {
     private func start(again: Bool = false, auto: Bool = false) {
         if let c = current, let x = Uploads.shared.still(c), x.id != c.id { queue[index] = x }      // your own copy is gone: the one for everyone
         guard let t = current else { return }
+        let chosen = !again && !here         // nothing was playing on this phone (also when the last song failed)
         leaveAway()          // picked on this phone: it plays on this phone
         loadTask?.cancel(); soundWatch?.cancel(); interrupted = false
         if !again { retriedId = nil }
         finishFade(); prepared = nil; shuffleNext = nil
         player.pause(); player.removeAllItems(); player.actionAtItemEnd = .pause
         time = 0; duration = durations[t.id] ?? Double(t.duration); error = nil; isPlaying = false; loading = true; loadingSince = Date()
-        Connect.shared.playbackChanged()
+        Connect.shared.playbackChanged(chosen: chosen)
         player.automaticallyWaitsToMinimizeStalling = false
         videoOn = t.videoType == "video" && !auto && watching == t.id && Prefs.shared.musicVideos
         if t.videoType == "video" { if videoOn { startVideo(t, again: again) } else { startSong(for: t, auto: auto) }; return }
@@ -916,6 +917,7 @@ final class Player: ObservableObject {
                 guard !Task.isCancelled, self.current?.id == t.id else { return }
                 self.loading = false; self.error = "Couldn't play this song"
                 Backend.shared.addLog("play failed \(t.id): \(error.localizedDescription)")
+                Connect.shared.playbackChanged()
             }
         }
     }

@@ -159,9 +159,10 @@ final class Connect: ObservableObject {
 
     // MARK: Reporting
 
-    func playbackChanged() {
+    /// `chosen`: a song was started here that didn't follow by itself from another one playing here.
+    func playbackChanged(chosen: Bool = false) {
         let on = Player.shared.here
-        if on, !wasHere {       // also from the Lock Screen, when the connection was closed
+        if on, chosen || !wasHere {       // also from the Lock Screen, when the connection was closed
             if !goingOn || since == 0 { since = srvNow() }
             started = Date(); told = []; lastRemote = nil; trouble = nil
             wasHere = true; start(); settle(); hushOld()
