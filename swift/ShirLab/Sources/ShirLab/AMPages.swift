@@ -248,7 +248,7 @@ struct AMListShell<Art: View>: View {
     }
     var buttons: some View {
         HStack(spacing: 14) {
-            circle("shuffle", "Shuffle") { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) }
+            circle("shuffle", "Shuffle") { Player.shared.playShuffled(songs) }
             Button { Player.shared.shuffle = false; Player.shared.play(sort.apply(songs)) } label: {
                 Label("Play", systemImage: "play.fill").font(.headline).foregroundStyle(.black)
                     .frame(width: 160, height: 48).background(.white, in: Capsule())
@@ -357,7 +357,7 @@ struct AMListShell<Art: View>: View {
                     if let menu { menu }
                     if !songs.isEmpty {
                         Button { songs.forEach(lib.download) } label: { Label("Download All", systemImage: "arrow.down.circle") }
-                        Button { Player.shared.radio = true; Player.shared.play(songs.shuffled()) } label: { Label("Play Similar Songs Too", systemImage: "infinity") }
+                        Button { Player.shared.radio = true; Player.shared.playShuffled(songs) } label: { Label("Play Similar Songs Too", systemImage: "infinity") }
                     }
                 } label: { Label("More", systemImage: "ellipsis") }
             }
@@ -715,7 +715,7 @@ struct AMMixPickCard: View {
         }
         .contextMenu {
             Button { Player.shared.play(m.songs) } label: { Label("Play", systemImage: "play.fill") }
-            Button { Player.shared.shuffle = true; Player.shared.play(m.songs.shuffled()) } label: { Label("Shuffle", systemImage: "shuffle") }
+            Button { Player.shared.playShuffled(m.songs) } label: { Label("Shuffle", systemImage: "shuffle") }
         }
     }
 }

@@ -181,7 +181,7 @@ import AVFoundation
             Player.shared.shuffle = false
             if guest { tell("shuffle"); return }
             let p = Player.shared, up = Array(p.queue.dropFirst(p.index + 1)), mine = up.filter { credit[$0.id] != nil }
-            p.setUpcoming(mine + up.filter { credit[$0.id] == nil }.shuffled())
+            p.setUpcoming(mine + Player.shuffled(up.filter { credit[$0.id] == nil }, after: (p.current.map { [$0] } ?? []) + mine))
         }
     }
     func canDrop(_ t: Track) -> Bool { may || credit[Player.shared.listed(t) ?? t.id]?.uid == me }

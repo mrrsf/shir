@@ -126,7 +126,7 @@ struct ListActions: View {
     var body: some View {
         HStack(spacing: 6) {
             one("play.fill", "Play", .black, green) { watch.shuffle = false; watch.play(songs, at: 0); Nav.shared.player = true }
-            one("shuffle", "Shuffle", .white, .white.opacity(0.16)) { watch.shuffle = true; watch.play(songs.shuffled(), at: 0); Nav.shared.player = true }
+            one("shuffle", "Shuffle", .white, .white.opacity(0.16)) { watch.playShuffled(songs); Nav.shared.player = true }
             let missing = songs.filter { !watch.has($0.id) }, busy = songs.filter { watch.isDownloading($0.id) }.count
             if Cloud.shared.signedIn {
                 one(missing.isEmpty ? "checkmark" : "arrow.down", missing.isEmpty ? "Saved" : busy > 0 ? "\(busy) left" : "Save", missing.isEmpty ? green : .white, .white.opacity(0.16)) { watch.download(missing) }.disabled(missing.isEmpty || busy > 0)

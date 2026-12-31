@@ -245,7 +245,7 @@ struct ArtistView: View {
                     } label: { Image(systemName: "ellipsis").font(.system(size: 20)).foregroundStyle(.secondary).frame(width: 32, height: 32) }
                 }
                 Spacer()
-                Button { Player.shared.shuffle = true; Player.shared.play(songs.shuffled()) } label: {
+                Button { Player.shared.playShuffled(songs) } label: {
                     Image(systemName: "shuffle").font(.title2.weight(.semibold)).foregroundStyle(Player.shared.shuffle ? th.accent : .secondary)
                 }.buttonStyle(Press()).disabled(songs.isEmpty)
                 Button { Player.shared.shuffle = false; Player.shared.play(songs) } label: {
